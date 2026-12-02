@@ -506,5 +506,21 @@ def clean_svg(svg):
     return svg
 
 
+def log_dir():
+    """诊断日志目录（右侧面板、检查更新共用）；XG_LOG_DIR 可改（测试用）。"""
+    return os.environ.get("XG_LOG_DIR") or os.path.join(os.path.expanduser("~"), ".xgteacher-self-study", "logs")
+
+
+def diag_log(kind, line):
+    """往诊断日志追加一行（kind：panel / update）。写不进去也不影响学习。"""
+    try:
+        d = log_dir()
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, f"{kind}-{datetime.now().strftime('%Y-%m-%d')}.log"), "a", encoding="utf-8") as f:
+            f.write(datetime.now().strftime("%H:%M:%S.%f")[:-3] + "  " + str(line).replace("\n", " ")[:600] + "\n")
+    except OSError:
+        pass
+
+
 def now_iso():
     return datetime.now().astimezone().isoformat(timespec="seconds")

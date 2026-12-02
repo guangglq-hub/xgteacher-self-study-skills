@@ -33,6 +33,7 @@ NAME = "xgteacher-self-study-skills"
 STATE_FILE = ".xg-update.json"
 BACKUP_DIR = "学习档案备份"
 CHECK_EVERY = 20 * 3600       # 后台查询间隔
+RETRY_FAILED = 3600           # 上次没查成：1 小时后再试（不等 20 小时）
 FALLBACK_AFTER = 3 * 86400    # 后台一直没查成时，改成当场查（最多等 1.5 秒）
 REMIND_AGAIN = 7 * 86400
 KEEP_OLD_SKILLS = 2
@@ -105,12 +106,26 @@ def save_state(lr, st):
         X.save_json(state_path(lr), st)
 
 
-def refresh(lr, timeout):
+def refresh(lr, timeout, how="当场"):
+    """查一次网站上的版本。成功记 lastCheck；失败把原因记进 lastError 和诊断日志（以前失败是悄悄的，查不出原因）。"""
     st = load_state(lr)
     st["lastAttempt"] = time.time()
-    latest = query_latest(timeout)
-    st.update(lastCheck=time.time(), latest=latest)
     save_state(lr, st)
+    X.diag_log("update", f"开始检查新版本（{how}，pid {os.getpid()}，Python {sys.version.split()[0]}，当前 {read_version()['version']}）")
+    try:
+        latest = query_latest(timeout)
+    except BaseException as e:  # noqa: BLE001  包括 X.fail 的 SystemExit
+        msg = f"{type(e).__name__}: {e}"[:300] if not isinstance(e, SystemExit) else "网站上的版本信息不对"
+        st = load_state(lr)
+        st["lastError"] = {"at": time.time(), "how": how, "error": msg}
+        save_state(lr, st)
+        X.diag_log("update", f"检查失败（{how}）：{msg}")
+        raise
+    st = load_state(lr)
+    st.update(lastCheck=time.time(), latest=latest)
+    st.pop("lastError", None)
+    save_state(lr, st)
+    X.diag_log("update", f"检查成功（{how}）：网站上是 {latest.get('version')}")
     return latest
 
 
@@ -129,16 +144,17 @@ def notice(lr):
         return None
     st, now = load_state(lr), time.time()
     last_ok, last_try = st.get("lastCheck", 0), st.get("lastAttempt", 0)
-    if last_try and now - last_ok > FALLBACK_AFTER and now - last_try > 3600:
+    failed = last_try > last_ok    # 上次尝试没成功（失败了，或者后台进程被结束了）
+    if last_try and now - last_ok > FALLBACK_AFTER and now - last_try > RETRY_FAILED:
         try:
-            refresh(lr, 1.5)
-        except (Exception, SystemExit):  # noqa: BLE001  没网、超时都不影响学习
-            st["lastAttempt"] = now
-            save_state(lr, st)
+            refresh(lr, 1.5, "当场（后台一直没查成）")
+        except (Exception, SystemExit):  # noqa: BLE001  没网、超时都不影响学习（失败原因 refresh 已经记好）
+            pass
         st = load_state(lr)
-    elif now - max(last_ok, last_try) > CHECK_EVERY:
+    elif now - max(last_ok, last_try) > (RETRY_FAILED if failed else CHECK_EVERY):
         st["lastAttempt"] = now
         save_state(lr, st)
+        X.diag_log("update", "启动后台检查新版本" + ("（上次没查成，1 小时后重试）" if failed else ""))
         spawn_background_check(lr)
     cur, latest = read_version()["version"], st.get("latest") or {}
     if not newer(latest.get("version"), cur):
@@ -304,7 +320,7 @@ def cmd_rollback(a, lr):
 
 def cmd_check(a, lr):
     try:
-        latest = refresh(lr, a.timeout) if lr.exists else query_latest(a.timeout)
+        latest = refresh(lr, a.timeout, "后台" if a.quiet else "当场") if lr.exists else query_latest(a.timeout)
     except SystemExit:
         raise
     except Exception as e:  # noqa: BLE001
@@ -326,6 +342,11 @@ def cmd_version(a, lr):
         if st.get("latest"):
             out["latestKnown"] = st["latest"]["version"]
             out["hasUpdate"] = newer(st["latest"]["version"], v["version"])
+        fmt = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else None  # noqa: E731
+        out["lastCheck"] = fmt(st.get("lastCheck"))
+        out["lastAttempt"] = fmt(st.get("lastAttempt"))
+        if st.get("lastError"):
+            out["lastError"] = dict(st["lastError"], at=fmt(st["lastError"].get("at")))
     X.emit(out)
 
 

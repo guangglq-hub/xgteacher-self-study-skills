@@ -94,7 +94,7 @@ def diag(path, data):
         lines.append("服务脚本存在：" + ("是" if any(os.path.exists(str(a)) for a in args) else "否"))
     st = selftest()
     lines.append("服务自检：" + ("通过，工具 " + ",".join(st.get("tools") or []) if st.get("ok") else "失败 " + str(st.get("error"))))
-    files = sorted(glob.glob(os.path.join(M.log_dir(), "panel-*.log")))[-2:]
+    files = sorted(glob.glob(os.path.join(M.log_dir(), "panel-*.log")))[-2:] + sorted(glob.glob(os.path.join(M.log_dir(), "update-*.log")))[-2:]
     lines.append("日志目录：" + M.log_dir())
     if not files:
         lines.append("没有面板日志：WorkBuddy 还没启动过这个服务（没接好，或者接好后没有新开任务）")
@@ -102,7 +102,7 @@ def diag(path, data):
     for f in files:
         with open(f, encoding="utf-8", errors="replace") as fh:
             tail += ["== " + os.path.basename(f) + " =="] + fh.read().splitlines()
-    lines += ["---- 最近的面板日志（最多 300 行）----"] + tail[-300:]
+    lines += ["---- 最近的面板和检查更新日志（最多 300 行）----"] + tail[-300:]
     report = "\n".join(lines)
     try:
         os.makedirs(M.log_dir(), exist_ok=True)

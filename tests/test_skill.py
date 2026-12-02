@@ -475,6 +475,29 @@ class Update(unittest.TestCase):
         self.assertEqual(r["to"], self.cur)
         self.assertEqual(self.version_installed(), self.cur)
 
+    def test_failed_check_is_recorded_and_retried_within_an_hour(self):
+        import glob
+        import time
+        os.remove(os.path.join(self.site, "latest.json"))           # 网站暂时拿不到版本信息
+        code, out = self.run_s("update.py", "check", ok=False)
+        self.assertNotEqual(code, 0)
+        v = self.run_s("update.py", "version")
+        self.assertIn("lastError", v)                                  # 失败原因留下来，不再悄悄失败
+        self.assertEqual(v["lastError"]["how"], "当场")
+        log = "".join(open(f, encoding="utf-8").read() for f in glob.glob(os.path.join(TEST_LOG_DIR, "update-*.log")))
+        self.assertIn("检查失败（当场）", log)
+        # 上次成功是一天前、上次失败是两小时前：不用再等 20 小时，现在就该重试
+        sp = os.path.join(self.ws, "学习档案", ".xg-update.json")
+        st = X.read_json(sp)
+        st.update(lastCheck=time.time() - 86400, lastAttempt=time.time() - 7200)
+        X.write_json_file(sp, st)
+        self.run_s("learner.py", "status")
+        log = "".join(open(f, encoding="utf-8").read() for f in glob.glob(os.path.join(TEST_LOG_DIR, "update-*.log")))
+        self.assertIn("启动后台检查新版本（上次没查成", log)
+        self.write_latest()
+        self.assertTrue(self.run_s("update.py", "check")["hasUpdate"])
+        self.assertNotIn("lastError", self.run_s("update.py", "version"))   # 查成功了就清掉
+
     def test_bad_checksum_keeps_old_version(self):
         self.write_latest(sha256="0" * 64)
         code, out = self.run_s("update.py", "apply", ok=False)
