@@ -1,0 +1,144 @@
+<script setup>
+// 关卡详情：浮在地图上，放在点中的那关旁边（放不下放另一边）；竖屏时由样式摆成底部卡片
+import { computed, nextTick, ref, watch } from "vue";
+import { STEPS, STEP_DONE, bookOf, isDone, isDoing } from "../core.js";
+import { copyText, host, sendOrCopy } from "../bridge.js";
+
+const props = defineProps({ core: Object, view: Object, mainEl: Object });
+const emit = defineEmits(["jump", "close"]);
+const pnl = ref(null);
+
+const book = computed(() => props.core.DATA[props.view.book]);
+const ch = computed(() => book.value && book.value.chapters.find((c) => c.id === props.view.chapter));
+const s = computed(() => ch.value && props.view.sel && ch.value.stages.find((x) => x.id === props.view.sel));
+
+const d = computed(() => {
+  if (!s.value) return null;
+  const core = props.core, stage = s.value, c = ch.value;
+  const hit = { s: stage, ch: c, book: book.value }, st = core.state(stage.id), open = core.unlocked(c, stage.id);
+  const label = {
+    mastered: "已完成：举一反三通过", default: "建档时默认已会", practiced: "正在学：练习通过了",
+    explained: "正在学：讲过了", none: open ? "可以挑战这一关" : "还没解锁",
+  }[st];
+
+  const done = STEP_DONE[st] || 0;
+  const steps = STEPS.map((name, i) => ({ name, n: i + 1, cls: i < done ? "ok" : i === done && open ? "now" : "" }));
+
+  // 下一步要发给 AI 的话：锁着就先去先修，点亮了就推荐下一关
+  let target = hit, note = "";
+  const missing = core.prereqsOf(c, stage.id).filter((p) => !isDone(core.state(p))).map(core.findStage).filter(Boolean);
+  if (!open && isDoing(st)) {
+    // 已经开始学的关卡（比如补差时先学了它）：照常往下走，只提醒先修还没点亮
+    note = "先修「" + missing.map((m) => m.s.name).join("」「") + "」还没点亮，学完这关记得回去补";
+  } else if (!open) {
+    const blocker = missing[0];
+    if (blocker) { target = blocker; note = "这一关还锁着，先去闯「" + blocker.s.name + "」"; }
+  } else if (isDone(st)) {
+    const nx = core.nextAfter(hit);
+    if (nx) { target = nx; note = "这一关已经点亮，接着闯「" + nx.s.name + "」"; } else { target = null; note = "这一关已经点亮"; }
+  }
+  const prompt = target && core.promptFor(target);
+
+  const refOf = (id) => {
+    const h = core.findStage(id), r = (book.value.refs || {})[id];
+    return { name: h ? h.s.name : r ? r.name : id, ch: h ? h.ch.id : r ? r.ch : "", book: h ? h.book.name : r ? r.bookName : "" };
+  };
+  const chip = (id, showBook) => {
+    const x = core.state(id), r = refOf(id);
+    return { id, ch: r.ch, cls: isDone(x) ? "done" : isDoing(x) ? "doing" : "", label: (showBook && r.book ? r.book + " · " : "") + r.name };
+  };
+  const here = core.bookRank(bookOf(c.id));
+  return {
+    stage, label, steps, note, prompt,
+    jumpTarget: target && target.s.id !== stage.id ? { ch: target.ch.id, id: target.s.id } : null,
+    needs: core.prereqsOf(c, stage.id).map((x) => chip(x, bookOf(x) !== props.view.book)),
+    unlocksIn: c.roads.filter((r) => r[0] === stage.id).map((r) => chip(r[1], false)),
+    unlocksFar: (stage.unlocksFar || []).filter((x) => core.bookRank(bookOf(x)) >= here).map((x) => chip(x, true)),
+  };
+});
+
+// 发送 / 复制按钮：换了一关、或者进度变了，按钮恢复原样
+const btn = ref({ label: "", done: false, busy: false });
+const diagLabel = ref("复制诊断信息");
+watch(() => d.value && d.value.prompt && d.value.prompt.text, () => { btn.value = { label: "", done: false, busy: false }; diagLabel.value = "复制诊断信息"; });
+async function send() {
+  btn.value.busy = true;
+  const r = await sendOrCopy(props.core.inPanel, d.value.prompt.text, {
+    what: "发给小高老师", sent: "已发给小高老师，回到对话看看", copied: "已复制，去 WorkBuddy 粘贴",
+    copyFailed: "没复制成功，请手动选中上面的文字复制",
+    failCopied: "没发出去，已经复制好了，去对话里粘贴", failManual: "没发出去，请手动选中上面的文字复制",
+  });
+  btn.value = { label: r.label, done: r.done, busy: false };
+}
+async function copyDiag() {
+  const H = host();
+  const ok = await copyText(H && H.diagnostics ? H.diagnostics() : "（没有诊断信息）");
+  diagLabel.value = ok ? "已复制诊断信息" : "复制失败";
+}
+
+// 位置：选中那关的右边，放不下放左边，上下夹在地图框里
+function place() {
+  const el = pnl.value, main = props.mainEl;
+  if (!el || !main || !d.value) return;
+  if (document.documentElement.getAttribute("data-shape") === "tall") { el.style.left = ""; el.style.top = ""; return; }
+  const mr = main.getBoundingClientRect();
+  const node = main.querySelector('.stage[data-id="' + CSS.escape(props.view.sel) + '"]');
+  const r = node ? node.getBoundingClientRect() : null, pw = el.offsetWidth, ph = el.offsetHeight;
+  let x, y;
+  if (r && r.width) {
+    const right = r.right - mr.left + 14, left = r.left - mr.left - pw - 14;
+    x = right + pw <= mr.width - 8 ? right : left >= 8 ? left : Math.max(8, Math.min(mr.width - pw - 8, r.left - mr.left));
+    y = r.top - mr.top + r.height / 2 - ph / 2;
+  } else { x = mr.width - pw - 12; y = 12; }
+  y = Math.max(8, Math.min(mr.height - ph - 8, y));
+  el.style.left = Math.round(x) + "px"; el.style.top = Math.round(y) + "px";
+}
+watch(d, () => nextTick(place), { flush: "post" });
+defineExpose({ place });
+</script>
+
+<template>
+  <aside ref="pnl" class="panel pop" :class="{ open: !!d }" aria-live="polite">
+    <template v-if="d">
+      <button class="pop-close" type="button" aria-label="关闭" @click="emit('close')">×</button>
+      <span class="kind"><svg viewBox="0 0 24 24" fill="#6b6878"><use :href="d.stage.kind === 'skill' ? '#i-ruler' : '#i-bulb'"/></svg>{{ d.stage.kind === "skill" ? "技能" : "概念" }}</span>
+      <span class="status">{{ d.label }}</span>
+      <h3>{{ d.stage.name }}</h3>
+      <ol class="steps">
+        <li v-for="st in d.steps" :key="st.n" :class="st.cls">
+          <span><svg v-if="st.cls === 'ok'" viewBox="0 0 24 24"><use href="#i-check"/></svg><template v-else>{{ st.n }}</template></span>{{ st.name }}
+        </li>
+      </ol>
+      <div v-if="d.stage.text" class="text">{{ d.stage.text }}<div v-if="d.stage.formula" class="formula">{{ d.stage.formula }}</div></div>
+
+      <div v-if="d.prompt || d.note" class="next">
+        <div v-if="d.note" class="note">{{ d.note }}
+          <button v-if="d.jumpTarget" class="link" type="button" @click="emit('jump', d.jumpTarget.ch, d.jumpTarget.id)">去这一关</button>
+        </div>
+        <template v-if="d.prompt">
+          <div class="p-head">{{ d.prompt.title }}</div>
+          <pre class="prompt">{{ d.prompt.text }}</pre>
+          <button class="copy" :class="{ done: btn.done }" type="button" :disabled="btn.busy" @click="send">
+            {{ btn.label || (core.inPanel ? "发给小高老师" : "复制这段话") }}
+          </button>
+          <div class="hint">{{ core.inPanel ? "点一下，这段话就发到对话里了" : "复制后，粘贴到 WorkBuddy 里发送" }}</div>
+        </template>
+      </div>
+
+      <h4>先要会</h4>
+      <div class="chips">
+        <button v-for="c in d.needs" :key="c.id" class="chip" :class="c.cls" type="button" @click="emit('jump', c.ch, c.id)">{{ c.label }}</button>
+        <span v-if="!d.needs.length" class="chip">不用先学别的</span>
+      </div>
+      <template v-if="d.unlocksIn.length">
+        <h4>闯过这一关，能解锁</h4>
+        <div class="chips"><button v-for="c in d.unlocksIn" :key="c.id" class="chip" :class="c.cls" type="button" @click="emit('jump', c.ch, c.id)">{{ c.label }}</button></div>
+      </template>
+      <template v-if="d.unlocksFar.length">
+        <h4>学会了，还能跳去学</h4>
+        <div class="chips"><button v-for="c in d.unlocksFar" :key="c.id" class="chip" :class="c.cls" type="button" @click="emit('jump', c.ch, c.id)">{{ c.label }}</button></div>
+      </template>
+      <div v-if="core.inPanel" class="diag">发送有问题？家长可以<button type="button" @click="copyDiag">{{ diagLabel }}</button></div>
+    </template>
+  </aside>
+</template>

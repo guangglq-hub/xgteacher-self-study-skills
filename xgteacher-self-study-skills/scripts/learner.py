@@ -156,6 +156,7 @@ def cmd_init(a, lr):
     lr.profile = {"schema": "xg-profile/1", "nickname": a.nickname, "birth": a.birth, "grade": a.grade, "term": a.term,
                   "subjects": {subj: entry}, "input": a.input, "createdAt": X.today()}
     lr.progress = {"schema": "xg-progress/1", "defaultBooks": default_books(g, entry["book"]), "current": None, "items": {}}
+    mark_learned_units(lr, g, entry["book"], a.unit)
     lr.save()
     maps = refresh_maps(lr)
     out = summary(lr)
@@ -174,6 +175,7 @@ def cmd_add_subject(a, lr):
     lr.profile["subjects"][subj] = entry
     keep = [b for b in lr.progress.get("defaultBooks", []) if X.subject_of(b) != subj]
     lr.progress["defaultBooks"] = keep + default_books(g, entry["book"])
+    mark_learned_units(lr, g, entry["book"], a.unit)
     lr.save()
     X.emit({"ok": True, "subject": subj, "entry": entry, "maps": refresh_maps(lr, [subj])})
 
@@ -225,20 +227,38 @@ def cmd_mark(a, lr):
     X.emit({"ok": True, "count": len(nodes), "state": X.STATE_LABEL[a.state], "maps": refresh_maps(lr, list(subjects))})
 
 
-def cmd_apply_diagnosis(a, lr):
-    """摸底结果：当前这一册已学的单元整体算"默认已会"；答错的知识点、以及本册里依赖它的知识点算"没学"。
-    往前探上一册时同样用这个命令（--book 给上一册，--unit 给 99 表示整册）。"""
-    if not lr.exists:
-        X.fail("还没有学习档案")
-    g = X.Graph(X.subject_of(a.book))
-    if a.book not in g.book:
-        X.fail(f"没有这一册：{a.book}")
-    failed = [n.strip() for n in (a.failed or "").split(",") if n.strip()]
+def learned_in_book(g, book, unit):
+    """这一册第 1–unit 单元的知识点（unit 给 99 = 整册）。"""
+    m = g.book_map(book)
+    return [s["id"] for ch in m["chapters"] if ch["order"] <= unit for s in ch["stages"] if X.book_of(s["id"]) == book]
+
+
+def mark_learned_units(lr, g, book, unit):
+    """建档时：孩子说这学期已经学到第 unit 单元，先把这些单元记成「默认已会」（待摸底确认）。
+    这样摸底结果万一没拿回来，下一步也是从第 unit+1 单元开始，而不是从第一单元重新学。摸底回来后 apply-diagnosis 会改写。"""
+    if not unit or unit <= 0:
+        return 0
+    note = f"建档：说这学期已学到第 {unit if unit < 99 else '全部'} 单元（待摸底确认）"
+    n = 0
+    for i in learned_in_book(g, book, unit):
+        if lr.progress["items"].get(i, {}).get("state") in ("explained", "practiced", "mastered"):
+            continue
+        lr.progress["items"][i] = {"state": "default", "provisional": True, "date": X.today(),
+                                   "history": [{"state": "default", "date": X.today(), "note": note}]}
+        n += 1
+    return n
+
+
+def apply_diagnosis(lr, book, unit, failed, asked=0):
+    """摸底结果写进档案，返回结果（不打印）。practice.py 存摸底记录时也直接调它。"""
+    g = X.Graph(X.subject_of(book))
+    if book not in g.book:
+        X.fail(f"没有这一册：{book}")
     for n in failed:
         if n not in g.nodes:
             X.fail(f"图谱里没有这个编号：{n}")
-    m = g.book_map(a.book)
-    learned = [s["id"] for ch in m["chapters"] if ch["order"] <= a.unit for s in ch["stages"] if X.book_of(s["id"]) == a.book]
+    m = g.book_map(book)
+    learned = learned_in_book(g, book, unit)
     # 依赖答错知识点的（本册内，沿解锁方向）也不能算会
     weak, stack = set(failed), list(failed)
     while stack:
@@ -246,7 +266,7 @@ def cmd_apply_diagnosis(a, lr):
             if t in learned and t not in weak:
                 weak.add(t)
                 stack.append(t)
-    note = f"摸底：{g.book[a.book]['name']} 第 1–{min(a.unit, len(m['chapters']))} 单元"
+    note = f"摸底：{g.book[book]['name']} 第 1–{min(unit, len(m['chapters']))} 单元"
     for n in learned:
         if lr.progress["items"].get(n, {}).get("state") in ("explained", "practiced", "mastered"):
             continue  # 已经有真实学习记录的不覆盖
@@ -255,11 +275,23 @@ def cmd_apply_diagnosis(a, lr):
     for n in failed:
         if n not in learned:
             lr.progress["items"][n] = {"state": "none", "date": X.today(), "history": [{"state": "none", "date": X.today(), "note": note + "（答错）"}]}
+    # 摸底完：当前关卡指向第一个要学的（答错的在前，其次是下一步）
     lr.save()
-    X.emit({"ok": True, "book": a.book, "uptoUnit": a.unit, "markedKnown": len([n for n in learned if n not in weak]),
-            "needLearn": [g.brief(n, lr) for n in sorted(weak, key=lambda x: (g.nodes[x].get("chapter", ""), x))],
-            "failRate": round(len(failed) / max(1, a.asked), 2) if a.asked else None,
-            "maps": refresh_maps(lr, [g.subject])})
+    need = sorted(weak, key=lambda x: (g.nodes[x].get("chapter", ""), x))
+    return {"ok": True, "book": book, "uptoUnit": unit, "markedKnown": len([n for n in learned if n not in weak]),
+            "needLearn": [g.brief(n, lr) for n in need],
+            "failRate": round(len(failed) / max(1, asked), 2) if asked else None,
+            "next": X.frontier(g, lr, lr.current_book(g.subject) or book, 3),
+            "maps": refresh_maps(lr, [g.subject])}
+
+
+def cmd_apply_diagnosis(a, lr):
+    """摸底结果：当前这一册已学的单元整体算"默认已会"；答错的知识点、以及本册里依赖它的知识点算"没学"。
+    往前探上一册时同样用这个命令（--book 给上一册，--unit 给 99 表示整册）。"""
+    if not lr.exists:
+        X.fail("还没有学习档案")
+    failed = [n.strip() for n in (a.failed or "").split(",") if n.strip()]
+    X.emit(apply_diagnosis(lr, a.book, a.unit, failed, a.asked))
 
 
 def cmd_current(a, lr):

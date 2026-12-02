@@ -87,12 +87,15 @@
                 box-shadow: 0 0 0 3px var(--line) inset, 0 4px 0 var(--line); background: #fff; }
   .fill input:focus { outline: none; box-shadow: 0 0 0 3px var(--main) inset, 0 4px 0 var(--main-soft); }
   .fill .unit { font-size: 22px; color: var(--soft); }
-  .pad { display: grid; grid-template-columns: repeat(4, 54px); gap: 8px; }
+  .pad { display: flex; gap: 14px; align-items: flex-start; justify-content: center; }
+  .pad-digits { display: grid; grid-template-columns: repeat(3, 54px); gap: 8px; }
+  .pad-syms { display: grid; grid-template-columns: repeat(var(--sc, 1), 54px); gap: 8px; padding: 8px; margin: -8px 0; border-radius: 18px; background: #f1eefc; }
+  .pad-syms button { background: #fbfaff; color: var(--main-deep); }
+  .pad-gap { display: block; }
   .pad button { height: 48px; border: 0; border-radius: 14px; background: #fff; font-size: 20px; font-weight: 700; box-shadow: 0 3px 0 var(--line), 0 0 0 2px var(--line) inset; }
   .pad button:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--line), 0 0 0 2px var(--line) inset; }
   .pad .del { color: var(--bad); }
-  .pad.expr { grid-template-columns: repeat(5, 50px); }
-  .pad.expr button { font-family: "Times New Roman", "PingFang SC", serif; }
+  .pad.expr .pad-syms button { font-family: "Times New Roman", "PingFang SC", serif; }
 
   /* 连线 */
   .match { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 14px 130px; padding: 4px 0; }
@@ -205,8 +208,9 @@
   html[data-shape="tall"] .tf .opt { font-size: 22px; padding: 16px; }
   html[data-shape="tall"] .fill-box { flex: 1 1 100%; }
   html[data-shape="tall"] .fill input { width: 100%; min-width: 0; font-size: 22px; }
-  html[data-shape="tall"] .pad { grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
-  html[data-shape="tall"] .pad.expr { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  html[data-shape="tall"] .pad { width: 100%; gap: 10px; }
+  html[data-shape="tall"] .pad-digits { grid-template-columns: repeat(3, minmax(0, 1fr)); flex: 3; }
+  html[data-shape="tall"] .pad-syms { grid-template-columns: repeat(var(--sc, 1), minmax(0, 1fr)); flex: var(--sc, 1); }
   html[data-shape="tall"] .match { gap: 10px 46px; }
   html[data-shape="tall"] .match .opt { font-size: 15px; padding: 10px 8px; }
   html[data-shape="tall"] .order-ans { min-height: 60px; padding: 8px; }
@@ -262,7 +266,8 @@
 // 或者在 Agent 右侧面板里打开时向技能的 MCP 服务要（scripts/mcp_server.py）。
 function XGPractice(D, PANEL) {
   "use strict";
-  var LOGO = document.querySelector(".brand img").getAttribute("src"), HOST = window.XGHost, STORE = HOST.store;
+  // 学习台里做题时：借用学习台（外面那一层）和 WorkBuddy 的连接来存记录、发消息
+  var LOGO = document.querySelector(".brand img").getAttribute("src"), HOST = (PANEL && PANEL.host) || window.XGHost, STORE = window.XGHost.store;
   var MAX_TRY = 3, LETTERS = "ABCDEF", COLORS = ["var(--c0)", "var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)", "var(--c5)"];
   var PAIR = ["#6c5ce7", "#2bb3a3", "#f2994a", "#d4537e", "#3a8fd9", "#8a6dd6"];
   var TYPE_NAME = { choice: "单选题", multi: "多选题", truefalse: "判断题", fill: "填空题", match: "连线题", order: "排序题" };
@@ -378,8 +383,21 @@ function XGPractice(D, PANEL) {
       if (base.indexOf(c) < 0 && need.indexOf(c) < 0) need.push(/[A-Z]/.test(c) ? c.toLowerCase() : c);
     });
     var syms = base.concat(need.filter(function (c) { return base.indexOf(c) < 0; }));
-    var keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].concat(syms).concat(["del"]);
-    return { numeric: numeric, expr: expr, keys: keys, cols: keys.length > 16 ? 5 : 4 };
+    // 数字和符号分开：左边像计算器的数字区（1–9，最后一行 . 0 删），右边单独一块符号区
+    var dot = syms.indexOf(".") >= 0;
+    syms = syms.filter(function (k) { return k !== "."; });
+    var digits = ["1", "2", "3", "4", "5", "6", "7", "8", "9", dot ? "." : "", "0", "del"];
+    return { numeric: numeric, expr: expr, keys: digits.concat(syms), digits: digits, syms: syms };
+  }
+
+  function padHtml(pad) {
+    function btn(k) {
+      if (!k) return '<span class="pad-gap"></span>';
+      return '<button data-pad="' + k + '"' + (k === "del" ? ' class="del"' : "") + ">" + (k === "del" ? "删" : (k === "-" ? "−" : k)) + "</button>";
+    }
+    var cols = pad.syms.length > 8 ? 3 : pad.syms.length > 4 ? 2 : 1;
+    return '<div class="pad' + (pad.expr ? " expr" : "") + '"><div class="pad-digits">' + pad.digits.map(btn).join("") + "</div>" +
+      (pad.syms.length ? '<div class="pad-syms" style="--sc:' + cols + '">' + pad.syms.map(btn).join("") + "</div>" : "") + "</div>";
   }
 
   // ---------- 判分
@@ -499,9 +517,7 @@ function XGPractice(D, PANEL) {
       var answers = [].concat(it.answer).map(String), pad = fillPad(it, answers), numeric = pad.numeric, expr = pad.expr, keys = pad.keys;
       a.innerHTML = '<div class="fill"><div class="fill-box"><input id="fillIn" autocomplete="off" inputmode="' + (numeric ? "decimal" : "text") + '" placeholder="' +
         esc(it.placeholder || (expr ? "用下面的键盘写算式" : "写答案")) + '">' + (it.unit ? '<span class="unit">' + esc(it.unit) + "</span>" : "") + "</div>" +
-        (keys ? '<div class="pad' + (pad.cols === 5 ? " expr" : "") + '">' + keys.map(function (k) {
-          return '<button data-pad="' + k + '"' + (k === "del" ? ' class="del"' : "") + ">" + (k === "del" ? "删" : (k === "-" ? "−" : k)) + "</button>";
-        }).join("") + "</div>" : "") + "</div>";
+        (keys ? padHtml(pad) : "") + "</div>";
       setTimeout(function () { var f = el("fillIn"); if (f) f.focus(); }, 60);
     } else if (it.type === "match") {
       var left = it.pairs.map(function (p, k) { return { k: k, t: p[0] }; }), right = shuffle(it.pairs.map(function (p, k) { return { k: k, t: p[1] }; }), idx + 7);
@@ -734,7 +750,9 @@ function XGPractice(D, PANEL) {
     }).then(function () {
       sent = true;
       HOST.log && HOST.log("已经发到对话");
-      if (sayBox) sayBox.innerHTML = "<b>已经告诉小高老师了！</b>回到对话里，听听小高老师怎么说。";
+      if (sayBox) sayBox.innerHTML = PANEL && PANEL.desk ? "<b>已经告诉小高老师了！</b>听听小高老师怎么说，地图会自动更新。" :
+        "<b>已经告诉小高老师了！</b>回到对话里，听听小高老师怎么说。";
+      if (PANEL && PANEL.desk) { try { PANEL.desk.finished(D.session); } catch (e) { /* 学习台不在了 */ } }
       if (btn) { btn.innerHTML = icon("i-check") + "已发给小高老师"; btn.disabled = true; }
       tone([784, 1046], .12);
     }, function () {
@@ -857,7 +875,14 @@ function XGPractice(D, PANEL) {
   "use strict";
   var H = window.XGHost;
   XGFrame.init({ minWidth: 340, squareAt: 560, wideAt: 860, preferHeight: function (shape) { return shape === "tall" ? 760 : 640; } });
-  if (window.XG_PRACTICE) { XGPractice(window.XG_PRACTICE, null); return; }
+  if (window.XG_PRACTICE) {
+    // 在学习台的遮罩里：外面那一层（同源）有 XGDesk 和已经握手好的 XGHost
+    var desk = null;
+    try { desk = window.XG_DESK && window.parent !== window && window.parent.XGDesk && window.parent.XGHost && window.parent.XGHost.inHost ? window.parent.XGDesk : null; } catch (e) { desk = null; }
+    if (desk) document.documentElement.classList.add("in-desk");
+    XGPractice(window.XG_PRACTICE, desk ? { workspace: desk.workspace, host: window.parent.XGHost, desk: desk } : null);
+    return;
+  }
   function wait(msg) { document.getElementById("stage").innerHTML = '<section class="card center"><p>' + msg + "</p></section>"; }
   wait("正在打开练习……");
   H.connect({ name: "practice" }).then(function (inHost) {

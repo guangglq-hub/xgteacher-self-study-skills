@@ -388,10 +388,13 @@ def frontier(graph, prog, book_id, limit=6):
     """最近发展区：自己还没会、但先修都会了的知识点。当前这册优先，其次是以前学期留下的缺口，再其次是下一册。"""
     cur = graph.order(book_id)
     ranked = []
+    # 册的 order 不是连续数字（七上 70、七下 80…），按排好的顺序取当前这册后面的两册
+    after = [b["id"] for b in sorted(graph.books, key=lambda x: x["order"]) if b["order"] > cur][:2]
     for b in graph.books:
-        if b["order"] > cur + 5:
+        # 当前这册、以前的册；当前这册学完了，接着往后两册找（比如七上全会了就到七下）
+        if not (b["id"] == book_id or b["order"] < cur or b["id"] in after):
             continue
-        m = graph.book_map(b["id"]) if b["id"] == book_id or b["order"] < cur else None
+        m = graph.book_map(b["id"])
         order_in = {}
         if m:
             for ch in m["chapters"]:
@@ -401,13 +404,13 @@ def frontier(graph, prog, book_id, limit=6):
             if book_of(i) != b["id"] or prog.done(i):
                 continue
             if all(prog.done(p) for p in graph.prereqs(i)):
-                tier = 0 if b["id"] == book_id else 1
-                ranked.append(((tier, -b["order"] if tier else 0) + order_in[i], i))
+                tier = 0 if b["id"] == book_id else (1 if b["order"] < cur else 2)
+                ranked.append(((tier, -b["order"] if tier == 1 else b["order"] if tier == 2 else 0) + order_in[i], i))
     ranked.sort()
     out = []
     for key, i in ranked[:limit]:
         d = graph.brief(i, prog)
-        d["why"] = "当前这一册，先修都会了" if key[0] == 0 else "以前学期的缺口，先修都会了"
+        d["why"] = ("当前这一册，先修都会了", "以前学期的缺口，先修都会了", "当前这一册已经学完，接着学下一册")[key[0]]
         out.append(d)
     return out
 

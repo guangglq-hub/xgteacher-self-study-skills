@@ -120,7 +120,7 @@ def cmd_build(a, lr):
     X.emit({"ok": True, "session": session, "page": html_path, "items": len(items),
             "tellKid": "打开这个网页做题。做完点「复制学习记录」，回到这里粘贴发送。",
             "panel": {"tool": "xg_open_practice", "args": {"workspace": os.path.dirname(lr.dir), "session": session},
-                      "note": "接好了右侧互动面板（connect.py status）就用这个工具在右侧打开，孩子做完记录会自动发回来"},
+                      "note": "接好了右侧互动面板就用这个工具把题推到学习台（盖在地图上弹出，不开新页面）；deskOpen 是 false 就先 xg_open_map。孩子做完记录会自动发回来"},
             "expectFile": data["fileName"],
             "warnings": warnings,
             "review": ("先逐条看 warnings：真有问题就改 JSON 重新 build（会得到新的练习编号），确认没问题再把网页给孩子。"
@@ -357,7 +357,31 @@ def save_trace(lr, trace):
         if rel not in ev:
             ev.append(rel)
             lr.save()
-    return {"ok": True, "saved": dest, "evaluation": evaluate(trace, find_spec(lr, session))}
+    ev = evaluate(trace, find_spec(lr, session))
+    out = {"ok": True, "saved": dest, "evaluation": ev}
+    if step == "diagnose" and first and lr.exists:
+        out["diagnosisApplied"] = apply_diagnosis_from(lr, ev)
+    return out
+
+
+def apply_diagnosis_from(lr, ev):
+    """摸底记录一存好就写进档案（不再等 AI 另外跑 apply-diagnosis，免得漏掉、又从第一单元学起）。
+    按册分开写：当前这一册按建档时说的「学到第几单元」，往前探的上一册按整册。"""
+    import learner as L  # noqa: E402  learner 会 import 别的脚本，用到时再导入
+    nodes = list(ev.get("knownNodes") or []) + list(ev.get("failedNodes") or [])
+    failed = set(ev.get("failedNodes") or [])
+    by_book = {}
+    for n in nodes:
+        by_book.setdefault(X.book_of(n), []).append(n)
+    done = []
+    for book, ns in by_book.items():
+        subj = X.subject_of(book)
+        info = (lr.profile.get("subjects") or {}).get(subj) or {}
+        unit = info.get("unit") if info.get("book") == book and info.get("unit") else 99
+        r = L.apply_diagnosis(lr, book, unit, [n for n in ns if n in failed], len(ns))
+        done.append({"book": book, "uptoUnit": unit, "markedKnown": r["markedKnown"], "failRate": r["failRate"],
+                     "needLearn": [d["id"] for d in r["needLearn"]], "next": r["next"]})
+    return done
 
 
 def cmd_review(a, lr):

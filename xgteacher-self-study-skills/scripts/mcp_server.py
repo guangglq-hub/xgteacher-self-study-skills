@@ -1,16 +1,20 @@
 """小高老师右侧互动面板：一个 MCP 服务（只用 Python 标准库，stdio）。
 
-在支持 MCP Apps 的 Agent 里（WorkBuddy、Claude、ChatGPT、VS Code…），闯关地图和练习页直接在右侧面板打开，
+在支持 MCP Apps 的 Agent 里（WorkBuddy、Claude、ChatGPT、VS Code…），右侧面板里常驻一个学习台，地图和练习都在里面，
 孩子做完，学习记录自动存进学习档案，并在对话里发一句"我做完了"，AI 接着讲评——不用再复制粘贴。
 
     装到 WorkBuddy：python3 scripts/connect.py workbuddy      （家长同意后再装）
     自己测：        python3 scripts/mcp_server.py --selftest
 
+「学习台」：右侧面板里常驻一个页面（闯关地图 + 关卡详情浮层 + 做题遮罩）。AI 出题后不再开新页面，
+题目推到学习台，以遮罩盖在地图上；做完存档、自动发回对话，地图自动刷新。
+
 给 AI 用的工具（visibility 含 model）：
-    xg_open_practice  {workspace, session}   在右侧打开一套练习（session 是 practice.py build 给的练习编号）
-    xg_open_map       {workspace, subject?}  在右侧打开闯关地图
+    xg_open_map       {workspace, subject?}  在右侧打开学习台（闯关地图）。一个任务里打开一次就行
+    xg_open_practice  {workspace, session}   把一套练习推到学习台（不开新页面；学习台没开着会提示先 xg_open_map）
 只给页面用的工具（visibility 只有 app，AI 看不到）：
-    xg_page_data      {kind, workspace, …}   页面要的数据（题目 / 地图）
+    xg_page_data      {kind, workspace, …}   页面要的数据（地图 / 题目 / 学习台里做题用的整页）
+    xg_desk_poll      {workspace}            学习台每隔几秒问一次：有没有新推来的练习、进度变了没有
     xg_save_practice  {workspace, record}    做完自动把逐题记录存进 学习档案/records/
     xg_log            {page, lines, workspace?}  页面的诊断日志，追加到日志文件
 
@@ -44,10 +48,12 @@ VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 RES_PRACTICE = "ui://xgteacher/practice"
 RES_MAP = "ui://xgteacher/map"
 SESSION_RE = re.compile(r"p\d{12}[0-9a-f]{4}")
+DESK_FILE = ".xg-desk.json"      # 学习档案里：推给学习台的练习、学习台最近一次来问的时间（不放内存，WorkBuddy 可能起好几个服务进程）
+DESK_ALIVE = 15                  # 学习台这么多秒内来问过，就算开着
 
-INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧互动面板。练习页用 practice.py build 生成后，"
-                "用 xg_open_practice 在右侧打开；闯关地图用 xg_open_map。孩子做完，页面会自动存好学习记录并发来"
-                "「我做完练习了……（练习编号 p…）」，这时运行 practice.py review <练习编号> 拿评价。")
+INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧学习台：一个任务里用 xg_open_map 打开一次（闯关地图、关卡详情、做题都在这一个页面里）。"
+                "练习用 practice.py build 生成后，用 xg_open_practice 推到学习台，题目以遮罩盖在地图上弹出，不开新页面。"
+                "孩子做完，学习台会自动存好学习记录并发来「我做完练习了……（练习编号 p…）」，这时运行 practice.py review <练习编号> 拿评价。")
 
 
 def ui_meta(resource, model=True):
@@ -58,13 +64,14 @@ def ui_meta(resource, model=True):
 
 WS = {"type": "string", "description": "孩子的工作空间文件夹的绝对路径（里面有「学习档案/」）"}
 TOOLS = [
-    {"name": "xg_open_practice", "title": "在右侧打开练习",
-     "description": "在右侧面板打开一套练习网页。先用 practice.py build 生成练习，拿到练习编号 session。孩子做完会自动发回结果。",
+    {"name": "xg_open_practice", "title": "把练习推到学习台",
+     "description": "把一套练习推到右侧的学习台，题目以遮罩弹在闯关地图上（不开新页面）。先用 practice.py build 生成练习，拿到练习编号 session。"
+                    "学习台没开着时结果会说，先用 xg_open_map 打开，题目会自动弹出。孩子做完会自动发回结果。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": {"type": "string", "description": "练习编号，比如 p202612021030ab12"}},
-                     "required": ["workspace", "session"]},
-     "_meta": ui_meta(RES_PRACTICE)},
-    {"name": "xg_open_map", "title": "在右侧打开闯关地图",
-     "description": "在右侧面板打开孩子的闯关地图（一学期一张，点亮的关卡、下一关、可以直接把要学的内容发给小高老师）。",
+                     "required": ["workspace", "session"]}},
+    {"name": "xg_open_map", "title": "在右侧打开学习台",
+     "description": "在右侧面板打开孩子的学习台：闯关地图（点亮的关卡、下一关，点一关浮出详情，可以直接把要学的内容发给小高老师），"
+                    "推过来的练习也在这里做。一个任务里打开一次就行，之后出题用 xg_open_practice 推过去。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "subject": {"type": "string", "description": "math / physics / chemistry / biology（或中文），不填用正在学的那一科"}},
                      "required": ["workspace"]},
      "_meta": ui_meta(RES_MAP)},
@@ -73,6 +80,10 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["practice", "map"]}, "workspace": WS,
                                                       "session": {"type": "string"}, "subject": {"type": "string"}},
                      "required": ["kind", "workspace"]},
+     "_meta": {"ui": {"visibility": ["app"]}}},
+    {"name": "xg_desk_poll", "title": "学习台轮询（页面自己用）",
+     "description": "学习台每隔几秒问一次有没有新练习、进度变了没有，AI 不用调。",
+     "inputSchema": {"type": "object", "properties": {"workspace": WS}, "required": ["workspace"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_log", "title": "诊断日志（页面自己用）",
      "description": "右侧页面把握手、发消息的结果写进诊断日志，AI 不用调。",
@@ -177,30 +188,73 @@ def text_result(text, structured=None, error=False):
     return r
 
 
+def desk_state(lr):
+    return X.load_json(os.path.join(lr.dir, DESK_FILE)) or {}
+
+
+def save_desk(lr, st):
+    X.save_json(os.path.join(lr.dir, DESK_FILE), st)
+
+
+def progress_version(lr):
+    """进度有没有变：progress.json 和 records/ 的修改时间。学习台看到变了就重画地图。"""
+    v = 0
+    for f in (os.path.join(lr.dir, "progress.json"), lr.records_dir):
+        try:
+            v = max(v, os.path.getmtime(f))
+        except OSError:
+            pass
+    return round(v, 3)
+
+
 def call_tool(name, args):
     args = args or {}
     if name == "xg_open_practice":
         ws, lr = learner_at(args.get("workspace"))
         spec = practice_spec(lr, args.get("session"))
         n = len(spec.get("items", []))
-        return text_result(f"练习「{spec.get('title')}」（{n} 道题）已经在右侧打开。孩子做完，页面会自动存好记录并在对话里说「我做完练习了」，"
-                           f"那时运行 practice.py review {spec['session']} 看评价。孩子做题时别催，等消息。",
-                           {"kind": "practice", "workspace": ws, "session": spec["session"], "title": spec.get("title"), "items": n})
+        st = desk_state(lr)
+        st["pending"] = {"session": spec["session"], "title": spec.get("title"), "at": time.time()}
+        save_desk(lr, st)
+        alive = time.time() - st.get("seenAt", 0) < DESK_ALIVE
+        if alive:
+            msg = (f"练习「{spec.get('title')}」（{n} 道题）已经推到学习台，题目会盖在地图上弹出。孩子做完，学习台会自动存好记录并在对话里说"
+                   f"「我做完练习了」，那时运行 practice.py review {spec['session']} 看评价。孩子做题时别催，等消息。")
+        else:
+            msg = (f"练习「{spec.get('title')}」（{n} 道题）已经准备好，但右侧的学习台现在没开着：请调用 xg_open_map 打开学习台，"
+                   f"题目会自动弹出（不用再调 xg_open_practice）。孩子做完会自动发回，那时运行 practice.py review {spec['session']}。")
+        return text_result(msg, {"kind": "practice", "workspace": ws, "session": spec["session"], "title": spec.get("title"),
+                                 "items": n, "deskOpen": alive})
+    if name == "xg_desk_poll":
+        ws, lr = learner_at(args.get("workspace"))
+        st = desk_state(lr)
+        st["seenAt"] = time.time()
+        save_desk(lr, st)
+        pend = st.get("pending")
+        return text_result("ok", {"pending": pend if pend and P.find_spec(lr, pend.get("session")) else None,
+                                  "progressVersion": progress_version(lr)})
     if name == "xg_open_map":
         ws, lr = learner_at(args.get("workspace"))
         subject = pick_subject(lr, args.get("subject"))
-        return text_result(f"{X.SUBJECTS[subject]}闯关地图已经在右侧打开。孩子点「发给小高老师」，选好的学习内容会直接发到对话里。",
+        return text_result(f"{X.SUBJECTS[subject]}学习台已经在右侧打开（闯关地图）。孩子点一关会浮出详情，点「发给小高老师」，选好的学习内容会直接发到对话里。"
+                           "之后出题用 xg_open_practice 推到这里，不用再开新页面；进度变了地图会自己刷新。",
                            {"kind": "map", "workspace": ws, "subject": subject})
     if name == "xg_page_data":
         ws, lr = learner_at(args.get("workspace"))
         if args.get("kind") == "practice":
             data = P.page_data(practice_spec(lr, args.get("session")))
+        elif args.get("kind") == "practice_page":
+            # 学习台里做题：整页练习（题目打包进页面），学习台放进遮罩里的 iframe
+            data = P.page_data(practice_spec(lr, args.get("session")))
+            boot = ("window.XG_DESK = true; window.XG_PRACTICE = " + json.dumps(data, ensure_ascii=False).replace("</", "<\\/") + ";")
+            tpl = X.read_text(os.path.join(X.ASSETS_DIR, "practice", "practice.html"))
+            return text_result("ok", {"html": X.fill_page(tpl, XG_PRACTICE=boot), "session": data["session"]})
         elif args.get("kind") == "map":
             with captured():
                 data = L.map_data(lr, pick_subject(lr, args.get("subject")))
             data.pop("bg", None)   # 背景图随页面模板给（window.XG_BG），不重复传
         else:
-            raise ToolError("kind 只能是 practice 或 map")
+            raise ToolError("kind 只能是 practice、practice_page 或 map")
         return text_result("ok", {"data": data})
     if name == "xg_log":
         lines = args.get("lines") if isinstance(args.get("lines"), list) else []
@@ -217,6 +271,12 @@ def call_tool(name, args):
         with captured():
             out = P.save_trace(lr, rec)
         ev = out["evaluation"]
+        st = desk_state(lr)
+        if (st.get("pending") or {}).get("session") == rec.get("session"):   # 做完了：学习台不再弹这套
+            st["pending"] = None
+            st.setdefault("done", []).append(rec.get("session"))
+            st["done"] = st["done"][-50:]
+            save_desk(lr, st)
         return text_result(f"学习记录已保存：{os.path.relpath(out['saved'], ws)}",
                            {"saved": os.path.relpath(out["saved"], ws), "passed": ev.get("passed"),
                             "firstTryRate": ev.get("firstTryRate"), "finalRate": ev.get("finalRate")})
@@ -317,7 +377,8 @@ def serve():
             method, params, t0 = msg.get("method"), msg.get("params") or {}, time.time()
             what = method + (f" {params.get('name')} {brief(params.get('arguments'))}" if method == "tools/call" else
                              f" {params.get('uri')}" if method == "resources/read" else "")
-            if not (method == "tools/call" and params.get("name") == "xg_log"):
+            quiet = method == "tools/call" and params.get("name") in ("xg_log", "xg_desk_poll")   # 轮询、日志本身不记，免得刷屏
+            if not quiet:
                 log(f"→ {what}" + (f"（客户端 {json.dumps(params.get('clientInfo'), ensure_ascii=False)[:120]}，"
                                     f"能力 {','.join((params.get('capabilities') or {}).keys())}）" if method == "initialize" else ""))
             try:
@@ -325,7 +386,7 @@ def serve():
                 res = out["result"]
                 if method == "tools/call" and res.get("isError"):
                     log(f"✗ {params.get('name')} 工具报错：{res['content'][0]['text'][:200]}")
-                elif not (method == "tools/call" and params.get("name") == "xg_log"):
+                elif not quiet:
                     log(f"✓ {method} {int((time.time() - t0) * 1000)}ms")
             except RpcError as e:
                 log(f"✗ {what}：{e}")

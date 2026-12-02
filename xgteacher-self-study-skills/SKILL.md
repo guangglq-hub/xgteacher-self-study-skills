@@ -44,7 +44,7 @@ python3 <skill>/scripts/learner.py status
 | 消息是"我做完练习了……（练习编号 p…，学习记录已经自动保存）"（右侧练习页自动发来的） | 回到刚才那一步，用 `practice.py review <练习编号>` 读取记录（[learn/practice.md](learn/practice.md) 第 4 步） |
 | 粘贴了一段以 `XGR1.` 开头的学习记录，或说"我做完了"、给了结果码 XG-… | 回到刚才那一步，用 `practice.py result` 读取记录（[learn/practice.md](learn/practice.md) 第 4 步） |
 | 说"继续""接着学""今天学什么" | `status` 里的 `current`（正在学的）优先；没有就看 `next`，按 [routes/plan.md](routes/plan.md) 的"日常接续" |
-| 说"看地图""地图在哪""刷新地图" | 有 `xg_open_map` 工具就用它在右侧打开；没有就 `learner.py map`，把输出的地图路径告诉孩子 |
+| 说"看地图""地图在哪""刷新地图" | 有 `xg_open_map` 工具：学习台已经开着就告诉孩子看右边（地图会自己刷新），没开着才用它打开；没有就 `learner.py map`，把输出的地图路径告诉孩子 |
 | 家长说"开右侧面板""不想复制粘贴了""接互动面板" | 先说明"会在 WorkBuddy 的设置里加一项小高老师的服务，以后地图和练习页在右边打开，做完自动交给我"，家长同意后 `connect.py workbuddy`，把 `tellParent` 告诉家长。说"关掉右侧面板"就 `connect.py remove`；问"右侧面板接好了吗"就 `connect.py status`。说"诊断右侧面板""怎么没自动发过来"就 `connect.py diag`，把输出的整段报告原样给家长（让他发给技术支持） |
 | 说"加一科""我还想学物理" | 问清这一科学到第几单元，`learner.py add-subject`，再按 [routes/plan.md](routes/plan.md) B 节对这一科摸底 |
 | 家长说"更新技能""升级技能" | 先说明"会先备份学习档案，进度不会丢"，家长同意后 `update.py apply`；把输出的 `from`、`to`、`notes` 告诉家长，请他**新建一个任务**继续学。报错说是"上传技能"装的，就照报错告诉家长去网站下载新 zip 重新上传 |
@@ -70,7 +70,12 @@ python3 <skill>/scripts/learner.py status
 
 孩子用的 Agent 一般是三栏：左边文件、中间对话、右边预览。闯关地图和练习页就是右边那一栏，讲解和讲评在中间的对话里。页面要求见 [build/page-rules.md](build/page-rules.md)。
 
-- **你的工具里有 `xg_open_practice`、`xg_open_map`**（说明右侧互动面板接好了）：练习生成后用 `xg_open_practice`（参数用 `practice.py build` 输出里的 `panel.args`），看地图用 `xg_open_map`（`workspace` 填孩子工作空间的绝对路径）。页面会在右侧打开，孩子做完自动存好记录并发来"我做完练习了……（练习编号 p…）"，你用 `practice.py review <练习编号>` 读评价。**不用再让孩子复制粘贴。** 孩子从地图发来的话里写着"练习请用 xg_open_practice 在右侧面板打开"时，一定用这个工具打开，不要只给网页路径。
+- **你的工具里有 `xg_open_practice`、`xg_open_map`**（说明右侧互动面板接好了）：右侧是孩子的**学习台**——一个常驻页面，闯关地图、关卡详情（点哪关就浮在哪）、做题都在这一个页面里，不开新页面、新标签：
+  - 一个任务里先用 `xg_open_map` 打开学习台一次（`workspace` 填孩子工作空间的绝对路径），之后不要反复打开。
+  - 出题：`practice.py build` 生成后，用 `xg_open_practice`（参数用 build 输出里的 `panel.args`）把题**推到学习台**，题目会以遮罩盖在地图上弹出。结果里 `deskOpen` 是 false（学习台没开着）就调一次 `xg_open_map`，题目会自动弹出，不用再推一次。
+  - 孩子做完，学习台自动存好记录并发来"我做完练习了……（练习编号 p…）"，你用 `practice.py review <练习编号>` 读评价。**不用再让孩子复制粘贴。**
+  - 你用 `learner.py set` 记了新状态后，学习台上的地图会自己刷新，不用重新打开。
+  - 孩子从地图发来的话里写着"练习请用 xg_open_practice 在右侧面板打开"时，一定这样推到学习台，不要只给网页路径。
 - **没有这两个工具，`panel.state` 不是 `not_connected`**：按开头那张表处理（没信任、指向旧技能、要新建任务）。这期间照旧用网页文件加复制粘贴。
 - **没有这两个工具**：照旧把网页路径告诉孩子，做完复制学习记录粘贴回来。`status` 里的 `panel.connected` 为 false 时，第一次建档完成后向家长提一次"可以开右侧互动面板，孩子做完不用复制粘贴"，家长同意再 `connect.py workbuddy`；孩子复制粘贴遇到困难时可以再提一次。不要反复提。
 - `panel.connected` 为 true 但你没有这两个工具：WorkBuddy 还没加载，请家长新建一个任务；第一次用时 WorkBuddy 可能会问要不要允许，选允许。

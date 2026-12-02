@@ -1,6 +1,7 @@
 """xgteacher-self-study-skills 脚本测试。运行：python3 -m unittest discover -s tests -v（在项目根目录）"""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -141,7 +142,9 @@ class LearnerFlow(unittest.TestCase):
         self.assertIn('"sections"', html)
 
     def test_diagnosis_set_and_unlock(self):
-        self.init_kid()
+        # 建档说学到第 7 单元（和下面摸底的范围一致）；第 8 单元还没学，补差时要从那里找
+        run("learner.py", "init", "--nickname", "小禾", "--birth", "2017-09", "--grade", "3", "--term", "上",
+            "--unit", "7", "--subject", "数学", home=self.home)
         _, d = run("kg.py", "diagnose", "--subject", "math", "--unit", "7", home=self.home)
         self.assertTrue(all(i["unit"] <= 7 for i in d["items"]))
         _, ap = run("learner.py", "apply-diagnosis", "--book", "math_3a_rjb", "--unit", "7",
@@ -193,6 +196,59 @@ def fake_trace(session, step, node, results):
     return {"schema": "xg-trace/2", "session": session, "node": node, "step": step, "items": items,
             "summary": {"total": len(items), "firstTryCorrect": sum(f for _, f in results),
                         "finalCorrect": sum(f for _, f in results), "hints": 0, "durationMs": 5000, "byNode": by}}
+
+
+class StartingPoint(unittest.TestCase):
+    """实测反馈：说了七上学过了、摸底也做了，还是从第一单元有理数开始学。"""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="xg-start-")
+
+    def tearDown(self):
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def init(self, unit):
+        return run("learner.py", "init", "--nickname", "小禾", "--birth", "2013-09", "--grade", "7", "--term", "上",
+                   "--unit", str(unit), "--subject", "math", home=self.home)[1]
+
+    def test_units_already_learned_are_not_the_starting_point(self):
+        out = self.init(5)
+        nxt = out["profile"]["subjects"]["math"]["next"]
+        g = X.Graph("math")
+        chapters = {s["id"]: ch["order"] for ch in g.book_map("math_7a_rjb")["chapters"] for s in ch["stages"]}
+        self.assertTrue(nxt)
+        self.assertTrue(all(chapters.get(d["id"], 99) > 5 for d in nxt), nxt)   # 不会再从第一单元开始
+
+    def test_whole_book_learned_moves_on_to_the_next_book(self):
+        out = self.init(99)
+        nxt = out["profile"]["subjects"]["math"]["next"]
+        self.assertTrue(nxt)
+        self.assertTrue(all(d["id"].startswith("math_7b_") for d in nxt), nxt)
+        self.assertIn("下一册", nxt[0]["why"])
+
+    def test_diagnosis_record_is_applied_as_soon_as_it_is_saved(self):
+        import base64
+        self.init(5)
+        g = X.Graph("math")
+        learned = [s["id"] for ch in g.book_map("math_7a_rjb")["chapters"] if ch["order"] <= 5 for s in ch["stages"]
+                   if s["id"].startswith("math_7a_")]
+        wrong, right = learned[0], learned[-1]
+        spec = {"step": "diagnose", "title": "摸底", "items": [
+            {"type": "truefalse", "q": "a", "answer": True, "node": wrong, "hint": "h", "explain": "e"},
+            {"type": "truefalse", "q": "b", "answer": True, "node": right, "hint": "h", "explain": "e"},
+            {"type": "truefalse", "q": "c", "answer": True, "node": right, "hint": "h", "explain": "e"}]}
+        p = os.path.join(self.home, "spec.json")
+        X.write_json_file(p, spec, ensure_ascii=False)
+        session = run("practice.py", "build", p, home=self.home)[1]["session"]
+        trace = fake_trace(session, "diagnose", None, [(wrong, False), (right, True), (right, True)])
+        rec = "XGR0." + base64.urlsafe_b64encode(json.dumps(trace).encode()).decode().rstrip("=")
+        out = run("practice.py", "result", rec, home=self.home)[1]
+        applied = out["diagnosisApplied"]
+        self.assertEqual(applied[0]["book"], "math_7a_rjb")
+        self.assertIn(wrong, applied[0]["needLearn"])
+        st = X.read_json(os.path.join(self.home, "学习档案", "progress.json"))["items"]
+        self.assertEqual(st[wrong]["state"], "none")
+        self.assertEqual(st[right]["state"], "default")
 
 
 class Practice(unittest.TestCase):
@@ -573,8 +629,11 @@ class Panel(unittest.TestCase):
         self.assertIn("io.modelcontextprotocol/ui", r["capabilities"]["extensions"])
         self.p.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         tools = {t["name"]: t for t in self.rpc("tools/list")["result"]["tools"]}
-        self.assertEqual(tools["xg_open_practice"]["_meta"]["ui"]["resourceUri"], "ui://xgteacher/practice")
-        self.assertEqual(tools["xg_open_practice"]["_meta"]["workbuddy"]["ui"]["launchSurface"], "panel")
+        # 学习台：只有地图（学习台）开页面；练习推到学习台，不再开新页面
+        self.assertEqual(tools["xg_open_map"]["_meta"]["ui"]["resourceUri"], "ui://xgteacher/map")
+        self.assertEqual(tools["xg_open_map"]["_meta"]["workbuddy"]["ui"]["launchSurface"], "panel")
+        self.assertNotIn("_meta", tools["xg_open_practice"])
+        self.assertEqual(tools["xg_desk_poll"]["_meta"]["ui"]["visibility"], ["app"])
         self.assertEqual(tools["xg_save_practice"]["_meta"]["ui"]["visibility"], ["app"])   # AI 看不到
         for uri in ("ui://xgteacher/practice", "ui://xgteacher/map"):
             c = self.rpc("resources/read", {"uri": uri})["result"]["contents"][0]
@@ -667,6 +726,24 @@ class Panel(unittest.TestCase):
         self.assertIn("指向这一份技能：是", p.stdout)
         self.assertIn("服务自检：通过", p.stdout)
 
+    def test_desk_gets_the_pushed_practice_and_sees_progress_change(self):
+        r = self.call("xg_open_practice", workspace=self.home, session=self.session)
+        self.assertFalse(r["structuredContent"]["deskOpen"])                    # 学习台还没开：提示 AI 先开
+        self.assertIn("xg_open_map", r["content"][0]["text"])
+        poll = self.call("xg_desk_poll", workspace=self.home)["structuredContent"]
+        self.assertEqual(poll["pending"]["session"], self.session)              # 学习台一开就拿到这套题
+        r = self.call("xg_open_practice", workspace=self.home, session=self.session)
+        self.assertTrue(r["structuredContent"]["deskOpen"])                     # 学习台刚来问过：算开着
+        page = self.call("xg_page_data", kind="practice_page", workspace=self.home, session=self.session)["structuredContent"]
+        self.assertIn("window.XG_DESK = true", page["html"])
+        self.assertIn("小高老师 · AI 自学 skill", page["html"])
+        v0 = poll["progressVersion"]
+        trace = fake_trace(self.session, "practice", SPEC["node"], [(SPEC["node"], True)] * len(SPEC["items"]))
+        self.call("xg_save_practice", workspace=self.home, record=trace)
+        poll = self.call("xg_desk_poll", workspace=self.home)["structuredContent"]
+        self.assertIsNone(poll["pending"])                                      # 做完就不再弹
+        self.assertGreater(poll["progressVersion"], v0)                         # 记录存了：学习台会刷新
+
     def test_open_load_save_review(self):
         r = self.call("xg_open_practice", workspace=self.home, session=self.session)
         self.assertFalse(r.get("isError"), r)
@@ -723,10 +800,12 @@ class Panel(unittest.TestCase):
 
     def test_file_pages_still_work_without_panel(self):
         html = X.read_text(os.path.join(self.home, "学习档案", "练习", [f for f in os.listdir(os.path.join(self.home, "学习档案", "练习")) if f.endswith(".html")][0]))
-        self.assertTrue("window.XG_PRACTICE = " in html and "XGPractice(window.XG_PRACTICE, null)" in html)
+        self.assertTrue("window.XG_PRACTICE = " in html and "XGPractice(window.XG_PRACTICE, desk ?" in html)
+        self.assertNotIn("window.XG_DESK = true", html)   # 网页文件不是学习台里的遮罩：照旧自己跑、复制粘贴
         self.assertTrue('html[data-shape="tall"]' in html and "复制学习记录" in html)
         m = X.read_text(os.path.join(self.home, "学习档案", "闯关地图-数学.html"))
-        self.assertTrue("window.XG = " in m and "XGMap(window.XG, null)" in m and 'html[data-shape="square"]' in m)
+        self.assertTrue("window.XG = " in m and "window.XGMapUpdate" in m and re.search(r'html\[data-shape="?square"?\]', m))
+        self.assertIn('<script type="module">', m)   # 学习台是 Vue 构建出来的单文件页面（ui/），JS、CSS 都内联
 
 
 if __name__ == "__main__":

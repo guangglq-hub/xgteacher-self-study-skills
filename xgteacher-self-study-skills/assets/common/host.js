@@ -136,8 +136,9 @@
       host.on("toolResult", function (r) { clearTimeout(t); resolve(r); });
     });
   };
-  host.callTool = function (name, args, timeoutMs) {
-    return request("tools/call", { name: name, arguments: args || {} }, timeoutMs || 30000).then(function (r) {
+  // quiet：学习台的轮询这类反复调用不写进诊断日志，免得刷屏
+  host.callTool = function (name, args, timeoutMs, quiet) {
+    return request("tools/call", { name: name, arguments: args || {} }, timeoutMs || 30000, quiet).then(function (r) {
       if (r && r.isError) {
         var msg = ((r.content || [])[0] || {}).text || "工具出错";
         throw new Error(msg);

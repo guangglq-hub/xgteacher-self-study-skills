@@ -9,7 +9,7 @@
 
 ## 安装
 
-1. 打包：`python3 tools/package.py`（先跑测试，通过才打包），得到 `dist/xgteacher-self-study-skills.zip`。
+1. 打包：`python3 tools/package.py`（先构建页面、再跑测试，通过才打包），得到 `dist/xgteacher-self-study-skills.zip`。构建页面要本机有 Node；装技能的人不需要。
 2. WorkBuddy 里：**专家·技能·连接器 → 技能 → 添加技能 → 上传技能**，选这个 zip。
 3. 给孩子建一个文件夹当工作空间，在里面开始。
 
@@ -20,6 +20,7 @@
 | 位置 | 内容 |
 |---|---|
 | `xgteacher-self-study-skills/` | 技能包本体：`SKILL.md` 入口、`routes/` 三条路线、`learn/` 学习循环、`build/` 出网页的规范、`scripts/` 脚本（只用 Python 标准库）、`assets/` 页面模板、`data/kgraph/` 图谱数据 |
+| `ui/` | 页面源码（Vue 3 + Vite）：`desk/` 是学习台（闯关地图），`npm run build` 打成单个 HTML 放到 `assets/map/map.html`；改学习台改这里，不要直接改 map.html |
 | `tests/` | 测试：`python3 -m unittest discover -s tests` |
 | `tools/` | 打包、从原始数据重建图谱、右侧面板的三栏模拟测试页（`panel_harness.py`） |
 | `prototypes/` | 闯关地图原型 |

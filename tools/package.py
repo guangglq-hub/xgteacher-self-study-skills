@@ -6,7 +6,8 @@
                                             （旧版本的 zip 会删掉，只留最新一个），随网站一起发布
 
 发版前先改 xgteacher-self-study-skills/version.json 里的 version、date、notes。
-先跑测试，测试不过不打包。
+先构建页面（ui/ 里的 Vue 源码 → assets/map/map.html，需要本机有 Node），再跑测试，测试不过不打包。
+用户那边拿到的是构建好的单个 HTML，不需要 Node。
 """
 import hashlib
 import json
@@ -37,7 +38,23 @@ def build_zip(src, out):
     return n
 
 
+def build_pages():
+    """ui/ 里的 Vue 页面构建成技能包里的单文件 HTML（第一次会先装依赖）。"""
+    ui = os.path.join(ROOT, "ui")
+    npm = shutil.which("npm")
+    if not npm:
+        sys.exit("没找到 npm：页面是 Vue 写的，打包前要先构建（装 Node 后再试）")
+    if not os.path.isdir(os.path.join(ui, "node_modules")):
+        subprocess.run([npm, "ci" if os.path.exists(os.path.join(ui, "package-lock.json")) else "install"], cwd=ui, check=True)
+    r = subprocess.run([npm, "run", "build"], cwd=ui, capture_output=True, text=True)
+    if r.returncode != 0:
+        print(r.stdout[-2000:], r.stderr[-2000:])
+        sys.exit("页面构建失败，不打包")
+    print(r.stdout.strip().splitlines()[-1])
+
+
 def main():
+    build_pages()
     t = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT, capture_output=True, text=True)
     if t.returncode != 0:
         print(t.stdout[-2000:], t.stderr[-2000:])
