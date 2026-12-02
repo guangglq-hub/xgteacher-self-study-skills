@@ -1,0 +1,510 @@
+"""xgteacher-self-study-skills 脚本共用模块：读图谱、读写学习档案、算解锁和下一关、生成地图数据。
+
+只用 Python 标准库。图谱在技能包的 data/kgraph/ 下；孩子的学习档案在当前工作空间的「学习档案/」下。
+"""
+import json
+import os
+import re
+import sys
+from collections import defaultdict
+from datetime import date, datetime
+
+SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(SKILL_DIR, "data", "kgraph")
+ASSETS_DIR = os.path.join(SKILL_DIR, "assets")
+SUBJECTS = {"math": "数学", "physics": "物理", "chemistry": "化学", "biology": "生物"}
+SUBJECT_BY_NAME = {v: k for k, v in SUBJECTS.items()}
+STATES = ("none", "explained", "practiced", "mastered", "default")
+DONE = ("mastered", "default")
+STATE_LABEL = {"none": "没学", "explained": "讲过", "practiced": "练习通过", "mastered": "举一反三通过", "default": "默认已会"}
+
+
+def utf8_stdout():
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+
+
+def emit(obj):
+    print(json.dumps(obj, ensure_ascii=False, indent=1))
+
+
+def fail(msg, code=2):
+    emit({"ok": False, "error": msg})
+    sys.exit(code)
+
+
+def read_json(p):
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def read_text(p):
+    with open(p, encoding="utf-8") as f:
+        return f.read()
+
+
+def write_json_file(p, obj, **kw):
+    kw.setdefault("ensure_ascii", False)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(obj, f, **kw)
+
+
+def book_of(node_id):
+    m = re.match(r"^(.*?_rjb)", node_id or "")
+    return m.group(1) if m else ""
+
+
+def subject_of(node_id):
+    return (node_id or "").split("_")[0]
+
+
+def today():
+    return date.today().isoformat()
+
+
+# ---------------------------------------------------------------- 图谱
+
+class Graph:
+    def __init__(self, subject):
+        if subject not in SUBJECTS:
+            fail(f"不支持的学科：{subject}（只有 {', '.join(SUBJECTS)}）")
+        g = read_json(os.path.join(DATA_DIR, subject + ".json"))
+        self.subject = subject
+        self.name = g["subjectName"]
+        self.books = g["books"]
+        self.book = {b["id"]: b for b in self.books}
+        self.chapter = {}
+        for b in self.books:
+            for c in b["chapters"]:
+                self.chapter[c["id"]] = dict(c, book=b["id"])
+        self.nodes = g["nodes"]
+        self.out = defaultdict(lambda: defaultdict(list))   # out[type][s] -> [t]
+        self.inn = defaultdict(lambda: defaultdict(list))   # inn[type][t] -> [s]
+        self.rel_text = {}
+        for e in g["edges"]:
+            s, t, typ = e[0], e[1], e[2]
+            self.out[typ][s].append(t)
+            self.inn[typ][t].append(s)
+            if len(e) > 3:
+                self.rel_text[(s, t)] = e[3]
+        self._exercises = None
+
+    # 基本信息
+    def order(self, book_id):
+        b = self.book.get(book_id)
+        return b["order"] if b else 999
+
+    def name_of(self, i):
+        n = self.nodes.get(i)
+        return n["name"] if n else i
+
+    def where(self, i):
+        """知识点在教材里的位置。"""
+        n = self.nodes.get(i, {})
+        ch = self.chapter.get(n.get("chapter", ""))
+        b = self.book.get(ch["book"] if ch else book_of(i), {})
+        out = {"book": b.get("id", ""), "bookName": b.get("name", ""), "bookShort": b.get("short", "")}
+        if ch:
+            out.update({"chapter": ch["id"], "unit": ch["order"], "unitName": ch["name"]})
+        if n.get("section"):
+            out["section"] = self.name_of(n["section"])
+        return out
+
+    def brief(self, i, prog=None):
+        n = self.nodes.get(i, {})
+        d = {"id": i, "name": n.get("name", i), "kind": n.get("kind", "")}
+        d.update(self.where(i))
+        if prog is not None:
+            d["state"] = prog.state(i)
+        return d
+
+    # 先修：只认同一册或更早学期的（构建时已删掉指向以后学期的噪声）
+    def prereqs(self, i):
+        return list(self.inn["prerequisites_for"].get(i, []))
+
+    def unlocks(self, i):
+        return list(self.out["prerequisites_for"].get(i, []))
+
+    def stage_nodes(self):
+        return [i for i, n in self.nodes.items() if n["kind"] in ("concept", "skill")]
+
+    # 习题
+    def exercises(self):
+        if self._exercises is None:
+            self._exercises = []
+            for i, n in self.nodes.items():
+                if n["kind"] == "exercise":
+                    self._exercises.append({"id": i, "stem": n.get("stem", n["name"]), "answer": n.get("answer", ""),
+                                            "analysis": n.get("analysis", ""), "type": n.get("type", ""),
+                                            "difficulty": n.get("difficulty"), "book": book_of(i),
+                                            "nodes": self.out["tests_concept"].get(i, []) + self.out["tests_skill"].get(i, [])})
+            p = os.path.join(DATA_DIR, self.subject + "-exercises.json")
+            if os.path.exists(p):
+                self._exercises += read_json(p)["exercises"]
+        return self._exercises
+
+    def exercises_for(self, i, limit=6):
+        return [e for e in self.exercises() if i in e["nodes"]][:limit]
+
+    def detail(self, i, prog=None):
+        n = self.nodes.get(i)
+        if not n:
+            fail(f"图谱里没有这个编号：{i}")
+        d = self.brief(i, prog)
+        for k in ("definition", "description", "formula", "examples", "aliases", "unit", "importance",
+                  "instrument", "process", "phenomena", "conclusion", "stem", "answer", "analysis"):
+            if n.get(k):
+                d[k] = n[k]
+        lst = lambda ids: [self.brief(x, prog) for x in ids]
+        d["prereqs"] = lst(self.prereqs(i))
+        d["unlocks"] = lst(self.unlocks(i))
+        d["isA"] = lst(self.out["is_a"].get(i, []))
+        d["subTypes"] = lst(self.inn["is_a"].get(i, []))
+        d["related"] = [dict(self.brief(x, prog), relation=self.rel_text.get((i, x)) or self.rel_text.get((x, i), ""))
+                        for x in self.out["relates_to"].get(i, []) + self.inn["relates_to"].get(i, [])]
+        d["experiments"] = lst(self.inn["verifies"].get(i, []))
+        d["exercises"] = self.exercises_for(i)
+        return d
+
+    # 搜索：按名字、别名、定义找知识点
+    def find(self, text, books=None, limit=8):
+        text = norm(text)
+        tb = bigrams(text)
+        res = []
+        for i in self.stage_nodes():
+            if books and book_of(i) not in books:
+                continue
+            n = self.nodes[i]
+            names = [norm(n["name"])] + [norm(a) for a in aliases(n)]
+            score = 0.0
+            for k, nm in enumerate(names):
+                if not nm:
+                    continue
+                if nm == text:
+                    score = max(score, 100 - k * 5)
+                elif len(nm) >= 2 and (nm in text or text in nm):
+                    score = max(score, 60 + 20 * min(len(nm), len(text)) / max(len(nm), len(text)))
+                score = max(score, 50 * jaccard(tb, bigrams(nm)))
+            score += 15 * jaccard(tb, bigrams(norm(n.get("definition", "") + n.get("description", ""))))
+            if score >= 12:
+                res.append((score, i))
+        res.sort(key=lambda x: (-x[0], self.order(book_of(x[1]))))
+        return [dict(self.brief(i), score=round(s, 1)) for s, i in res[:limit]]
+
+    # 题目 → 候选知识点：比对相似习题、题目里直接出现的知识点名、定义相似度
+    def match_problem(self, text, books=None, limit=5):
+        t = norm(text)
+        tb = bigrams(re.sub(r"[\d.]+", "#", t))   # 比较题目时数字不算，只看文字结构
+        votes = defaultdict(float)
+        why = defaultdict(list)
+        sims = []
+        for e in self.exercises():
+            if books and e["book"] not in books:
+                continue
+            s = jaccard(tb, bigrams(re.sub(r"[\d.]+", "#", norm(e["stem"]))))
+            if s > 0.15:
+                sims.append((s, e))
+        sims.sort(key=lambda x: -x[0])
+        for s, e in sims[:8]:
+            for nid in e["nodes"]:
+                votes[nid] += 40 * s
+                why[nid].append(f"像课本习题：{e['stem'][:30]}")
+        for i in self.stage_nodes():
+            if books and book_of(i) not in books:
+                continue
+            n = self.nodes[i]
+            for nm in [n["name"]] + aliases(n):
+                nm2 = norm(nm)
+                if len(nm2) >= 2 and nm2 in t:
+                    votes[i] += 10 + 2 * len(nm2)
+                    why[i].append(f"题目里出现「{nm}」")
+                    break
+            d = norm(n.get("definition", "") + n.get("description", ""))
+            if d:
+                s = jaccard(tb, bigrams(d))
+                if s > 0.08:
+                    votes[i] += 30 * s
+        ranked = sorted(votes.items(), key=lambda x: (-x[1], self.order(book_of(x[0]))))[:limit]
+        return {"candidates": [dict(self.brief(i), score=round(v, 1), why=why[i][:3]) for i, v in ranked],
+                "similarExercises": [{"id": e["id"], "stem": e["stem"][:80], "similarity": round(s, 2),
+                                      "nodes": [self.name_of(x) for x in e["nodes"]]} for s, e in sims[:3]]}
+
+    # 一册书的闯关地图数据（地图网页用）
+    def book_map(self, book_id):
+        b = self.book[book_id]
+        sec_to_ch = {s: t for s, ts in self.out["is_part_of"].items() for t in ts if self.nodes.get(s, {}).get("kind") == "section"}
+        chapters, refs_needed = [], set()
+        for ch in b["chapters"]:
+            items, seen, sec_of = [], set(), {}
+            # 先按节收（初高中知识点挂在节上），再收直接挂在单元上的（小学数学）
+            for sec in ch["sections"]:
+                for s in self.inn["appears_in"].get(sec, []):
+                    if self.nodes.get(s, {}).get("kind") in ("concept", "skill"):
+                        sec_of.setdefault(s, sec)
+            for s in [x for sec in ch["sections"] for x in self.inn["appears_in"].get(sec, [])] + self.inn["appears_in"].get(ch["id"], []):
+                if self.nodes.get(s, {}).get("kind") in ("concept", "skill") and s not in seen:
+                    seen.add(s)
+                    items.append(s)
+            items.sort(key=lambda x: (0 if self.nodes[x]["kind"] == "concept" else 1, num_tail(x)))
+            inner = [(s, t) for t in items for s in self.prereqs(t) if s in seen]
+            layer = {}
+
+            def depth(i, stack=()):
+                if i in layer:
+                    return layer[i]
+                if i in stack:
+                    return 0
+                ps = [s for s, t in inner if t == i]
+                layer[i] = 0 if not ps else 1 + max(depth(p, stack + (i,)) for p in ps)
+                return layer[i]
+
+            stages = []
+            for k, i in enumerate(items):
+                n = self.nodes[i]
+                needs = [s for s in self.prereqs(i) if s not in seen]
+                far = [t for t in self.unlocks(i) if t not in seen and self.order(book_of(t)) >= b["order"]]
+                refs_needed.update(needs + far)
+                stages.append({"id": i, "kind": n["kind"], "name": n["name"],
+                               "text": (n.get("definition") or n.get("description") or "").strip(),
+                               "formula": n.get("formula", ""), "layer": depth(i), "order": k,
+                               "needs": needs, "unlocksFar": far, **({"sec": sec_of[i]} if i in sec_of else {})})
+            nxt = []
+            for t in self.out["leads_to"].get(ch["id"], []):
+                if t in self.chapter:
+                    tb = self.book[self.chapter[t]["book"]]
+                    nxt.append({"id": t, "name": self.chapter[t]["name"], "book": tb["name"]})
+            secs = [{"id": x, "name": self.name_of(x)} for x in ch["sections"] if any(st.get("sec") == x for st in stages)]
+            chapters.append({"id": ch["id"], "order": ch["order"], "name": ch["name"], "stages": stages,
+                             "roads": [[s, t] for s, t in inner], "next": nxt, "sections": secs})
+        refs = {}
+        for i in sorted(refs_needed):
+            w = self.where(i)
+            refs[i] = {"name": self.name_of(i), "book": w["book"], "bookName": w["bookName"],
+                       "ch": w.get("chapter", ""), "chName": w.get("unitName", "")}
+        return {"id": book_id, "name": b["name"], "short": b["short"], "chapters": chapters, "refs": refs}
+
+
+def aliases(n):
+    a = n.get("aliases") or []
+    return [a] if isinstance(a, str) else list(a)
+
+
+def norm(s):
+    s = str(s or "").strip().lower()
+    s = s.translate(str.maketrans("０１２３４５６７８９（）：，。！？＋－×÷＝", "0123456789():,.!?+-*/="))
+    return re.sub(r"[\s$\\{}]|mathrm|frac", "", s)
+
+
+def bigrams(s):
+    return {s[i:i + 2] for i in range(len(s) - 1)} or ({s} if s else set())
+
+
+def jaccard(a, b):
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def num_tail(i):
+    m = re.search(r"(\d+)$", i)
+    return int(m.group(1)) if m else 0
+
+
+# ---------------------------------------------------------------- 学习档案
+
+class Learner:
+    """孩子工作空间里的「学习档案/」。"""
+
+    def __init__(self, home=None):
+        base = home or os.environ.get("XG_HOME") or os.getcwd()
+        self.dir = base if os.path.basename(os.path.normpath(base)) == "学习档案" else os.path.join(base, "学习档案")
+        self.profile_path = os.path.join(self.dir, "profile.json")
+        self.progress_path = os.path.join(self.dir, "progress.json")
+        self.records_dir = os.path.join(self.dir, "records")
+        self.profile = load_json(self.profile_path)
+        self.progress = load_json(self.progress_path) or {"schema": "xg-progress/1", "defaultBooks": [], "current": None, "items": {}}
+
+    @property
+    def exists(self):
+        return self.profile is not None
+
+    def state(self, i):
+        it = self.progress["items"].get(i)
+        if it and it.get("state"):
+            return it["state"]
+        return "default" if book_of(i) in self.progress.get("defaultBooks", []) else "none"
+
+    def done(self, i):
+        return self.state(i) in DONE
+
+    def save(self):
+        os.makedirs(self.records_dir, exist_ok=True)
+        save_json(self.progress_path, self.progress)
+        if self.profile is not None:
+            save_json(self.profile_path, self.profile)
+
+    def age(self, on=None):
+        b = (self.profile or {}).get("birth")
+        if not b:
+            return None
+        y, m = map(int, b.split("-")[:2])
+        on = on or date.today()
+        return on.year - y - (1 if on.month < m else 0)
+
+    def current_book(self, subject):
+        return ((self.profile or {}).get("subjects", {}).get(subject) or {}).get("book")
+
+
+def load_json(p):
+    try:
+        return read_json(p)
+    except FileNotFoundError:
+        return None
+
+
+def save_json(p, obj):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, p)
+
+
+def book_for_grade(graph, grade, term):
+    """年级 + 上下册 → 这一学科对应的书。高中不按年级分册，需要明确给出。"""
+    if grade >= 10:
+        return None
+    code = f"{grade}{'a' if term == '上' else 'b'}"
+    for b in graph.books:
+        if b["id"].split("_")[1] in (code, str(grade)):
+            return b["id"]
+    return None
+
+
+# ---------------------------------------------------------------- 下一关
+
+def frontier(graph, prog, book_id, limit=6):
+    """最近发展区：自己还没会、但先修都会了的知识点。当前这册优先，其次是以前学期留下的缺口，再其次是下一册。"""
+    cur = graph.order(book_id)
+    ranked = []
+    for b in graph.books:
+        if b["order"] > cur + 5:
+            continue
+        m = graph.book_map(b["id"]) if b["id"] == book_id or b["order"] < cur else None
+        order_in = {}
+        if m:
+            for ch in m["chapters"]:
+                for s in ch["stages"]:
+                    order_in.setdefault(s["id"], (ch["order"], s["layer"], s["order"]))
+        for i in (order_in or {}):
+            if book_of(i) != b["id"] or prog.done(i):
+                continue
+            if all(prog.done(p) for p in graph.prereqs(i)):
+                tier = 0 if b["id"] == book_id else 1
+                ranked.append(((tier, -b["order"] if tier else 0) + order_in[i], i))
+    ranked.sort()
+    out = []
+    for key, i in ranked[:limit]:
+        d = graph.brief(i, prog)
+        d["why"] = "当前这一册，先修都会了" if key[0] == 0 else "以前学期的缺口，先修都会了"
+        out.append(d)
+    return out
+
+
+def backfill_chain(graph, prog, node, max_depth=4):
+    """补差：沿先修往回找还没会的，按从最底层到最上层排好。"""
+    order, seen = [], set()
+
+    def visit(i, d):
+        if i in seen or d > max_depth:
+            return
+        seen.add(i)
+        for p in graph.prereqs(i):
+            if not prog.done(p):
+                visit(p, d + 1)
+        if i != node and not prog.done(i):
+            order.append(i)
+
+    visit(node, 0)
+    return [graph.brief(i, prog) for i in order]
+
+
+def diagnostic_plan(graph, book_id, upto_unit, per_unit=2):
+    """建档摸底：当前学期已学的单元里，每单元挑最能说明问题的几个知识点（重要的、靠后的），附课本习题当出题参考。"""
+    m = graph.book_map(book_id)
+    picks = []
+    for ch in m["chapters"]:
+        if ch["order"] > upto_unit:
+            continue
+        own = [s for s in ch["stages"] if book_of(s["id"]) == book_id] or ch["stages"]
+        own.sort(key=lambda s: (0 if graph.nodes[s["id"]].get("importance") == "重要" else 1, -s["layer"], 0 if s["kind"] == "concept" else 1))
+        for s in own[:per_unit]:
+            picks.append({"unit": ch["order"], "unitName": ch["name"], "id": s["id"], "name": s["name"], "kind": s["kind"],
+                          "text": s["text"], "formula": s["formula"],
+                          "prereqsInUnit": [graph.name_of(a) for a, b in ch["roads"] if b == s["id"]],
+                          "seedExercises": [{"stem": e["stem"][:120], "answer": str(e.get("answer", ""))[:60]} for e in graph.exercises_for(s["id"], 2)]})
+    return picks
+
+
+# ---------------------------------------------------------------- 品牌与页面素材（闯关地图、练习网页共用）
+
+BRAND_TEXT = "小高老师 · AI 自学 skill"
+VISUAL_TYPES = {"fraction", "array", "groups", "numberline", "clock", "bars", "shape", "counters"}
+
+
+def logo_data_uri():
+    import base64
+    with open(os.path.join(ASSETS_DIR, "brand", "logo.jpg"), "rb") as f:
+        return "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
+
+
+def visuals_js():
+    return read_text(os.path.join(ASSETS_DIR, "common", "visuals.js"))
+
+
+def host_js():
+    """页面外框：右侧面板回传（MCP Apps）+ 三种版式 + 太挤提示。"""
+    return read_text(os.path.join(ASSETS_DIR, "common", "host.js"))
+
+
+def fill_page(tpl, **parts):
+    """把模板里的占位符换成实际内容，并检查品牌标识还在（硬性要求：每个页面都要有小高老师 logo 和名称）。"""
+    ver = (load_json(os.path.join(SKILL_DIR, "version.json")) or {}).get("version", "")
+    html = (tpl.replace("__XG_LOGO__", logo_data_uri()).replace("/*__XG_VISUALS__*/", visuals_js())
+            .replace("/*__XG_HOST__*/", host_js()).replace("__XG_VERSION__", "v" + ver if ver else ""))
+    for k, v in parts.items():
+        html = html.replace("/*__" + k + "__*/", v)
+    if "data:image/jpeg;base64," not in html or "小高老师" not in html or "AI 自学 skill" not in html:
+        fail("页面缺少小高老师品牌标识，模板被改坏了")
+    return html
+
+
+def check_visual(v):
+    """检查示意图参数，返回错误列表。"""
+    if not isinstance(v, dict) or v.get("type") not in VISUAL_TYPES:
+        return [f"visual.type 只能是 {', '.join(sorted(VISUAL_TYPES))}"]
+    t, errs = v["type"], []
+    need = {"fraction": ["parts"], "array": ["rows", "cols"], "groups": ["groups", "each"], "numberline": ["from", "to"],
+            "clock": ["h"], "bars": ["rows"], "shape": ["kind"], "counters": ["count"]}[t]
+    for k in need:
+        if k not in v:
+            errs.append(f"visual（{t}）缺少 {k}")
+    return errs
+
+
+def clean_svg(svg):
+    """题目配图只允许纯 SVG 图形：去掉脚本、事件和外链。"""
+    if not svg:
+        return ""
+    svg = str(svg)
+    if not re.match(r"^\s*<svg[\s>]", svg, re.I):
+        return ""
+    svg = re.sub(r"<\s*(script|foreignObject|iframe|image)[\s\S]*?(</\s*\1\s*>|/>)", "", svg, flags=re.I)
+    svg = re.sub(r"\son\w+\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)", "", svg, flags=re.I)
+    svg = re.sub(r"(href\s*=\s*[\"'])\s*(javascript:|https?:)[^\"']*", r"\1#", svg, flags=re.I)
+    return svg
+
+
+def now_iso():
+    return datetime.now().astimezone().isoformat(timespec="seconds")

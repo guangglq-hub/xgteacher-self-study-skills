@@ -1,0 +1,350 @@
+"""孩子的学习档案：建档、查状态、更新进度、生成闯关地图、存学习记录。所有输出都是 JSON。
+
+    python3 learner.py status                                   入口第一步：有没有档案、学到哪、下一关
+    python3 learner.py init --nickname 小禾 --birth 2017-09 --grade 3 --term 上 --unit 8 --subject math
+                                                                首次建档（高中加 --book math_bx1_rjb）
+    python3 learner.py add-subject --subject physics --grade 8 --term 上 --unit 2
+    python3 learner.py set math_3a_rjb_cpt26 explained --note "复述覆盖了 3/3 要点"
+                                                                更新一个知识点的状态（自动刷新地图）
+    python3 learner.py apply-diagnosis --book math_3a_rjb --unit 7 --failed id1,id2 --asked 14
+                                                                应用摸底结果（已学单元默认会，答错的和依赖它的算没学）
+    python3 learner.py mark --state default --nodes id1,id2     批量标记
+    python3 learner.py record --kind retell --node math_3a_rjb_cpt26 --json '{"points": ...}'
+                                                                存一条学习记录（复述、错题、攻题…）
+    python3 learner.py map [--subject math]                     重新生成闯关地图页面
+    python3 learner.py current math_3a_rjb_cpt26                标记"正在学"的关卡
+
+状态：none 没学 / explained 讲过 / practiced 练习通过 / mastered 举一反三通过 / default 默认已会
+学习档案默认在当前目录的「学习档案/」，也可以用 --home 指定。
+"""
+import argparse
+import base64
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import xglib as X  # noqa: E402
+import update as U  # noqa: E402
+import connect as C  # noqa: E402
+
+GRADE_CN = "零一二三四五六七八九十"
+
+
+def grade_text(g):
+    if g <= 6:
+        return GRADE_CN[g] + "年级"
+    if g <= 9:
+        return ("初一", "初二", "初三")[g - 7]
+    return ("高一", "高二", "高三")[min(g, 12) - 10]
+
+
+def resolve_subject(s):
+    s = X.SUBJECT_BY_NAME.get(s, s)
+    if s not in X.SUBJECTS:
+        X.fail(f"只支持理科：数学 / 物理 / 化学 / 生物（收到 {s}）")
+    return s
+
+
+def subject_entry(g, grade, term, unit, book=None, edition="人教版"):
+    book = book or X.book_for_grade(g, grade, term)
+    if not book:
+        hint = "、".join(f"{b['id']}（{b['name']}）" for b in g.books if b["stage"] == "高中")
+        X.fail(f"高中不按年级分册，请用 --book 指定当前这一册：{hint}" if grade >= 10 else
+               f"{g.name}没有 {grade_text(grade)}{term}册的教材（{g.name}从 {g.books[0]['name']} 开始）")
+    if book not in g.book:
+        X.fail(f"没有这一册：{book}")
+    return {"book": book, "unit": unit, "edition": edition}
+
+
+def default_books(g, book):
+    """建档规则：当前这一册之前的所有册默认已会。"""
+    cur = g.order(book)
+    return [b["id"] for b in g.books if b["order"] < cur]
+
+
+def summary(lr):
+    out = {"ok": True, "hasProfile": lr.exists, "home": lr.dir, "skillVersion": U.read_version()["version"],
+           "panel": C.panel_state()}
+    note = U.notice(lr)
+    if note:
+        out["update"] = note
+    if not lr.exists:
+        out["next"] = "没有学习档案：走规划路线，先建档（routes/plan.md）"
+        return out
+    p = lr.profile
+    out["profile"] = {"nickname": p["nickname"], "age": lr.age(), "grade": grade_text(p["grade"]),
+                      "input": p.get("input", "voice"), "subjects": {}}
+    items = lr.progress["items"]
+    for subj, info in p["subjects"].items():
+        g = X.Graph(subj)
+        counts = {k: 0 for k in X.STATES}
+        for i, it in items.items():
+            if X.subject_of(i) == subj:
+                counts[it["state"]] = counts.get(it["state"], 0) + 1
+        out["profile"]["subjects"][subj] = {
+            "name": g.name, "book": info["book"], "bookName": g.book[info["book"]]["name"], "unit": info.get("unit"),
+            "edition": info.get("edition"), "counts": {X.STATE_LABEL[k]: v for k, v in counts.items() if v},
+            "defaultBooks": [b for b in lr.progress.get("defaultBooks", []) if X.subject_of(b) == subj],
+            "next": X.frontier(g, lr, info["book"], 3),
+            "map": os.path.join(lr.dir, f"闯关地图-{g.name}.html"),
+        }
+    cur = lr.progress.get("current")
+    if cur:
+        g = X.Graph(X.subject_of(cur))
+        out["current"] = g.brief(cur, lr)
+        out["current"]["stateLabel"] = X.STATE_LABEL[lr.state(cur)]
+    out["recentRecords"] = sorted(os.listdir(lr.records_dir))[-5:] if os.path.isdir(lr.records_dir) else []
+    return out
+
+
+# ---------------------------------------------------------------- 地图页面
+
+def map_data(lr, subject):
+    """闯关地图要用的全部数据：地图、进度、背景图。网页文件和右侧互动面板（mcp_server.py）共用。"""
+    g = X.Graph(subject)
+    info = lr.profile["subjects"][subject]
+    cur = g.order(info["book"])
+    # 这一科以前的全部学期（孩子能回看已经点亮的）+ 当前册 + 往后两册（看到前面的路）
+    books = [b for b in g.books if b["order"] <= cur or b["order"] in sorted(x["order"] for x in g.books if x["order"] > cur)[:2]]
+    maps = {b["id"]: g.book_map(b["id"]) for b in books}
+    p = lr.profile
+    progress = {
+        "learner": {"nickname": p["nickname"], "grade": grade_text(p["grade"]), "currentBook": info["book"]},
+        "defaultBooks": lr.progress.get("defaultBooks", []),
+        "current": lr.progress.get("current") if X.subject_of(lr.progress.get("current") or "") == subject else None,
+        "items": {k: {"state": v["state"]} for k, v in lr.progress["items"].items() if X.subject_of(k) == subject},
+    }
+    bg = []
+    bgdir = os.path.join(X.ASSETS_DIR, "map", "bg")
+    for n in range(1, 11):
+        f = os.path.join(bgdir, f"scene-{n:02d}.jpg")
+        bg.append("data:image/jpeg;base64," + base64.b64encode(open(f, "rb").read()).decode() if os.path.exists(f) else "")
+    return {"subject": subject, "subjectName": g.name,
+            "books": [[b["id"], b["short"]] for b in books], "maps": maps, "progress": progress, "bg": bg,
+            "version": U.read_version()["version"], "update": U.pending_version(lr)}
+
+
+def build_map(lr, subject):
+    """生成自包含的闯关地图页面：地图数据、进度、背景图都打包进 HTML，直接双击就能打开。"""
+    data = map_data(lr, subject)
+    boot = "window.XG = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/") + ";"
+    tpl = X.read_text(os.path.join(X.ASSETS_DIR, "map", "map.html"))
+    html = X.fill_page(tpl, XG_BOOT=boot)
+    out = os.path.join(lr.dir, f"闯关地图-{data['subjectName']}.html")
+    os.makedirs(lr.dir, exist_ok=True)
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(html)
+    return out
+
+
+def refresh_maps(lr, subjects=None):
+    return [build_map(lr, s) for s in (subjects or lr.profile["subjects"].keys())]
+
+
+# ---------------------------------------------------------------- 命令
+
+def cmd_init(a, lr):
+    if lr.exists and not a.force:
+        X.fail("已经有学习档案了。要重新建档请加 --force（旧进度会被覆盖）")
+    subj = resolve_subject(a.subject)
+    g = X.Graph(subj)
+    if not re.fullmatch(r"\d{4}-\d{2}", a.birth or ""):
+        X.fail("出生年月格式是 YYYY-MM，例如 2017-09")
+    entry = subject_entry(g, a.grade, a.term, a.unit, a.book, a.edition)
+    lr.profile = {"schema": "xg-profile/1", "nickname": a.nickname, "birth": a.birth, "grade": a.grade, "term": a.term,
+                  "subjects": {subj: entry}, "input": a.input, "createdAt": X.today()}
+    lr.progress = {"schema": "xg-progress/1", "defaultBooks": default_books(g, entry["book"]), "current": None, "items": {}}
+    lr.save()
+    maps = refresh_maps(lr)
+    out = summary(lr)
+    out["created"] = True
+    out["maps"] = maps
+    out["next"] = "建档完成。下一步：对当前这一册已经学过的单元做摸底（kg.py diagnose）"
+    X.emit(out)
+
+
+def cmd_add_subject(a, lr):
+    if not lr.exists:
+        X.fail("还没有学习档案，先 init")
+    subj = resolve_subject(a.subject)
+    g = X.Graph(subj)
+    entry = subject_entry(g, a.grade or lr.profile["grade"], a.term or lr.profile.get("term", "上"), a.unit, a.book, a.edition)
+    lr.profile["subjects"][subj] = entry
+    keep = [b for b in lr.progress.get("defaultBooks", []) if X.subject_of(b) != subj]
+    lr.progress["defaultBooks"] = keep + default_books(g, entry["book"])
+    lr.save()
+    X.emit({"ok": True, "subject": subj, "entry": entry, "maps": refresh_maps(lr, [subj])})
+
+
+def cmd_set(a, lr):
+    if not lr.exists:
+        X.fail("还没有学习档案")
+    if a.state not in X.STATES:
+        X.fail(f"状态只能是：{', '.join(X.STATES)}")
+    g = X.Graph(X.subject_of(a.node))
+    if a.node not in g.nodes:
+        X.fail(f"图谱里没有这个编号：{a.node}")
+    before = lr.state(a.node)
+    it = lr.progress["items"].get(a.node, {})
+    hist = it.get("history", [])
+    hist.append({"state": a.state, "date": X.today(), **({"note": a.note} if a.note else {})})
+    it.update({"state": a.state, "date": X.today(), "history": hist[-10:]})
+    if a.evidence:
+        it.setdefault("evidence", []).append(a.evidence)
+    lr.progress["items"][a.node] = it
+    if a.state in ("explained", "practiced"):
+        lr.progress["current"] = a.node
+    elif a.state in X.DONE and lr.progress.get("current") == a.node:
+        lr.progress["current"] = None
+    lr.save()
+    out = {"ok": True, "node": g.brief(a.node), "from": X.STATE_LABEL[before], "to": X.STATE_LABEL[a.state],
+           "maps": refresh_maps(lr, [X.subject_of(a.node)])}
+    if a.state == "mastered":
+        book = lr.current_book(g.subject) or X.book_of(a.node)
+        out["unlockedNow"] = [g.brief(t, lr) for t in g.unlocks(a.node) if not lr.done(t) and all(lr.done(p) for p in g.prereqs(t))]
+        out["next"] = X.frontier(g, lr, book, 3)
+    X.emit(out)
+
+
+def cmd_mark(a, lr):
+    if not lr.exists:
+        X.fail("还没有学习档案")
+    if a.state not in X.STATES:
+        X.fail(f"状态只能是：{', '.join(X.STATES)}")
+    nodes = [n.strip() for n in a.nodes.split(",") if n.strip()]
+    subjects = set()
+    for n in nodes:
+        g = X.Graph(X.subject_of(n))
+        if n not in g.nodes:
+            X.fail(f"图谱里没有这个编号：{n}")
+        lr.progress["items"][n] = {"state": a.state, "date": X.today(), "history": [{"state": a.state, "date": X.today(), "note": a.note or "批量标记"}]}
+        subjects.add(g.subject)
+    lr.save()
+    X.emit({"ok": True, "count": len(nodes), "state": X.STATE_LABEL[a.state], "maps": refresh_maps(lr, list(subjects))})
+
+
+def cmd_apply_diagnosis(a, lr):
+    """摸底结果：当前这一册已学的单元整体算"默认已会"；答错的知识点、以及本册里依赖它的知识点算"没学"。
+    往前探上一册时同样用这个命令（--book 给上一册，--unit 给 99 表示整册）。"""
+    if not lr.exists:
+        X.fail("还没有学习档案")
+    g = X.Graph(X.subject_of(a.book))
+    if a.book not in g.book:
+        X.fail(f"没有这一册：{a.book}")
+    failed = [n.strip() for n in (a.failed or "").split(",") if n.strip()]
+    for n in failed:
+        if n not in g.nodes:
+            X.fail(f"图谱里没有这个编号：{n}")
+    m = g.book_map(a.book)
+    learned = [s["id"] for ch in m["chapters"] if ch["order"] <= a.unit for s in ch["stages"] if X.book_of(s["id"]) == a.book]
+    # 依赖答错知识点的（本册内，沿解锁方向）也不能算会
+    weak, stack = set(failed), list(failed)
+    while stack:
+        for t in g.unlocks(stack.pop()):
+            if t in learned and t not in weak:
+                weak.add(t)
+                stack.append(t)
+    note = f"摸底：{g.book[a.book]['name']} 第 1–{min(a.unit, len(m['chapters']))} 单元"
+    for n in learned:
+        if lr.progress["items"].get(n, {}).get("state") in ("explained", "practiced", "mastered"):
+            continue  # 已经有真实学习记录的不覆盖
+        st = "none" if n in weak else "default"
+        lr.progress["items"][n] = {"state": st, "date": X.today(), "history": [{"state": st, "date": X.today(), "note": note}]}
+    for n in failed:
+        if n not in learned:
+            lr.progress["items"][n] = {"state": "none", "date": X.today(), "history": [{"state": "none", "date": X.today(), "note": note + "（答错）"}]}
+    lr.save()
+    X.emit({"ok": True, "book": a.book, "uptoUnit": a.unit, "markedKnown": len([n for n in learned if n not in weak]),
+            "needLearn": [g.brief(n, lr) for n in sorted(weak, key=lambda x: (g.nodes[x].get("chapter", ""), x))],
+            "failRate": round(len(failed) / max(1, a.asked), 2) if a.asked else None,
+            "maps": refresh_maps(lr, [g.subject])})
+
+
+def cmd_current(a, lr):
+    if not lr.exists:
+        X.fail("还没有学习档案")
+    lr.progress["current"] = a.node
+    lr.save()
+    X.emit({"ok": True, "current": a.node, "maps": refresh_maps(lr, [X.subject_of(a.node)])})
+
+
+def cmd_record(a, lr):
+    if not lr.exists:
+        X.fail("还没有学习档案")
+    try:
+        body = json.loads(a.json) if a.json else {}
+    except json.JSONDecodeError as e:
+        X.fail(f"--json 不是合法 JSON：{e}")
+    safe = re.sub(r"[^\w\-]", "", a.node or "general")[-40:]
+    name = f"{X.today()}-{a.kind}-{safe}-{X.now_iso()[11:19].replace(':', '')}.json"
+    path = os.path.join(lr.records_dir, name)
+    X.save_json(path, {"schema": "xg-record/1", "kind": a.kind, "node": a.node, "at": X.now_iso(), **body})
+    if a.node and a.node in lr.progress["items"]:
+        lr.progress["items"][a.node].setdefault("evidence", []).append("records/" + name)
+        lr.save()
+    X.emit({"ok": True, "path": path})
+
+
+def main():
+    X.utf8_stdout()
+    p = argparse.ArgumentParser(description="孩子的学习档案")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name in ("status", "init", "add-subject", "set", "mark", "apply-diagnosis", "record", "map", "current"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--home")
+    s = sub.choices
+    for name in ("init", "add-subject"):
+        s[name].add_argument("--subject", required=True)
+        s[name].add_argument("--grade", type=int, required=(name == "init"))
+        s[name].add_argument("--term", choices=["上", "下"], required=(name == "init"))
+        s[name].add_argument("--unit", type=int, required=True, help="这学期学到第几单元（还没开学填 0）")
+        s[name].add_argument("--book", help="直接指定当前这一册（高中必填）")
+        s[name].add_argument("--edition", default="人教版")
+    s["init"].add_argument("--nickname", required=True)
+    s["init"].add_argument("--birth", required=True, help="出生年月 YYYY-MM")
+    s["init"].add_argument("--input", default="voice", choices=["voice", "typing"])
+    s["init"].add_argument("--force", action="store_true")
+    s["set"].add_argument("node")
+    s["set"].add_argument("state")
+    s["set"].add_argument("--note")
+    s["set"].add_argument("--evidence")
+    s["mark"].add_argument("--state", required=True)
+    s["mark"].add_argument("--nodes", required=True)
+    s["mark"].add_argument("--note")
+    s["record"].add_argument("--kind", required=True, help="retell / remedy / deepdive / diagnose / feedback …")
+    s["record"].add_argument("--node")
+    s["record"].add_argument("--json")
+    s["apply-diagnosis"].add_argument("--book", required=True)
+    s["apply-diagnosis"].add_argument("--unit", type=int, required=True, help="已学到第几单元；整册给 99")
+    s["apply-diagnosis"].add_argument("--failed", default="", help="答错的知识点编号，逗号分隔")
+    s["apply-diagnosis"].add_argument("--asked", type=int, default=0, help="一共考了几个知识点（用来算错误率）")
+    s["map"].add_argument("--subject")
+    s["current"].add_argument("node")
+    a = p.parse_args()
+    lr = X.Learner(a.home)
+    if a.cmd == "status":
+        X.emit(summary(lr))
+    elif a.cmd == "init":
+        cmd_init(a, lr)
+    elif a.cmd == "add-subject":
+        cmd_add_subject(a, lr)
+    elif a.cmd == "set":
+        cmd_set(a, lr)
+    elif a.cmd == "mark":
+        cmd_mark(a, lr)
+    elif a.cmd == "record":
+        cmd_record(a, lr)
+    elif a.cmd == "apply-diagnosis":
+        cmd_apply_diagnosis(a, lr)
+    elif a.cmd == "current":
+        cmd_current(a, lr)
+    elif a.cmd == "map":
+        if not lr.exists:
+            X.fail("还没有学习档案")
+        X.emit({"ok": True, "maps": refresh_maps(lr, [resolve_subject(a.subject)] if a.subject else None)})
+
+
+if __name__ == "__main__":
+    main()

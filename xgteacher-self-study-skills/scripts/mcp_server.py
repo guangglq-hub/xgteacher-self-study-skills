@@ -1,0 +1,294 @@
+"""小高老师右侧互动面板：一个 MCP 服务（只用 Python 标准库，stdio）。
+
+在支持 MCP Apps 的 Agent 里（WorkBuddy、Claude、ChatGPT、VS Code…），闯关地图和练习页直接在右侧面板打开，
+孩子做完，学习记录自动存进学习档案，并在对话里发一句"我做完了"，AI 接着讲评——不用再复制粘贴。
+
+    装到 WorkBuddy：python3 scripts/connect.py workbuddy      （家长同意后再装）
+    自己测：        python3 scripts/mcp_server.py --selftest
+
+给 AI 用的工具（visibility 含 model）：
+    xg_open_practice  {workspace, session}   在右侧打开一套练习（session 是 practice.py build 给的练习编号）
+    xg_open_map       {workspace, subject?}  在右侧打开闯关地图
+只给页面用的工具（visibility 只有 app，AI 看不到）：
+    xg_page_data      {kind, workspace, …}   页面要的数据（题目 / 地图）
+    xg_save_practice  {workspace, record}    做完自动把逐题记录存进 学习档案/records/
+
+workspace 是孩子的工作空间文件夹（里面有「学习档案/」），用绝对路径。
+"""
+import base64
+import contextlib
+import glob
+import io
+import json
+import os
+import re
+import sys
+import traceback
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import xglib as X  # noqa: E402
+import learner as L  # noqa: E402
+import practice as P  # noqa: E402
+import update as U  # noqa: E402
+
+NAME = "xgteacher"
+UI_EXT = "io.modelcontextprotocol/ui"
+UI_MIME = "text/html;profile=mcp-app"
+VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+RES_PRACTICE = "ui://xgteacher/practice"
+RES_MAP = "ui://xgteacher/map"
+SESSION_RE = re.compile(r"p\d{12}[0-9a-f]{4}")
+
+INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧互动面板。练习页用 practice.py build 生成后，"
+                "用 xg_open_practice 在右侧打开；闯关地图用 xg_open_map。孩子做完，页面会自动存好学习记录并发来"
+                "「我做完练习了……（练习编号 p…）」，这时运行 practice.py review <练习编号> 拿评价。")
+
+
+def ui_meta(resource, model=True):
+    # launchSurface=panel：WorkBuddy 在右侧面板打开（不认识这个字段的 Agent 会忽略，照常显示在对话里）
+    return {"ui": {"resourceUri": resource, "visibility": ["model", "app"] if model else ["app"]},
+            "workbuddy": {"ui": {"launchSurface": "panel"}}}
+
+
+WS = {"type": "string", "description": "孩子的工作空间文件夹的绝对路径（里面有「学习档案/」）"}
+TOOLS = [
+    {"name": "xg_open_practice", "title": "在右侧打开练习",
+     "description": "在右侧面板打开一套练习网页。先用 practice.py build 生成练习，拿到练习编号 session。孩子做完会自动发回结果。",
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": {"type": "string", "description": "练习编号，比如 p202612021030ab12"}},
+                     "required": ["workspace", "session"]},
+     "_meta": ui_meta(RES_PRACTICE)},
+    {"name": "xg_open_map", "title": "在右侧打开闯关地图",
+     "description": "在右侧面板打开孩子的闯关地图（一学期一张，点亮的关卡、下一关、可以直接把要学的内容发给小高老师）。",
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "subject": {"type": "string", "description": "math / physics / chemistry / biology（或中文），不填用正在学的那一科"}},
+                     "required": ["workspace"]},
+     "_meta": ui_meta(RES_MAP)},
+    {"name": "xg_page_data", "title": "页面数据（页面自己用）",
+     "description": "右侧页面打开后取数据用，AI 不用调。",
+     "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["practice", "map"]}, "workspace": WS,
+                                                      "session": {"type": "string"}, "subject": {"type": "string"}},
+                     "required": ["kind", "workspace"]},
+     "_meta": {"ui": {"visibility": ["app"]}}},
+    {"name": "xg_save_practice", "title": "保存练习记录（页面自己用）",
+     "description": "右侧练习页做完自动保存逐题记录，AI 不用调。",
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "record": {"type": "object"}}, "required": ["workspace", "record"]},
+     "_meta": {"ui": {"visibility": ["app"]}}},
+]
+
+
+class ToolError(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def captured():
+    """脚本里的 X.fail 会往标准输出打 JSON 再退出：在 MCP 服务里标准输出是通信线路，必须接住，变成工具错误。"""
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            yield buf
+    except SystemExit:
+        try:
+            msg = json.loads(buf.getvalue()).get("error")
+        except (ValueError, AttributeError):
+            msg = None
+        raise ToolError(msg or buf.getvalue().strip() or "出错了")
+
+
+def learner_at(workspace):
+    if not workspace or not isinstance(workspace, str) or not os.path.isabs(workspace):
+        raise ToolError("workspace 要给孩子工作空间文件夹的绝对路径")
+    ws = os.path.realpath(workspace)
+    if os.path.basename(ws) == "学习档案":
+        ws = os.path.dirname(ws)
+    lr = X.Learner(ws)
+    if not os.path.isdir(lr.dir):
+        raise ToolError(f"这个文件夹里没有「学习档案/」：{ws}")
+    return ws, lr
+
+
+def practice_spec(lr, session):
+    if not isinstance(session, str) or not SESSION_RE.fullmatch(session):
+        raise ToolError("练习编号不对（应该像 p202612021030ab12）")
+    spec = P.find_spec(lr, session)
+    if not spec:
+        raise ToolError(f"学习档案里找不到练习 {session}，先用 practice.py build 生成")
+    return spec
+
+
+def pick_subject(lr, subject):
+    if not lr.exists:
+        raise ToolError("还没有学习档案：先建档（learner.py init）")
+    subs = list(lr.profile.get("subjects", {}).keys())
+    if subject:
+        with captured():
+            s = L.resolve_subject(subject)
+        if s not in subs:
+            raise ToolError(f"档案里还没有{X.SUBJECTS[s]}（已有：{'、'.join(X.SUBJECTS[x] for x in subs)}）")
+        return s
+    cur = X.subject_of(lr.progress.get("current") or "")
+    return cur if cur in subs else subs[0]
+
+
+def text_result(text, structured=None, error=False):
+    r = {"content": [{"type": "text", "text": text}]}
+    if structured is not None:
+        r["structuredContent"] = structured
+    if error:
+        r["isError"] = True
+    return r
+
+
+def call_tool(name, args):
+    args = args or {}
+    if name == "xg_open_practice":
+        ws, lr = learner_at(args.get("workspace"))
+        spec = practice_spec(lr, args.get("session"))
+        n = len(spec.get("items", []))
+        return text_result(f"练习「{spec.get('title')}」（{n} 道题）已经在右侧打开。孩子做完，页面会自动存好记录并在对话里说「我做完练习了」，"
+                           f"那时运行 practice.py review {spec['session']} 看评价。孩子做题时别催，等消息。",
+                           {"kind": "practice", "workspace": ws, "session": spec["session"], "title": spec.get("title"), "items": n})
+    if name == "xg_open_map":
+        ws, lr = learner_at(args.get("workspace"))
+        subject = pick_subject(lr, args.get("subject"))
+        return text_result(f"{X.SUBJECTS[subject]}闯关地图已经在右侧打开。孩子点「发给小高老师」，选好的学习内容会直接发到对话里。",
+                           {"kind": "map", "workspace": ws, "subject": subject})
+    if name == "xg_page_data":
+        ws, lr = learner_at(args.get("workspace"))
+        if args.get("kind") == "practice":
+            data = P.page_data(practice_spec(lr, args.get("session")))
+        elif args.get("kind") == "map":
+            with captured():
+                data = L.map_data(lr, pick_subject(lr, args.get("subject")))
+            data.pop("bg", None)   # 背景图随页面模板给（window.XG_BG），不重复传
+        else:
+            raise ToolError("kind 只能是 practice 或 map")
+        return text_result("ok", {"data": data})
+    if name == "xg_save_practice":
+        ws, lr = learner_at(args.get("workspace"))
+        rec = args.get("record")
+        if not isinstance(rec, dict) or rec.get("schema") not in P.TRACE_SCHEMAS:
+            raise ToolError("这不是练习页的学习记录")
+        practice_spec(lr, rec.get("session"))   # 只收这个学习档案里出过的练习
+        with captured():
+            out = P.save_trace(lr, rec)
+        ev = out["evaluation"]
+        return text_result(f"学习记录已保存：{os.path.relpath(out['saved'], ws)}",
+                           {"saved": os.path.relpath(out["saved"], ws), "passed": ev.get("passed"),
+                            "firstTryRate": ev.get("firstTryRate"), "finalRate": ev.get("finalRate")})
+    raise ToolError(f"没有这个工具：{name}")
+
+
+def resource_html(uri):
+    if uri == RES_PRACTICE:
+        tpl = X.read_text(os.path.join(X.ASSETS_DIR, "practice", "practice.html"))
+        return X.fill_page(tpl)
+    if uri == RES_MAP:
+        tpl = X.read_text(os.path.join(X.ASSETS_DIR, "map", "map.html"))
+        bg = []
+        for f in sorted(glob.glob(os.path.join(X.ASSETS_DIR, "map", "bg", "scene-*.jpg"))):
+            with open(f, "rb") as fh:
+                bg.append("data:image/jpeg;base64," + base64.b64encode(fh.read()).decode())
+        return X.fill_page(tpl, XG_BOOT="window.XG_BG = " + json.dumps(bg) + ";")
+    return None
+
+
+RESOURCES = [
+    {"uri": RES_PRACTICE, "name": "xgteacher-practice", "title": "小高老师 · 闯关练习", "mimeType": UI_MIME,
+     "description": "练习网页（题目由 xg_page_data 给）"},
+    {"uri": RES_MAP, "name": "xgteacher-map", "title": "小高老师 · 闯关地图", "mimeType": UI_MIME,
+     "description": "闯关地图（地图数据由 xg_page_data 给）"},
+]
+RES_META = {"ui": {"prefersBorder": False, "permissions": {"clipboardWrite": {}}}}
+
+
+def capabilities():
+    return {"tools": {"listChanged": False}, "resources": {"listChanged": False, "subscribe": False},
+            "extensions": {UI_EXT: {}}}
+
+
+def server_info():
+    return {"name": NAME, "title": "小高老师 · AI 自学", "version": U.read_version().get("version", "0")}
+
+
+def handle(msg):
+    """处理一条 JSON-RPC 请求，返回 result（dict）；通知返回 None。出错抛 RpcError。"""
+    method, params = msg.get("method"), msg.get("params") or {}
+    if method == "initialize":
+        want = params.get("protocolVersion")
+        return {"protocolVersion": want if want in VERSIONS else VERSIONS[0], "capabilities": capabilities(),
+                "serverInfo": server_info(), "instructions": INSTRUCTIONS}
+    if method == "server/discover":
+        return {"supportedVersions": VERSIONS, "capabilities": capabilities(), "serverInfo": server_info(), "instructions": INSTRUCTIONS}
+    if method == "ping":
+        return {}
+    if method == "tools/list":
+        return {"tools": TOOLS}
+    if method == "tools/call":
+        try:
+            return call_tool(params.get("name"), params.get("arguments"))
+        except ToolError as e:
+            return text_result(str(e), error=True)
+    if method == "resources/list":
+        return {"resources": RESOURCES}
+    if method == "resources/templates/list":
+        return {"resourceTemplates": []}
+    if method == "resources/read":
+        uri = params.get("uri")
+        html = resource_html(uri)
+        if html is None:
+            raise RpcError(-32002, f"没有这个页面：{uri}")
+        return {"contents": [{"uri": uri, "mimeType": UI_MIME, "text": html, "_meta": RES_META}]}
+    if method == "prompts/list":
+        return {"prompts": []}
+    if method in ("logging/setLevel",):
+        return {}
+    raise RpcError(-32601, f"不支持：{method}")
+
+
+class RpcError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def serve():
+    wire = sys.stdout.buffer
+    sys.stdout = sys.stderr   # 任何零散 print 都去标准错误，通信线路只走 JSON-RPC
+    for raw in sys.stdin.buffer:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line.decode("utf-8"))
+        except ValueError:
+            out = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "不是 JSON"}}
+        else:
+            if not isinstance(msg, dict) or "method" not in msg:
+                continue   # 回复或者乱码：服务端不发请求，忽略
+            if "id" not in msg:
+                continue   # 通知（notifications/initialized、cancelled…）不用回
+            try:
+                out = {"jsonrpc": "2.0", "id": msg["id"], "result": handle(msg)}
+            except RpcError as e:
+                out = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": e.code, "message": str(e)}}
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc(file=sys.stderr)
+                out = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": f"内部错误：{e}"}}
+        wire.write(json.dumps(out, ensure_ascii=False).encode("utf-8") + b"\n")
+        wire.flush()
+
+
+def selftest():
+    """不连 Agent，自己把握手、工具列表、两个页面模板跑一遍。"""
+    X.utf8_stdout()
+    init = handle({"method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {"extensions": {UI_EXT: {"mimeTypes": [UI_MIME]}}}}})
+    names = [t["name"] for t in handle({"method": "tools/list"})["tools"]]
+    pages = {r["uri"]: len(handle({"method": "resources/read", "params": {"uri": r["uri"]}})["contents"][0]["text"]) for r in RESOURCES}
+    X.emit({"ok": True, "server": init["serverInfo"], "protocol": init["protocolVersion"], "tools": names, "pageBytes": pages})
+
+
+if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        selftest()
+    else:
+        serve()

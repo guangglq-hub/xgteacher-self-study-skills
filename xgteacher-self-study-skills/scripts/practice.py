@@ -1,0 +1,391 @@
+"""练习网页：用固定模板生成、回收操作记录、评价。所有输出都是 JSON。
+
+    python3 practice.py build 题目.json        检查题目数据 → 生成练习网页（在 学习档案/练习/ 下）
+    python3 practice.py collect <练习编号>      找回孩子做完导出的记录文件 → 存进 records/ → 给出评价
+    python3 practice.py result "XGR1.…"       孩子粘贴回来的「学习记录」（完整逐题记录，首选）→ 存进 records/ → 评价
+    python3 practice.py result XG-7F3A-8-5-7-2 只有结果码时（只有汇总，没有逐题）
+    python3 practice.py review p2026…          右侧练习页做完自动发回、已经存好的记录 → 评价
+
+题目数据格式见 build/practice-templates.md。阶段 step：practice 练习 / transfer 举一反三 / diagnose 摸底。
+"""
+import argparse
+import glob
+import json
+import os
+import random
+import re
+import shutil
+import sys
+from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import xglib as X  # noqa: E402
+
+TYPES = {"choice", "multi", "truefalse", "fill", "match", "order"}
+STEPS = {"practice": "练习", "transfer": "举一反三", "diagnose": "摸底"}
+# 通过线：练习 最终答对 ≥ 80% 且一次答对 ≥ 60%；举一反三更难，放宽一点；摸底按知识点看一次答对
+PASS = {"practice": (0.8, 0.6), "transfer": (0.7, 0.5)}
+
+
+def validate(spec):
+    errs = []
+    if spec.get("step") not in STEPS:
+        errs.append(f"step 只能是 {', '.join(STEPS)}")
+    if not spec.get("node") and spec.get("step") != "diagnose":
+        errs.append("缺少 node（知识点编号）")
+    items = spec.get("items") or []
+    if not 3 <= len(items) <= 20:
+        errs.append("题目数量应在 3–20 道之间")
+    for k, it in enumerate(items, 1):
+        t = it.get("type")
+        where = f"第 {k} 题"
+        if t not in TYPES:
+            errs.append(f"{where}：type 只能是 {', '.join(sorted(TYPES))}")
+            continue
+        if not str(it.get("q", "")).strip():
+            errs.append(f"{where}：缺少题干 q")
+        if t in ("choice", "multi"):
+            opts = it.get("options") or []
+            if not 2 <= len(opts) <= 6:
+                errs.append(f"{where}：options 需要 2–6 个")
+            ans = it.get("answer")
+            ans_list = ans if isinstance(ans, list) else [ans]
+            if t == "choice" and not isinstance(ans, int):
+                errs.append(f"{where}：单选的 answer 是选项序号（从 0 开始）")
+            if any(not isinstance(a, int) or not 0 <= a < len(opts) for a in ans_list):
+                errs.append(f"{where}：answer 序号超出选项范围")
+            if len(set(map(str, opts))) < len(opts):
+                errs.append(f"{where}：选项有重复")
+        elif t == "truefalse" and not isinstance(it.get("answer"), bool):
+            errs.append(f"{where}：判断题 answer 是 true / false")
+        elif t == "fill" and not (it.get("answer") or it.get("answer") == 0):
+            errs.append(f"{where}：填空题 answer 是正确答案或几种可接受写法的列表")
+        elif t == "match":
+            pairs = it.get("pairs") or []
+            if not 2 <= len(pairs) <= 6 or any(len(p) != 2 for p in pairs):
+                errs.append(f"{where}：pairs 需要 2–6 对 [左, 右]")
+        elif t == "order" and not 2 <= len(it.get("items") or []) <= 7:
+            errs.append(f"{where}：items 需要 2–7 项（按正确顺序写）")
+        if spec.get("step") == "diagnose" and not it.get("node"):
+            errs.append(f"{where}：摸底题每道都要标 node（考的是哪个知识点）")
+        if it.get("visual"):
+            errs += [f"{where}：{e}" for e in X.check_visual(it["visual"])]
+        for nid in [it.get("node")] if it.get("node") else []:
+            if nid not in X.Graph(X.subject_of(nid)).nodes:
+                errs.append(f"{where}：图谱里没有 {nid}")
+    if spec.get("node"):
+        g = X.Graph(X.subject_of(spec["node"]))
+        if spec["node"] not in g.nodes:
+            errs.append(f"图谱里没有 {spec['node']}")
+    return errs
+
+
+clean_svg = X.clean_svg
+
+
+def cmd_build(a, lr):
+    try:
+        spec = X.read_json(a.spec)
+    except (OSError, json.JSONDecodeError) as e:
+        X.fail(f"读不了题目文件：{e}")
+    errs = validate(spec)
+    if errs:
+        X.emit({"ok": False, "errors": errs})
+        sys.exit(2)
+    session = "p" + datetime.now().strftime("%Y%m%d%H%M") + format(random.randrange(16 ** 4), "04x")
+    node = spec.get("node") or "diagnose"
+    g = X.Graph(X.subject_of(node)) if spec.get("node") else None
+    title = spec.get("title") or f"{g.name_of(node) if g else '摸底'} · {STEPS[spec['step']]}"
+    items = []
+    for k, it in enumerate(spec["items"], 1):
+        it = dict(it, qid=f"q{k}")
+        it["svg"] = clean_svg(it.get("svg"))
+        items.append(it)
+    short = re.sub(r"^[a-z]+_", "", node)
+    data = page_data(dict(spec, session=session, title=title, items=items))
+    tpl = X.read_text(os.path.join(X.ASSETS_DIR, "practice", "practice.html"))
+    boot = "window.XG_PRACTICE = " + json.dumps(data, ensure_ascii=False).replace("</", "<\\/") + ";"
+    html = X.fill_page(tpl, XG_PRACTICE=boot)
+    out_dir = os.path.join(lr.dir, "练习")
+    os.makedirs(out_dir, exist_ok=True)
+    base = f"{X.today()}-{short}-{spec['step']}-{session}"
+    html_path = os.path.join(out_dir, base + ".html")
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write(html)
+    X.save_json(os.path.join(out_dir, base + ".spec.json"), dict(spec, session=session, title=title, items=items))
+    X.emit({"ok": True, "session": session, "page": html_path, "items": len(items),
+            "tellKid": "打开这个网页做题。做完点「复制学习记录」，回到这里粘贴发送。",
+            "panel": {"tool": "xg_open_practice", "args": {"workspace": os.path.dirname(lr.dir), "session": session},
+                      "note": "接好了右侧互动面板（connect.py status）就用这个工具在右侧打开，孩子做完记录会自动发回来"},
+            "expectFile": data["fileName"]})
+
+
+def page_data(spec):
+    """练习网页要的数据（题目、编号、标题）。网页文件和右侧互动面板（mcp_server.py）共用。"""
+    node = spec.get("node") or "diagnose"
+    short = re.sub(r"^[a-z]+_", "", node)
+    return {"session": spec["session"], "node": spec.get("node"), "step": spec["step"], "title": spec["title"],
+            "items": spec["items"], "fileName": f"xg-{short}-{spec['step']}-{spec['session']}.json"}
+
+
+TRACE_SCHEMAS = {"xg-trace/1", "xg-trace/2"}
+OP_NAME = {"type": "输入", "pick": "勾选", "unpick": "取消勾选", "link": "连线", "unlink": "擦掉线", "add": "放入",
+           "remove": "退回", "move": "挪动", "hint": "看提示", "away": "离开页面", "submit": "提交"}
+REVISE_OPS = {"unpick", "unlink", "remove", "move"}
+
+
+def _sec(ms):
+    return f"{ms / 1000:.1f}秒"
+
+
+def _drafts(ops):
+    """填空停住过的内容；接着往后打（1 → 12）算同一次输入，不算修改。"""
+    out = []
+    for o in ops:
+        if o.get("op") != "type":
+            continue
+        v = str(o.get("v", "")).strip()
+        if out and v and v.startswith(out[-1]) and v != out[-1]:
+            out[-1] = v
+        elif v and (not out or v != out[-1]):
+            out.append(v)
+    return out
+
+
+def process_of(t):
+    """从操作流水看提交前的过程：改了几次、有没有犹豫、是不是先看提示、离开多久。"""
+    ops = t.get("ops")
+    if not ops:
+        return None
+    subs = [i for i, o in enumerate(ops) if o.get("op") == "submit"]
+    before = ops[:subs[0]] if subs else ops
+    first_ok = bool(subs) and bool(ops[subs[0]].get("ok"))
+    first_ms = ops[subs[0]]["t"] if subs else None
+    if t.get("type") == "fill":
+        drafts = _drafts(before)
+        revisions = max(0, len(drafts) - 1)
+        revisit = any(drafts[i] in drafts[:i - 1] for i in range(2, len(drafts)))
+    else:
+        drafts = None
+        revisions = sum(1 for o in before if o.get("op") in REVISE_OPS)
+        seen, revisit = {}, False
+        for o in before:  # 同一个选项/同一根线反复勾了又取消
+            if o.get("op") in ("pick", "link", "add"):
+                seen[o.get("v")] = seen.get(o.get("v"), 0) + 1
+                revisit = revisit or seen[o.get("v")] >= 2
+    flags = []
+    if revisions and first_ok and not revisit:  # 改回原来的答案不算改对，算犹豫
+        flags.append("自己改对：提交前改过答案，交上去就是对的")
+    if revisit or revisions >= 3:
+        flags.append("犹豫：在几个答案之间来回改")
+    if any(o.get("op") == "hint" for o in before):
+        flags.append("先看提示再答")
+    if first_ms is not None and not first_ok and first_ms < 3000:
+        flags.append("答得太快：不到 3 秒就交了，而且错了")
+    away = t.get("awayMs") or sum(o.get("ms", 0) for o in ops if o.get("op") == "away")
+    if away >= 10000:
+        flags.append(f"中途离开页面 {round(away / 1000)} 秒")
+    marks = [0] + [o["t"] for o in before if isinstance(o.get("t"), (int, float))]
+    pause = max((b - a for a, b in zip(marks, marks[1:])), default=0)
+    line = []
+    for o in ops[:30]:
+        name = OP_NAME.get(o.get("op"), o.get("op"))
+        txt = f"{_sec(o.get('t', 0))} {name}"
+        if o.get("op") == "away":
+            txt += f" {round(o.get('ms', 0) / 1000)} 秒"
+        elif o.get("op") == "move":
+            txt += f" {o.get('v')}（第 {o.get('from')} → 第 {o.get('to')} 个）"
+        elif "v" in o:
+            txt += f" {o.get('v') if o.get('v') != '' else '（清空）'}"
+        if o.get("op") == "submit":
+            txt += "（对）" if o.get("ok") else "（错）"
+        line.append(txt)
+    if len(ops) > 30 or t.get("opsCut"):
+        line.append("……（后面还有操作，省略）")
+    out = {"revisionsBeforeFirstSubmit": revisions, "firstActionSec": round(marks[1] / 1000, 1) if len(marks) > 1 else None,
+           "longestPauseSec": round(pause / 1000, 1), "flags": flags, "timeline": "；".join(line)}
+    if drafts is not None:
+        out["drafts"] = drafts
+        out["keys"], out["deletes"] = t.get("keys", 0), t.get("dels", 0)
+    return out
+
+
+def find_spec(lr, session):
+    hits = glob.glob(os.path.join(lr.dir, "练习", f"*{session}.spec.json"))
+    return X.read_json(hits[0]) if hits else None
+
+
+def evaluate(trace, spec):
+    s = trace.get("summary") or {}
+    total = s.get("total") or len(trace.get("items", [])) or 1
+    final, first = s.get("finalCorrect", 0) / total, s.get("firstTryCorrect", 0) / total
+    out = {"step": trace.get("step"), "node": trace.get("node"), "total": total,
+           "firstTryRate": round(first, 2), "finalRate": round(final, 2), "hints": s.get("hints", 0),
+           "minutes": round(s.get("durationMs", 0) / 60000, 1)}
+    step = trace.get("step")
+    if step in PASS:
+        need_final, need_first = PASS[step]
+        out["passed"] = final >= need_final and first >= need_first
+        out["rule"] = f"最终答对 ≥ {int(need_final * 100)}% 且一次答对 ≥ {int(need_first * 100)}%"
+    elif step == "diagnose":
+        by = s.get("byNode") or {}
+        known = [n for n, b in by.items() if b["firstTry"] / max(1, b["total"]) >= 0.5]
+        out["knownNodes"] = known
+        out["failedNodes"] = [n for n in by if n not in known]
+        out["rule"] = "每个知识点：一次答对的题 ≥ 一半算会"
+    # 逐题细节，给孩子讲错在哪
+    items = {it["qid"]: it for it in (spec or {}).get("items", [])}
+    detail = []
+    for t in trace.get("items", []):
+        if not t:
+            continue
+        q = items.get(t.get("qid"), {})
+        d = {"qid": t.get("qid"), "q": str(q.get("q", ""))[:80], "node": t.get("node"),
+             "firstTry": t.get("firstTry"), "finalCorrect": t.get("finalCorrect"),
+             "tries": [x.get("answer") for x in t.get("attempts", [])], "hints": t.get("hints", 0),
+             "seconds": round(t.get("timeMs", 0) / 1000)}
+        pr = process_of(t)
+        if pr:
+            d["process"] = pr
+        detail.append(d)
+    out["wrongOrSlow"] = [d for d in detail if not d["firstTry"] or d["seconds"] > 90]
+    # 提交前的过程：自己改对、犹豫、先看提示、答得太快、离开页面（只用来讲评，不影响是否通过）
+    noted = [d for d in detail if d.get("process", {}).get("flags")]
+    if any("process" in d for d in detail):
+        out["process"] = [{"qid": d["qid"], "q": d["q"], "firstTry": d["firstTry"], **d["process"]} for d in noted]
+        out["processSummary"] = {k: sum(1 for d in noted if any(f.startswith(k) for f in d["process"]["flags"]))
+                                 for k in ("自己改对", "犹豫", "先看提示再答", "答得太快", "中途离开页面")}
+    return out
+
+
+def cmd_collect(a, lr):
+    session = a.session
+    dirs = [os.path.expanduser("~/Downloads"), os.path.expanduser("~/Desktop"), os.getcwd(), lr.dir] + (a.dir or [])
+    hits = []
+    for d in dirs:
+        hits += glob.glob(os.path.join(d, f"*{session}*.json")) + glob.glob(os.path.join(d, "*", f"*{session}*.json"))
+    hits = [h for h in set(hits) if not h.endswith(".spec.json") and os.sep + "records" + os.sep not in h]
+    if not hits:
+        X.emit({"ok": False, "found": False, "searched": dirs,
+                "next": "没找到记录文件：请孩子把下载的 xg-…json 文件拖进对话，或者念出页面上的结果码（用 practice.py code）"})
+        sys.exit(3)
+    path = max(hits, key=os.path.getmtime)
+    try:
+        trace = X.read_json(path)
+    except json.JSONDecodeError:
+        X.fail(f"记录文件损坏：{path}")
+    if trace.get("schema") not in TRACE_SCHEMAS or trace.get("session") != session:
+        X.fail(f"这个文件不是本次练习的记录：{path}")
+    os.makedirs(lr.records_dir, exist_ok=True)
+    dest = os.path.join(lr.records_dir, os.path.basename(path).split(" (")[0].replace(".json", "") + ".json")
+    shutil.copy2(path, dest)
+    if trace.get("node") and trace["node"] in lr.progress["items"]:
+        lr.progress["items"][trace["node"]].setdefault("evidence", []).append("records/" + os.path.basename(dest))
+        lr.save()
+    X.emit({"ok": True, "found": path, "saved": dest, "evaluation": evaluate(trace, find_spec(lr, session))})
+
+
+def decode_record(text):
+    """XGR1.<base64url(deflate-raw(JSON))> 或 XGR0.<base64url(JSON)> → 逐题记录。"""
+    import base64
+    import zlib
+    m = re.search(r"XGR([01])\.([A-Za-z0-9_\-]+)", text)
+    if not m:
+        return None
+    raw = base64.urlsafe_b64decode(m.group(2) + "=" * (-len(m.group(2)) % 4))
+    if m.group(1) == "1":
+        raw = zlib.decompress(raw, -15)
+    return json.loads(raw.decode("utf-8"))
+
+
+def cmd_result(a, lr):
+    text = a.text if a.text != "-" else sys.stdin.read()
+    if "XGR" in text:
+        try:
+            trace = decode_record(text)
+        except Exception as e:  # noqa: BLE001
+            X.fail(f"学习记录解不开（可能没复制完整）：{e}。请孩子再点一次「复制学习记录」重新粘贴")
+        if not trace or trace.get("schema") not in TRACE_SCHEMAS:
+            X.fail("这不是练习网页的学习记录")
+        X.emit(dict(save_trace(lr, trace), source="学习记录（逐题完整）"))
+        return
+    a.code = text
+    cmd_code(a, lr)
+
+
+def save_trace(lr, trace):
+    """把一份逐题记录存进 records/ 并评价。粘贴回来的（result）和右侧面板自动发回来的（mcp_server.py）都走这里。"""
+    session = str(trace.get("session") or "unknown")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", session):
+        X.fail("学习记录里的练习编号不对")
+    os.makedirs(lr.records_dir, exist_ok=True)
+    short = re.sub(r"[^A-Za-z0-9_]", "", re.sub(r"^[a-z]+_", "", trace.get("node") or "diagnose"))[:60] or "diagnose"
+    step = trace.get("step") if trace.get("step") in STEPS else "practice"
+    dest = os.path.join(lr.records_dir, f"xg-{short}-{step}-{session}.json")
+    first = not os.path.exists(dest)
+    X.save_json(dest, trace)
+    rel = "records/" + os.path.basename(dest)
+    if first and trace.get("node") and lr.exists and trace["node"] in lr.progress["items"]:
+        ev = lr.progress["items"][trace["node"]].setdefault("evidence", [])
+        if rel not in ev:
+            ev.append(rel)
+            lr.save()
+    return {"ok": True, "saved": dest, "evaluation": evaluate(trace, find_spec(lr, session))}
+
+
+def cmd_review(a, lr):
+    """右侧面板做完后自动存好的记录：按练习编号找出来评价（孩子不用再粘贴）。"""
+    hits = [h for h in glob.glob(os.path.join(lr.records_dir, f"*{a.session}.json"))]
+    if not hits:
+        X.emit({"ok": False, "found": False,
+                "next": "还没收到这次练习的记录：请孩子在练习页完成页点「发给小高老师」，或者点「复制学习记录」粘贴过来"})
+        sys.exit(3)
+    path = max(hits, key=os.path.getmtime)
+    trace = X.read_json(path)
+    X.emit({"ok": True, "source": "右侧练习页自动发回的记录（逐题完整）", "saved": path,
+            "evaluation": evaluate(trace, find_spec(lr, a.session))})
+
+
+def cmd_code(a, lr):
+    m = re.fullmatch(r"XG-([0-9A-F]{4})-(\d+)-(\d+)-(\d+)-(\d+)", a.code.strip().upper())
+    if not m:
+        X.fail("结果码格式不对，应该像 XG-7F3A-8-5-7-2")
+    tail, total, first, final, hints = m.group(1), *map(int, m.groups()[1:])
+    specs = glob.glob(os.path.join(lr.dir, "练习", f"*{tail.lower()}.spec.json"))
+    spec = X.read_json(max(specs, key=os.path.getmtime)) if specs else {}
+    trace = {"step": spec.get("step"), "node": spec.get("node"), "items": [],
+             "summary": {"total": total, "firstTryCorrect": first, "finalCorrect": final, "hints": hints}}
+    ev = evaluate(trace, spec)
+    ev["note"] = "只有结果码，没有逐题记录：可以判断通没通过，讲错题时需要问孩子哪几题错了。最好请孩子在完成页点「复制学习记录」再粘贴一次"
+    if spec.get("step") == "diagnose":
+        ev["note"] = "摸底只有结果码判断不了哪个知识点没会：请孩子在完成页点「复制学习记录」粘贴过来，再用 practice.py result"
+    if lr.exists:
+        X.save_json(os.path.join(lr.records_dir, f"{X.today()}-code-{tail.lower()}.json"),
+                    {"schema": "xg-trace-code/1", "code": a.code, "session": spec.get("session"), **trace})
+    X.emit({"ok": True, "evaluation": ev})
+
+
+def main():
+    X.utf8_stdout()
+    p = argparse.ArgumentParser(description="练习网页")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build")
+    b.add_argument("spec")
+    c = sub.add_parser("collect")
+    c.add_argument("session")
+    c.add_argument("--dir", action="append", help="额外去找的文件夹（比如孩子说存在了别处）")
+    k = sub.add_parser("code")
+    k.add_argument("code")
+    r = sub.add_parser("result")
+    r.add_argument("text", help="孩子粘贴的学习记录（XGR1.…）或结果码（XG-…）；- 表示从标准输入读")
+    v = sub.add_parser("review")
+    v.add_argument("session", help="练习编号 p…（右侧练习页做完会发「练习编号 p…」过来）")
+    for sp in (b, c, k, r, v):
+        sp.add_argument("--home")
+    a = p.parse_args()
+    lr = X.Learner(a.home)
+    {"build": cmd_build, "collect": cmd_collect, "code": cmd_code, "result": cmd_result, "review": cmd_review}[a.cmd](a, lr)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,907 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>我的闯关地图</title>
+<style>
+  :root {
+    --ink: #2b2a33; --ink-soft: #6b6878; --paper: #fbf7ee; --line: #e7dfcd; --card: #ffffff;
+    --done: #f2b33d; --done-deep: #a86d06; --done-soft: #fff0c9; --def: #f7d88c; --def-deep: #c99a2e;
+    --doing: #6c5ce7; --doing-deep: #3d32a8; --doing-soft: #ebe8ff;
+    --todo: #cbc6bc; --todo-deep: #8d887e; --todo-soft: #efece5;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; color: var(--ink); background: var(--paper); overflow: hidden;
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  @media (max-height: 620px), (max-width: 900px) { body { overflow: auto; } }
+  button { font: inherit; color: inherit; }
+  .app { height: 100vh; min-height: 620px; display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 10px; padding: 12px 16px 14px; }
+
+  /* 顶栏 */
+  .top { display: grid; grid-template-columns: auto minmax(0, 1fr) 300px; gap: 18px; align-items: center; }
+  .who { display: flex; align-items: center; gap: 10px; }
+  .who .logo { width: 48px; height: 48px; border-radius: 50%; border: 2.5px solid var(--ink); background: #fff; object-fit: cover; }
+  .who b { font-size: 18px; display: block; line-height: 1.2; }
+  .who span { font-size: 12px; color: var(--ink-soft); display: block; }
+  .who .brand-sub { letter-spacing: .5px; }
+  /* 有新版本：头像右上角的小角标，点开看怎么更新 */
+  .logo-wrap { position: relative; flex: 0 0 auto; display: flex; }
+  .logo-wrap.has-upd { margin-right: 12px; }
+  .upd-badge { position: absolute; top: -6px; right: -10px; min-width: 24px; height: 20px; padding: 0 6px; border-radius: 10px; border: 2px solid #fff;
+               background: #e2553c; color: #fff; font-size: 12px; font-weight: 800; line-height: 16px; cursor: pointer; box-shadow: 0 2px 6px rgba(226,85,60,.35); }
+  .upd-badge::after { content: ""; position: absolute; inset: -4px; border-radius: 12px; border: 2px solid #e2553c; opacity: 0; animation: updPulse 2.4s ease-out infinite; }
+  @keyframes updPulse { 0% { transform: scale(.8); opacity: .7; } 70%, 100% { transform: scale(1.35); opacity: 0; } }
+  .upd-pop { position: absolute; top: 56px; left: 0; z-index: 30; width: 260px; background: #fff; border: 2px solid var(--ink); border-radius: 14px;
+             padding: 10px 12px; font-size: 13px; line-height: 1.6; box-shadow: 0 6px 18px rgba(0,0,0,.12); }
+  .upd-pop b { font-size: 14px; display: block; }
+  .upd-pop span { display: block; font-size: 13px; color: var(--ink); }
+  .upd-pop .say { margin-top: 6px; background: #faf6ec; border-radius: 10px; padding: 6px 8px; font-weight: 600; }
+  .prog .kid { font-weight: 700; }
+  .brand-foot { position: absolute; right: 12px; bottom: 10px; display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.88);
+                border-radius: 12px; padding: 4px 10px 4px 4px; font-size: 12px; font-weight: 600; }
+  .brand-foot img { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--ink); }
+  .brand-foot .ver { color: var(--ink-soft); font-weight: 500; }
+  .terms { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  .term {
+    flex: 1 0 52px; max-width: 72px; border: 1.5px solid var(--line); background: var(--card); border-radius: 12px;
+    padding: 5px 6px 6px; cursor: pointer; text-align: center; font-size: 14px; position: relative;
+  }
+  .term small { display: block; font-size: 11px; color: var(--ink-soft); }
+  .term .mini { height: 4px; background: var(--todo-soft); border-radius: 9px; margin-top: 4px; overflow: hidden; }
+  .term .mini i { display: block; height: 100%; background: var(--done); }
+  .term.on { border-color: var(--doing); box-shadow: 0 0 0 3px var(--doing-soft); }
+  .term.now::after {
+    content: ""; position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%;
+    background: var(--doing); border: 2px solid #fff;
+  }
+  .prog .label { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
+  .prog .label b { font-size: 20px; }
+  .bar { height: 12px; border-radius: 99px; background: var(--todo-soft); overflow: hidden; display: flex; margin: 5px 0 4px; }
+  .bar i { display: block; height: 100%; }
+  .prog .note { font-size: 12px; color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* 单元条 */
+  .units { display: grid; gap: 8px; }
+  .unit {
+    border: 1.5px solid var(--line); background: var(--card); border-radius: 14px; padding: 6px 8px 7px; cursor: pointer;
+    text-align: left; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 2px 8px; align-items: center; min-width: 0;
+  }
+  .unit .thumb { grid-row: span 2; width: 40px; height: 40px; border-radius: 10px; overflow: hidden; position: relative; }
+  .unit .thumb svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .unit .thumb img { position: absolute; left: 0; bottom: 0; width: 230px; height: auto; }
+  .unit .u-no { font-size: 12px; color: var(--ink-soft); display: flex; justify-content: space-between; }
+  .unit .u-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .unit .mini { grid-column: span 2; height: 4px; background: var(--todo-soft); border-radius: 9px; overflow: hidden; margin-top: 3px; }
+  .unit .mini i { display: block; height: 100%; background: var(--done); }
+  .unit.on { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink) inset; }
+  .unit { position: relative; }
+  .unit .flag { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #fff; display: grid; place-items: center; }
+  .unit .flag.done { background: var(--done); color: #fff; }
+  .unit .flag.here { background: var(--doing); }
+  .unit .flag svg { width: 12px; height: 12px; }
+
+  /* 主区 */
+  .main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; min-height: 0; }
+  .mapbox { position: relative; border-radius: 22px; overflow: hidden; border: 1.5px solid var(--line); min-height: 0; background-size: cover; background-position: center; }
+  .mapbox .map-inner { position: absolute; inset: 64px 0 0 0; }
+  .mapbox.scroll .map-inner { overflow: auto; }
+  .map-title { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; align-items: baseline; gap: 10px; background: rgba(255,255,255,.92); border-radius: 14px; padding: 8px 16px; }
+  .map-title small { font-size: 13px; color: var(--ink-soft); }
+  .map-title b { font-size: 20px; }
+  .map-title span { margin-left: auto; font-size: 18px; font-weight: 700; color: var(--done-deep); }
+  .sec-bar { position: absolute; top: 62px; left: 12px; right: 12px; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  .sec { flex: 0 0 auto; border: 1.5px solid var(--line); background: rgba(255,255,255,.94); border-radius: 12px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
+  .sec small { color: var(--done-deep); margin-left: 6px; font-weight: 600; }
+  .sec.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; font-weight: 600; }
+  .mapbox.has-sec .map-inner { top: 104px; }
+  .mapbox svg.map { display: block; width: 100%; height: 100%; }
+  .legend {
+    position: absolute; left: 12px; bottom: 10px; display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px;
+    background: rgba(255,255,255,.88); border-radius: 12px; padding: 6px 10px; color: var(--ink-soft);
+  }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend svg { width: 14px; height: 14px; }
+  .stage { cursor: pointer; }
+  .stage:focus { outline: none; }
+  .stage:focus .ring, .stage.sel .ring { stroke: var(--ink); stroke-width: 5; }
+  .pulse { animation: pulse 1.8s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  @keyframes pulse { 0%, 100% { opacity: .35; transform: scale(1); } 50% { opacity: .95; transform: scale(1.1); } }
+  .bob { animation: bob 1.6s ease-in-out infinite; }
+  @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+  @media (prefers-reduced-motion: reduce) { .pulse, .bob { animation: none; } }
+
+  .panel { background: var(--card); border: 1.5px solid var(--line); border-radius: 20px; padding: 16px; overflow: auto; min-height: 0; }
+  .panel .kind { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 10px 2px 6px; border-radius: 99px; background: var(--todo-soft); color: var(--ink-soft); }
+  .panel .kind svg { width: 16px; height: 16px; }
+  .panel h3 { margin: 8px 0 4px; font-size: 22px; }
+  .panel .state { display: flex; align-items: center; gap: 6px; font-size: 14px; margin-bottom: 10px; flex-wrap: wrap; }
+  .panel .stars { flex-basis: 100%; padding-left: 16px; }
+  .panel .state i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .panel .stars svg { width: 16px; height: 16px; }
+  .panel .text { font-size: 14px; line-height: 1.75; background: #faf6ec; border-radius: 12px; padding: 10px 12px; }
+  .panel .formula { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 14px; margin-top: 6px; }
+  .panel h4 { font-size: 12px; color: var(--ink-soft); margin: 14px 0 6px; font-weight: 500; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 13px; padding: 3px 10px; border-radius: 99px; background: var(--todo-soft); }
+  .chip.done { background: var(--done-soft); color: var(--done-deep); }
+  .chip.doing { background: var(--doing-soft); color: var(--doing-deep); }
+  .panel .status { font-size: 12px; color: var(--ink-soft); margin-left: 8px; }
+  .steps { list-style: none; display: flex; gap: 4px; padding: 0; margin: 6px 0 12px; }
+  .steps li { flex: 1; text-align: center; font-size: 12px; color: var(--ink-soft); }
+  .steps li span { display: grid; place-items: center; width: 24px; height: 24px; margin: 0 auto 3px; border-radius: 50%; background: var(--todo-soft); font-size: 12px; font-weight: 700; }
+  .steps li span svg { width: 14px; height: 14px; color: #fff; }
+  .steps li.ok span { background: var(--done); color: #fff; }
+  .steps li.ok { color: var(--done-deep); }
+  .steps li.now span { background: var(--doing); color: #fff; box-shadow: 0 0 0 4px var(--doing-soft); }
+  .steps li.now { color: var(--doing-deep); font-weight: 600; }
+  .next { margin-top: 12px; border: 2px solid var(--doing); border-radius: 16px; padding: 10px 12px; background: #fbfaff; }
+  .next .note { font-size: 13px; color: var(--ink); margin-bottom: 6px; }
+  .next .p-head { font-size: 15px; font-weight: 700; color: var(--doing-deep); margin-bottom: 6px; }
+  .prompt { white-space: pre-wrap; font: 12.5px/1.6 "PingFang SC", "Microsoft YaHei", sans-serif; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 0; max-height: 230px; overflow: auto; }
+  .copy { margin-top: 8px; width: 100%; border: 0; border-radius: 12px; padding: 10px; background: var(--doing); color: #fff; font-size: 15px; font-weight: 700; cursor: pointer; }
+  .copy.done { background: var(--done-deep); }
+  .hint { font-size: 12px; color: var(--ink-soft); text-align: center; margin-top: 4px; }
+  .link { border: 0; background: none; color: var(--doing-deep); text-decoration: underline; cursor: pointer; padding: 0; font-size: 13px; }
+  .chips button.chip { border: 0; cursor: pointer; }
+  .toast { font-size: 12px; background: #fff3d1; color: #8a5a00; border-radius: 10px; padding: 6px 10px; margin-bottom: 8px; }
+  .jump .board { transition: fill .15s; }
+  .jump:hover .board, .jump:focus .board { fill: #8a5420; }
+  .jump:hover .go, .jump:focus .go { transform: translateX(3px); }
+  .jump .go { transition: transform .15s; transform-box: fill-box; }
+  .jump:focus { outline: none; }
+  .empty { height: 100%; display: grid; place-items: center; text-align: center; color: var(--ink-soft); font-size: 14px; padding: 20px; }
+  .demo { font-size: 11px; color: #8a5a00; background: #fff3d1; border-radius: 99px; padding: 1px 8px; margin-left: 6px; vertical-align: middle; }
+
+  /* 三种版式：host.js 按右侧栏的实际宽高在 <html> 上标 data-shape —— wide 宽屏（上面的默认样式，一屏放下）/ square 方形 / tall 竖屏 */
+  html[data-shape="square"] body, html[data-shape="tall"] body { overflow: auto; }
+  html[data-shape="square"] .app, html[data-shape="tall"] .app { height: auto; min-height: 100%; grid-template-rows: none; }
+  html[data-shape="square"] .units, html[data-shape="tall"] .units { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 7px 7px 2px; margin: -7px -7px 0; }
+  html[data-shape="square"] .unit, html[data-shape="tall"] .unit { flex: 0 0 150px; }
+  html[data-shape="square"] .main, html[data-shape="tall"] .main { grid-template-columns: minmax(0, 1fr); }
+  html[data-shape="square"] .panel, html[data-shape="tall"] .panel { overflow: visible; }
+
+  html[data-shape="square"] .top { grid-template-columns: auto minmax(0, 1fr); gap: 10px 16px; }
+  html[data-shape="square"] .prog { grid-column: 1 / -1; }
+  html[data-shape="square"] .mapbox { height: 60vh; min-height: 360px; }
+
+  html[data-shape="tall"] .app { padding: 8px 8px 12px; gap: 8px; }
+  html[data-shape="tall"] .top { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  html[data-shape="tall"] .who .logo { width: 40px; height: 40px; }
+  html[data-shape="tall"] .who b { font-size: 16px; }
+  html[data-shape="tall"] .unit { flex-basis: 136px; }
+  html[data-shape="tall"] .main { gap: 10px; }
+  html[data-shape="tall"] .mapbox { height: 70vh; min-height: 380px; max-height: 640px; border-radius: 18px; }
+  html[data-shape="tall"] .map-title { padding: 6px 10px; gap: 6px; }
+  html[data-shape="tall"] .map-title b { font-size: 16px; }
+  html[data-shape="tall"] .map-title small { font-size: 12px; }
+  html[data-shape="tall"] .map-title span { font-size: 15px; }
+  html[data-shape="tall"] .legend { bottom: 44px; right: 12px; gap: 8px; font-size: 11px; }
+  html[data-shape="tall"] .panel { padding: 12px; border-radius: 18px; }
+  html[data-shape="tall"] .panel h3 { font-size: 19px; }
+  html[data-shape="tall"] .upd-pop { width: min(260px, calc(100vw - 30px)); }
+</style>
+</head>
+<body>
+<!-- 图标与场景素材：全部 SVG，页面里用 <use> 引用 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 2.6l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17l-5.7 3.1 1.2-6.4L2.8 9.3l6.4-.8z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><path d="M7.5 10.5V8a4.5 4.5 0 0 1 9 0v2.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><circle cx="12" cy="15.5" r="1.6" fill="#8d887e"/></symbol>
+    <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M12 3a6.5 6.5 0 0 0-3.8 11.8c.6.5 1 1.2 1 2v.7h5.6v-.7c0-.8.4-1.5 1-2A6.5 6.5 0 0 0 12 3z"/><rect x="9.2" y="18.6" width="5.6" height="1.8" rx=".9"/><rect x="10" y="21" width="4" height="1.6" rx=".8"/></symbol>
+    <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M3.5 20.5V4.2c0-.6.7-.9 1.1-.5l15.7 15.7c.4.4.1 1.1-.5 1.1H4.3a.8.8 0 0 1-.8-.8z"/><path d="M7.5 14.5v2.5h2.5z" fill="#fff" opacity=".9"/><path d="M3.5 8h2.2M3.5 11.5h3.2M3.5 15h2.2" stroke="#fff" stroke-width="1.4" opacity=".9"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 40 56"><rect x="6" y="4" width="4" height="50" rx="2" fill="#7a4a1e"/><path d="M10 6h24l-6 9 6 9H10z" fill="#e8553f"/><ellipse cx="8" cy="54" rx="8" ry="2.5" fill="#000" opacity=".15"/></symbol>
+    <symbol id="i-chest" viewBox="0 0 64 56"><ellipse cx="32" cy="52" rx="26" ry="4" fill="#000" opacity=".15"/><rect x="6" y="24" width="52" height="26" rx="4" fill="#b0702e"/><path d="M6 26c0-12 10-18 26-18s26 6 26 18z" fill="#cf8a3c"/><rect x="6" y="24" width="52" height="5" fill="#8a5420"/><rect x="27" y="22" width="10" height="14" rx="2" fill="#f2c14e"/><rect x="14" y="8" width="5" height="42" fill="#8a5420" opacity=".55"/><rect x="45" y="8" width="5" height="42" fill="#8a5420" opacity=".55"/></symbol>
+    <symbol id="i-cup" viewBox="0 0 64 56"><ellipse cx="32" cy="52" rx="20" ry="4" fill="#000" opacity=".15"/><path d="M18 6h28v12a14 14 0 0 1-28 0z" fill="#f2b33d"/><path d="M18 10h-7a7 7 0 0 0 9 9M46 10h7a7 7 0 0 1-9 9" fill="none" stroke="#f2b33d" stroke-width="4"/><rect x="29" y="31" width="6" height="10" fill="#d99a20"/><rect x="21" y="41" width="22" height="7" rx="2" fill="#a86d06"/></symbol>
+    <!-- 孩子小人 -->
+    <symbol id="i-kid" viewBox="0 0 64 64">
+      <circle cx="32" cy="32" r="31" fill="#fff"/>
+      <path d="M14 60c2-11 9-16 18-16s16 5 18 16z" fill="#6c5ce7"/>
+      <circle cx="32" cy="29" r="14" fill="#ffd8b5"/>
+      <path d="M17.5 27c0-10 6.5-15 14.5-15s14.5 5 14.5 15c-3-4-8-6.5-14.5-6.5S20.5 23 17.5 27z" fill="#3b2a20"/>
+      <path d="M17 24.5c3.5-1 9-1.5 15-1.5s11.5.5 15 1.5" stroke="#e8553f" stroke-width="3.4" fill="none" stroke-linecap="round"/>
+      <circle cx="26.5" cy="30.5" r="1.9" fill="#2b2a33"/><circle cx="37.5" cy="30.5" r="1.9" fill="#2b2a33"/>
+      <circle cx="23" cy="35" r="2.3" fill="#f59e8f" opacity=".7"/><circle cx="41" cy="35" r="2.3" fill="#f59e8f" opacity=".7"/>
+      <path d="M28.5 36.5c2 2 5 2 7 0" stroke="#2b2a33" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+    </symbol>
+    <!-- 场景装饰 -->
+    <symbol id="d-tree" viewBox="0 0 40 50"><rect x="17" y="28" width="6" height="18" rx="2" fill="#8a5a2b"/><circle cx="20" cy="20" r="15" fill="#5fae4f"/><circle cx="13" cy="24" r="9" fill="#4f9d41"/><circle cx="27" cy="16" r="7" fill="#78c264"/></symbol>
+    <symbol id="d-pine" viewBox="0 0 40 52"><rect x="17" y="40" width="6" height="10" fill="#7a4f25"/><path d="M20 2L6 24h8L4 40h32L26 24h8z" fill="#2f8a5a"/><path d="M20 2L13 13h14z" fill="#3fa36b"/></symbol>
+    <symbol id="d-mushroom" viewBox="0 0 40 40"><rect x="15" y="20" width="10" height="16" rx="4" fill="#f6ecd9"/><path d="M3 22c0-11 8-18 17-18s17 7 17 18z" fill="#e2553c"/><circle cx="13" cy="13" r="3" fill="#fff"/><circle cx="25" cy="10" r="2.4" fill="#fff"/><circle cx="28" cy="17" r="2" fill="#fff"/></symbol>
+    <symbol id="d-flower" viewBox="0 0 30 40"><path d="M15 20v18" stroke="#4f9d41" stroke-width="2.4"/><path d="M15 32c-5 0-8-3-8-6 4 0 7 2 8 6z" fill="#4f9d41"/><g fill="#ff8fab"><circle cx="15" cy="9" r="5"/><circle cx="22" cy="14" r="5"/><circle cx="19" cy="21" r="5"/><circle cx="11" cy="21" r="5"/><circle cx="8" cy="14" r="5"/></g><circle cx="15" cy="15.5" r="4" fill="#ffd34e"/></symbol>
+    <symbol id="d-bush" viewBox="0 0 50 30"><path d="M4 28c-2-8 4-13 10-11 1-7 10-9 14-4 4-5 13-3 14 4 6-1 9 5 6 11z" fill="#6cba58"/></symbol>
+    <symbol id="d-cactus" viewBox="0 0 40 50"><rect x="15" y="6" width="10" height="42" rx="5" fill="#4fa266"/><path d="M15 26H9a4 4 0 0 1-4-4v-8" stroke="#4fa266" stroke-width="7" fill="none" stroke-linecap="round"/><path d="M25 20h5a4 4 0 0 0 4-4v-6" stroke="#4fa266" stroke-width="7" fill="none" stroke-linecap="round"/></symbol>
+    <symbol id="d-rock" viewBox="0 0 44 28"><path d="M3 26l5-14 9-7 12 2 9 8 4 11z" fill="#b9a68a"/><path d="M17 5l12 2 9 8-14-1z" fill="#cdbd9f"/></symbol>
+    <symbol id="d-sun" viewBox="0 0 50 50"><circle cx="25" cy="25" r="11" fill="#ffc93c"/><g stroke="#ffc93c" stroke-width="3.5" stroke-linecap="round"><path d="M25 4v6M25 40v6M4 25h6M40 25h6M10 10l4 4M36 36l4 4M40 10l-4 4M10 40l4-4"/></g></symbol>
+    <symbol id="d-palm" viewBox="0 0 50 60"><path d="M24 58c2-14 1-28-3-40" stroke="#9a6a35" stroke-width="5" fill="none" stroke-linecap="round"/><g fill="#3fa36b"><path d="M21 18c-8-8-17-7-20-2 7-2 13 0 20 2z"/><path d="M21 18c-2-10 4-16 10-16-3 5-6 9-10 16z"/><path d="M21 18c8-6 18-5 22 1-7-1-14-1-22-1z"/><path d="M21 18c6 2 12 8 12 15-5-5-9-9-12-15z"/></g><circle cx="22" cy="20" r="3" fill="#8a5a2b"/></symbol>
+    <symbol id="d-wave" viewBox="0 0 60 16"><path d="M2 10c6-8 12-8 18 0s12 8 18 0 12-8 18 0" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" opacity=".8"/></symbol>
+    <symbol id="d-shell" viewBox="0 0 36 30"><path d="M18 4L4 22c4 5 24 5 28 0z" fill="#ffb4a2"/><path d="M18 4v21M18 4l-8 20M18 4l8 20" stroke="#e98a75" stroke-width="1.6"/></symbol>
+    <symbol id="d-lolly" viewBox="0 0 34 54"><rect x="15.5" y="26" width="3" height="26" rx="1.5" fill="#f3e6d2"/><circle cx="17" cy="16" r="14" fill="#ff8fab"/><path d="M17 16m-9 0a9 9 0 1 0 9-9a6 6 0 1 1-6 6a3 3 0 1 0 3-3" stroke="#fff" stroke-width="2.6" fill="none"/></symbol>
+    <symbol id="d-candy" viewBox="0 0 50 24"><path d="M12 12L2 4v16zM38 12l10-8v16z" fill="#7ec8e3"/><rect x="11" y="3" width="28" height="18" rx="9" fill="#7ec8e3"/><path d="M18 4l-4 16M26 3l-4 18M34 4l-4 16" stroke="#fff" stroke-width="2.6"/></symbol>
+    <symbol id="d-cupcake" viewBox="0 0 40 44"><path d="M7 22h26l-3 20H10z" fill="#f2a65a"/><path d="M14 22l1 20M20 22v20M26 22l-1 20" stroke="#d9873c" stroke-width="1.6"/><path d="M5 23c-2-8 5-11 8-9 1-6 13-8 15-1 5-2 10 2 7 10z" fill="#ffd1e0"/><circle cx="20" cy="7" r="3.5" fill="#e2553c"/></symbol>
+    <symbol id="d-snowmt" viewBox="0 0 80 50"><path d="M2 48L30 6l18 26 8-10 22 26z" fill="#9db4d6"/><path d="M30 6l-9 14 5-2 4 4 4-4 5 3z" fill="#fff"/><path d="M56 22l-5 6 3-1 2 2 3-2z" fill="#fff"/></symbol>
+    <symbol id="d-snowman" viewBox="0 0 36 50"><circle cx="18" cy="35" r="12" fill="#fff"/><circle cx="18" cy="16" r="8.5" fill="#fff"/><circle cx="15" cy="14.5" r="1.3" fill="#2b2a33"/><circle cx="21" cy="14.5" r="1.3" fill="#2b2a33"/><path d="M18 17l5 1.5-5 1z" fill="#f28c38"/><path d="M10 6h16v3H10z" fill="#3d32a8"/><rect x="13" y="0" width="10" height="7" fill="#3d32a8"/></symbol>
+    <symbol id="d-flake" viewBox="0 0 24 24"><g stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7"/></g></symbol>
+    <symbol id="d-volcano" viewBox="0 0 80 52"><path d="M2 50L28 12h24l26 38z" fill="#8c6a5a"/><path d="M28 12h24l-4 6-4-3-4 5-4-5-4 4z" fill="#e8553f"/><path d="M36 10c-2-5 1-8 4-8s6 3 4 8" fill="#bfb6b0" opacity=".7"/></symbol>
+    <symbol id="d-lava" viewBox="0 0 50 20"><path d="M2 14c8-10 14 6 22-2s16 2 24-4" stroke="#f28c38" stroke-width="4" fill="none" stroke-linecap="round"/></symbol>
+    <symbol id="d-moon" viewBox="0 0 40 40"><path d="M27 4a16 16 0 1 0 9 26A13 13 0 0 1 27 4z" fill="#ffe08a"/></symbol>
+    <symbol id="d-planet" viewBox="0 0 54 36"><circle cx="27" cy="18" r="11" fill="#ff9f7a"/><ellipse cx="27" cy="19" rx="25" ry="6" fill="none" stroke="#ffd1bd" stroke-width="3"/><path d="M16 15a11 11 0 0 1 22 0" fill="#ff9f7a"/></symbol>
+    <symbol id="d-dot" viewBox="0 0 10 10"><circle cx="5" cy="5" r="2.5" fill="#fff"/></symbol>
+    <symbol id="d-apple" viewBox="0 0 40 50"><rect x="17" y="28" width="6" height="18" rx="2" fill="#8a5a2b"/><circle cx="20" cy="20" r="15" fill="#5fae4f"/><g fill="#e2553c"><circle cx="13" cy="17" r="3"/><circle cx="24" cy="12" r="3"/><circle cx="26" cy="24" r="3"/><circle cx="15" cy="27" r="3"/></g></symbol>
+    <symbol id="d-sunflower" viewBox="0 0 30 50"><path d="M15 22v26" stroke="#4f9d41" stroke-width="2.6"/><g fill="#ffc93c"><circle cx="15" cy="7" r="5"/><circle cx="23" cy="12" r="5"/><circle cx="21" cy="21" r="5"/><circle cx="9" cy="21" r="5"/><circle cx="7" cy="12" r="5"/></g><circle cx="15" cy="15" r="5.5" fill="#8a5a2b"/></symbol>
+    <symbol id="d-fish" viewBox="0 0 44 26"><path d="M30 13L42 3v20z" fill="#ffa24c"/><ellipse cx="18" cy="13" rx="16" ry="10" fill="#ffb862"/><circle cx="10" cy="11" r="2" fill="#2b2a33"/><path d="M18 5c3 4 3 12 0 16" stroke="#f28c38" stroke-width="2" fill="none"/></symbol>
+    <symbol id="d-weed" viewBox="0 0 30 50"><path d="M10 48c-6-10 6-14 0-24s4-14 2-22M20 48c5-8-4-12 1-20s-3-12 0-18" stroke="#3fa36b" stroke-width="4" fill="none" stroke-linecap="round"/></symbol>
+    <symbol id="d-bubble" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7" fill="none" stroke="#fff" stroke-width="2"/><circle cx="7.5" cy="7.5" r="1.6" fill="#fff"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <header class="top">
+    <div class="who">
+      <div class="logo-wrap"><img class="logo" src="__XG_LOGO__" alt="小高老师"><button class="upd-badge" id="updBadge" type="button" hidden>新</button>
+        <div class="upd-pop" id="updPop" hidden></div></div>
+      <div><b>小高老师</b><span class="brand-sub">AI 自学 skill</span><span id="gradeLine"></span></div>
+    </div>
+    <nav class="terms" id="terms" aria-label="学期"></nav>
+    <div class="prog">
+      <div class="label"><span id="bookTitle"></span><span><b id="bookDone"></b> / <span id="bookTotal"></span> 个知识点</span></div>
+      <div class="bar" id="bookBar"></div>
+      <div class="note" id="allNote"></div>
+    </div>
+  </header>
+  <section class="units" id="units" aria-label="单元"></section>
+  <div class="main">
+    <div class="mapbox" id="mapbox"></div>
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </div>
+</div>
+
+<script>/*__XG_HOST__*/</script>
+<script>/*__XG_BOOT__*/</script>
+<script>
+// 地图数据两种来路：网页文件里打包好的 window.XG（scripts/learner.py map），
+// 或者在 Agent 右侧面板里打开时向技能的 MCP 服务要（scripts/mcp_server.py；背景图随页面模板一起给 window.XG_BG）。
+function XGMap(XG, PANEL) {
+  "use strict";
+  var LOGO = document.querySelector(".who .logo").getAttribute("src"), HOST = window.XGHost;
+  XG = XG || { books: [], maps: {}, progress: { learner: {}, defaultBooks: [], items: {} }, bg: [] };
+  var BOOKS = XG.books;
+  var SCENES = [
+    { bg: "#e3f2d3", hill: ["#cfe8b8", "#bddfa1"], deco: ["d-tree", "d-flower", "d-bush", "d-flower"], sky: "d-sun" },
+    { bg: "#d8ebd2", hill: ["#c3e0ba", "#a9d29e"], deco: ["d-pine", "d-mushroom", "d-pine", "d-bush"] },
+    { bg: "#f7e7c6", hill: ["#f0d7a6", "#e8c98c"], deco: ["d-cactus", "d-rock", "d-cactus"], sky: "d-sun" },
+    { bg: "#d2ecf3", hill: ["#f3e2bd", "#ecd5a4"], deco: ["d-palm", "d-shell", "d-wave", "d-wave"] },
+    { bg: "#fbe3ec", hill: ["#f8d0de", "#f3bccf"], deco: ["d-lolly", "d-candy", "d-cupcake"] },
+    { bg: "#e4ecf8", hill: ["#f4f7fc", "#dbe5f3"], deco: ["d-snowmt", "d-snowman", "d-flake", "d-pine"] },
+    { bg: "#f6e0d5", hill: ["#e9c8b6", "#dcb19b"], deco: ["d-volcano", "d-rock", "d-lava"] },
+    { bg: "#dcdaf4", hill: ["#cbc7ee", "#bcb6e6"], deco: ["d-moon", "d-planet", "d-dot", "d-dot"] },
+    { bg: "#f3ecd0", hill: ["#e6deb3", "#d9cf9a"], deco: ["d-apple", "d-sunflower", "d-bush"], sky: "d-sun" },
+    { bg: "#cfe5f2", hill: ["#bcdaea", "#a7cde2"], deco: ["d-fish", "d-weed", "d-bubble", "d-bubble"] }
+  ];
+  function sceneImg(i) { return (XG.bg || window.XG_BG || [])[i % SCENES.length] || ""; }
+  var imgOk = {};
+  function probe(i, cb) {
+    var src = sceneImg(i);
+    if (!src) return cb(false);
+    if (src in imgOk) return cb(imgOk[src]);
+    var im = new Image();
+    im.onload = function () { imgOk[src] = true; cb(true); };
+    im.onerror = function () { imgOk[src] = false; cb(false); };
+    im.src = src;
+  }
+  var CN = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"];
+  var P = XG.progress;
+  var DATA = XG.maps;
+  var view = { book: P.learner.currentBook || BOOKS[0][0], chapter: null, sel: null, section: null };
+  var SEC_MIN = 18, CHUNK = 15;   // 一屏最多放这么多关：单元太大就按节分，节还太大就再分段
+  function byPath(a, b) { return a.layer - b.layer || a.order - b.order; }
+  function sectionGroups(ch) {
+    if (ch.stages.length <= SEC_MIN) return null;
+    var base;
+    if (ch.sections && ch.sections.length) {
+      base = ch.sections.map(function (x) {
+        return { id: x.id, name: x.name, stages: ch.stages.filter(function (s) { return s.sec === x.id; }) };
+      });
+      var rest = ch.stages.filter(function (s) { return !s.sec; });
+      if (rest.length) base.push({ id: "other", name: "本单元其他", stages: rest });
+      base = base.filter(function (g) { return g.stages.length; });
+    } else {
+      base = [{ id: "all", name: "", stages: ch.stages }];
+    }
+    var groups = [];
+    base.forEach(function (g) {
+      var list = g.stages.slice().sort(byPath);
+      if (list.length <= SEC_MIN) { groups.push(g); return; }
+      var parts = Math.ceil(list.length / CHUNK), size = Math.ceil(list.length / parts);
+      for (var i = 0; i < parts; i++) {
+        groups.push({ id: g.id + "~" + i, name: (g.name ? g.name + " · " : "") + "第" + CN[i] + "段", stages: list.slice(i * size, (i + 1) * size) });
+      }
+    });
+    return groups.length > 1 ? groups : null;
+  }
+  function pickGroup(groups) {
+    function has(g, id) { return g.stages.some(function (s) { return s.id === id; }); }
+    var i = groups.findIndex(function (g) { return g.id === view.section; });
+    if (i < 0 && view.sel) i = groups.findIndex(function (g) { return has(g, view.sel); });
+    if (i < 0 && P.current) i = groups.findIndex(function (g) { return has(g, P.current); });
+    if (i < 0) i = groups.findIndex(function (g) { return g.stages.some(function (s) { return !isDone(state(s.id)); }); });
+    return Math.max(0, i);
+  }
+
+  function el(id) { return document.getElementById(id); }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function bookOf(id) { var m = id.match(/^(.*?_rjb)/); return m ? m[1] : ""; }
+  function state(id) {
+    var it = P.items && P.items[id];
+    if (it && it.state) return it.state;
+    return (P.defaultBooks || []).indexOf(bookOf(id)) >= 0 ? "default" : "none";
+  }
+  function isDone(s) { return s === "mastered" || s === "default"; }
+  function isDoing(s) { return s === "explained" || s === "practiced"; }
+  function starCount(s) { return { explained: 1, practiced: 2, mastered: 3, default: 3 }[s] || 0; }
+  function use(id, x, y, w, h, extra) {
+    return '<use href="#' + id + '" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + w + '" height="' + h + '"' + (extra || "") + "/>";
+  }
+
+  function uniqueStages(book) {
+    var seen = {}, out = [];
+    (book.chapters || []).forEach(function (c) { c.stages.forEach(function (s) { if (!seen[s.id]) { seen[s.id] = 1; out.push(s); } }); });
+    return out;
+  }
+  function tally(stages) {
+    var t = { total: stages.length, mastered: 0, def: 0, doing: 0 };
+    stages.forEach(function (s) {
+      var st = state(s.id);
+      if (st === "mastered") t.mastered++; else if (st === "default") t.def++; else if (isDoing(st)) t.doing++;
+    });
+    t.done = t.mastered + t.def;
+    return t;
+  }
+
+  // ---------- 顶栏 ----------
+  function renderHeader() {
+    var book = DATA[view.book], t = tally(uniqueStages(book));
+    el("gradeLine").textContent = (XG.subjectName || "") + "闯关地图";
+    if (XG.update) {
+      var badge = el("updBadge"), pop = el("updPop");
+      badge.hidden = false; badge.parentNode.classList.add("has-upd"); badge.title = "有新版本 v" + XG.update;
+      pop.innerHTML = "<b>小高老师技能有新版本 v" + esc(XG.update) + "</b><span>现在是 v" + esc(XG.version || "") + "。学习进度不会丢。</span>" +
+        '<span class="say">家长对 AI 说：更新技能</span>';
+      badge.addEventListener("click", function (e) { e.stopPropagation(); pop.hidden = !pop.hidden; });
+      document.addEventListener("click", function (e) { if (!e.target.closest("#updPop")) pop.hidden = true; });
+    }
+    el("bookTitle").innerHTML = '<span class="kid">' + esc(P.learner.nickname || "我") + "</span>（" + esc(P.learner.grade || "") + "）· " + esc(book.name) +
+      (P.demo ? '<span class="demo">演示数据</span>' : "");
+    el("bookDone").textContent = t.done;
+    el("bookTotal").textContent = t.total;
+    var pct = function (n) { return (t.total ? n / t.total * 100 : 0) + "%"; };
+    el("bookBar").innerHTML = '<i style="background:var(--def);width:' + pct(t.def) + '"></i><i style="background:var(--done);width:' +
+      pct(t.mastered) + '"></i><i style="background:var(--doing);width:' + pct(t.doing) + '"></i>';
+    var all = { total: 0, done: 0, def: 0, mastered: 0 };
+    BOOKS.forEach(function (b) {
+      if (!DATA[b[0]]) return;
+      var x = tally(uniqueStages(DATA[b[0]]));
+      all.total += x.total; all.done += x.done; all.def += x.def; all.mastered += x.mastered;
+    });
+    el("allNote").textContent = (XG.subjectName || "") + "共 " + all.total + " 关，已点亮 " + all.done + " 关（默认会 " + all.def + "，自己闯过 " + all.mastered + "）";
+  }
+  function renderTerms() {
+    el("terms").innerHTML = BOOKS.map(function (b) {
+      var d = DATA[b[0]]; if (!d) return "";
+      var t = tally(uniqueStages(d));
+      var cls = "term" + (b[0] === view.book ? " on" : "") + (b[0] === P.learner.currentBook ? " now" : "");
+      return '<button class="' + cls + '" data-book="' + b[0] + '" title="' + d.name + '">' + b[1] + "<small>" + t.done + "/" + t.total +
+        '</small><div class="mini"><i style="width:' + (t.total ? t.done / t.total * 100 : 0) + '%"></i></div></button>';
+    }).join("");
+  }
+
+  // ---------- 单元条 ----------
+  function sceneThumb(i) {
+    var sc = SCENES[i % SCENES.length];
+    return '<span class="thumb"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" fill="' + sc.bg + '"/>' +
+      '<path d="M0 30c10-8 20-8 40-2v12H0z" fill="' + sc.hill[1] + '"/>' + use(sc.deco[0], 9, 6, 22, 26) + '</svg>' +
+      '<img src="' + sceneImg(i) + '" alt="" onerror="this.remove()"></span>';
+  }
+  function renderUnits() {
+    var book = DATA[view.book];
+    el("units").style.gridTemplateColumns = "repeat(" + book.chapters.length + ", minmax(0, 1fr))";
+    el("units").innerHTML = book.chapters.map(function (c, i) {
+      var t = tally(c.stages);
+      var here = c.stages.some(function (s) { return s.id === P.current; });
+      var tag = t.total && t.done === t.total ? '<span class="flag done" title="已通关"><svg viewBox="0 0 24 24" style="color:#fff"><use href="#i-check"/></svg></span>' :
+        (here ? '<span class="flag here" title="正在这个单元"></span>' : "");
+      return '<button class="unit' + (c.id === view.chapter ? " on" : "") + '" data-ch="' + c.id + '" title="' + esc(c.name) + '">' +
+        tag + sceneThumb(i) + '<div class="u-no"><span>第' + CN[c.order - 1] + "单元</span></div>" + '<div class="u-name">' + esc(c.name) +
+        '</div><div class="mini"><i style="width:' + (t.total ? t.done / t.total * 100 : 0) + '%"></i></div></button>';
+    }).join("");
+  }
+
+  // ---------- 单元地图：蛇形棋盘 ----------
+  function seeded(seed) {
+    var h = 2166136261; for (var i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return function () { h += 0x6D2B79F5; var t = h; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  }
+  // 先修关系分层，每层最多 3 个并排成岔路，多了按课本顺序拆成下一段
+  function buildSteps(ch) {
+    var byLayer = {};
+    ch.stages.forEach(function (s) { (byLayer[s.layer] = byLayer[s.layer] || []).push(s); });
+    var steps = [];
+    Object.keys(byLayer).map(Number).sort(function (a, b) { return a - b; }).forEach(function (L) {
+      var row = byLayer[L].sort(function (a, b) { return a.order - b.order; });
+      for (var i = 0; i < row.length; i += 3) steps.push(row.slice(i, i + 3));
+    });
+    return steps;
+  }
+  function splitName(name) {
+    if (name.length <= 9) return [name];
+    var cut = Math.ceil(name.length / 2), lines = [name.slice(0, cut), name.slice(cut)];
+    if (lines[1].length > 9) lines[1] = lines[1].slice(0, 8) + "…";
+    return lines;
+  }
+  function bookRank(b) { for (var i = 0; i < BOOKS.length; i++) if (BOOKS[i][0] === b) return i; return 999; }
+  // 一个关卡的全部先修：本单元里的，加上同一册或更早学期的（图谱里个别"以后学期的知识是先修"属于数据噪声，忽略）
+  function prereqsOf(ch, id) {
+    var st = ch.stages.find(function (x) { return x.id === id; }) || {};
+    var here = bookRank(bookOf(ch.id));
+    return ch.roads.filter(function (r) { return r[1] === id; }).map(function (r) { return r[0]; })
+      .concat((st.needs || []).filter(function (n) { return bookRank(bookOf(n)) <= here; }));
+  }
+  function unlocked(ch, id) { return prereqsOf(ch, id).every(function (p) { return isDone(state(p)); }); }
+  // 在已加载的各册里找一个知识点（优先它自己那一册）
+  function findStage(id) {
+    var order = [bookOf(id)].concat(BOOKS.map(function (b) { return b[0]; }));
+    for (var i = 0; i < order.length; i++) {
+      var bk = DATA[order[i]]; if (!bk) continue;
+      for (var j = 0; j < bk.chapters.length; j++) {
+        var c = bk.chapters[j], x = c.stages.find(function (y) { return y.id === id; });
+        if (x) return { s: x, ch: c, book: bk };
+      }
+    }
+    return null;
+  }
+
+  // COL 是最窄列宽；colW 是实际列宽：屏幕宽时自动拉开，最多到 COL_MAX
+  var COL = 190, COL_MAX = 340, FORK = 168, PADL = 170, PADR = 220, TOP = 40, BOTTOM = 70, GAP = 36, colW = COL;
+  function layout(steps, k) {
+    var rows = [];
+    for (var i = 0; i < steps.length; i += k) rows.push(steps.slice(i, i + k));
+    var y = TOP, rowsInfo = [];
+    rows.forEach(function (r) {
+      var m = Math.max.apply(null, r.map(function (s) { return s.length; }));
+      var h = m * FORK;
+      rowsInfo.push({ top: y, h: h, mid: y + h / 2 - 10 });
+      y += h + GAP;
+    });
+    var W = PADL + k * colW + PADR, H = y - GAP + BOTTOM;
+    return { k: k, rows: rows, info: rowsInfo, W: W, H: H };
+  }
+  function bestLayout(steps, boxW, boxH) {
+    var best = null;
+    for (var k = 1; k <= steps.length; k++) {
+      var L = layout(steps, k), s = Math.min(boxW / L.W, boxH / L.H);
+      if (!best || s > best.s + 0.001) { best = L; best.s = s; }
+    }
+    return best;
+  }
+  function curve(a, da, b, db) {
+    var d = Math.max(36, Math.hypot(b.x - a.x, b.y - a.y) * 0.42);
+    return "M" + a.x.toFixed(1) + " " + a.y.toFixed(1) + " C " + (a.x + da[0] * d).toFixed(1) + " " + (a.y + da[1] * d).toFixed(1) + ", " +
+      (b.x - db[0] * d).toFixed(1) + " " + (b.y - db[1] * d).toFixed(1) + ", " + b.x.toFixed(1) + " " + b.y.toFixed(1);
+  }
+  function bez(a, da, b, db, t) {
+    var d = Math.max(36, Math.hypot(b.x - a.x, b.y - a.y) * 0.42);
+    var p1 = { x: a.x + da[0] * d, y: a.y + da[1] * d }, p2 = { x: b.x - db[0] * d, y: b.y - db[1] * d }, u = 1 - t;
+    return { x: u * u * u * a.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * b.x,
+             y: u * u * u * a.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * b.y };
+  }
+
+  function renderMap() {
+    var book = DATA[view.book];
+    var ci = book.chapters.findIndex(function (c) { return c.id === view.chapter; });
+    var ch = book.chapters[ci], box = el("mapbox");
+    if (!ch || !ch.stages.length) { box.innerHTML = '<div class="empty">这个单元还没有关卡</div>'; return; }
+    var sc = SCENES[ci % SCENES.length];
+    var src = sceneImg(ci), hasImg = imgOk[src] === true;
+    if (!(src in imgOk)) probe(ci, function () { if (view.chapter === book.chapters[ci].id) renderMap(); });
+    box.style.backgroundColor = sc.bg;
+    box.style.backgroundImage = hasImg ? 'url("' + src + '")' : "none";
+    var full = ch, groups = sectionGroups(full), gi = 0;
+    if (groups) {
+      gi = pickGroup(groups);
+      view.section = groups[gi].id;
+      var inG = {}; groups[gi].stages.forEach(function (s) { inG[s.id] = 1; });
+      ch = { id: full.id + "#" + gi, order: full.order, name: full.name, stages: groups[gi].stages,
+             roads: full.roads.filter(function (r) { return inG[r[0]] && inG[r[1]]; }),
+             next: gi === groups.length - 1 ? full.next : [] };
+    }
+    var steps = buildSteps(ch);
+    var boxW = box.clientWidth || 900, boxH = (box.clientHeight || 520) - (groups ? 108 : 64);
+    colW = COL;
+    var L = bestLayout(steps, boxW, boxH);
+    if (boxW / L.W > boxH / L.H) {           // 高度先顶满、宽度还有富余：把列拉宽
+      colW = Math.max(COL, Math.min(COL_MAX, (boxW * L.H / boxH - PADL - PADR) / L.k));
+      var k = L.k; L = layout(steps, k); L.s = Math.min(boxW / L.W, boxH / L.H);
+    }
+    var W = L.W, H = L.H, rnd = seeded(ch.id);
+
+    // 关卡位置与路口（路口带方向，用来画顺滑的弯路）
+    var pos = {}, J = [], stepDir = [], stepX = [];
+    L.rows.forEach(function (row, r) {
+      var dir = r % 2 === 0 ? 1 : -1;
+      row.forEach(function (step, j) {
+        var col = dir > 0 ? j : L.k - 1 - j;
+        var x = PADL + col * colW + colW / 2;
+        stepX.push(x); stepDir.push(dir);
+        step.forEach(function (s, q) { pos[s.id] = { x: x, y: L.info[r].mid + (q - (step.length - 1) / 2) * FORK, row: r }; });
+      });
+    });
+    var S = steps.length, rowOf = [];
+    L.rows.forEach(function (row, r) { row.forEach(function () { rowOf.push(r); }); });
+    J.push({ x: stepX[0] - colW * 0.55, y: L.info[0].mid, d: [1, 0] });
+    for (var i = 1; i < S; i++) {
+      if (rowOf[i] === rowOf[i - 1]) J.push({ x: (stepX[i - 1] + stepX[i]) / 2, y: L.info[rowOf[i]].mid, d: [stepDir[i], 0] });
+      else {
+        var side = stepDir[i - 1] > 0 ? PADL + L.k * colW + 34 : PADL - 34;
+        J.push({ x: side, y: (L.info[rowOf[i - 1]].top + L.info[rowOf[i - 1]].h + L.info[rowOf[i]].top) / 2, d: [0, 1] });
+      }
+    }
+    var lastDir = stepDir[S - 1];
+    J.push({ x: stepX[S - 1] + lastDir * Math.max(colW * 0.55, 120), y: L.info[rowOf[S - 1]].mid, d: [lastDir, 0] });
+
+    // 路段
+    var segs = [];
+    steps.forEach(function (step, i) {
+      step.forEach(function (s) {
+        var p = pos[s.id], nd = [stepDir[i], 0];
+        segs.push({ a: J[i], da: J[i].d, b: p, db: nd, lit: isDone(state(s.id)) });
+        segs.push({ a: p, da: nd, b: J[i + 1], db: J[i + 1].d, lit: isDone(state(s.id)) });
+      });
+    });
+
+    var out = [];
+    out.push('<svg class="map" viewBox="0 0 ' + W + " " + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' + esc(ch.name) + '">');
+    if (!hasImg) {
+    out.push('<rect x="-400" y="-400" width="' + (W + 800) + '" height="' + (H + 800) + '" fill="' + sc.bg + '"/>');
+    // 没有背景图时：用 SVG 画远山与近坡
+    out.push('<path d="M-400 ' + (H - 120) + " C " + W * 0.2 + " " + (H - 210) + ", " + W * 0.45 + " " + (H - 60) + ", " + W * 0.7 + " " + (H - 150) +
+      " S " + (W + 200) + " " + (H - 140) + ", " + (W + 400) + " " + (H - 170) + " V " + (H + 400) + " H -400 Z" + '" fill="' + sc.hill[0] + '"/>');
+    out.push('<path d="M-400 ' + (H - 50) + " C " + W * 0.25 + " " + (H - 110) + ", " + W * 0.55 + " " + (H - 10) + ", " + (W + 400) + " " + (H - 80) +
+      " V " + (H + 400) + " H -400 Z" + '" fill="' + sc.hill[1] + '"/>');
+    if (sc.sky) out.push(use(sc.sky, W - 110, 12, 64, 64, ' opacity=".9"'));
+    }
+
+    // 装饰：避开关卡、名字牌、道路和标题
+    var keep = [];
+    Object.keys(pos).forEach(function (id) { keep.push({ x: pos[id].x, y: pos[id].y + 30, rx: 100, ry: 92 }); });
+    segs.forEach(function (sg) { for (var t = 0; t <= 1; t += 0.125) { var q = bez(sg.a, sg.da, sg.b, sg.db, t); keep.push({ x: q.x, y: q.y, rx: 44, ry: 40 }); } });
+    keep.push({ x: J[S].x + lastDir * 40, y: J[S].y + 40, rx: 130, ry: 100 });
+    keep.push({ x: J[0].x - 30, y: J[0].y, rx: 50, ry: 50 });
+    var placed = 0;
+    for (var tries = 0; !hasImg && tries < 900 && placed < 30; tries++) {
+      var x = 20 + rnd() * (W - 40), y = 70 + rnd() * (H - 100);
+      var hit = keep.some(function (k) { var dx = (x - k.x) / k.rx, dy = (y - k.y) / k.ry; return dx * dx + dy * dy < 1; });
+      if (hit) continue;
+      var id = sc.deco[Math.floor(rnd() * sc.deco.length)], sz = 34 + rnd() * 26;
+      out.push(use(id, x - sz / 2, y - sz / 2, sz, sz));
+      keep.push({ x: x, y: y, rx: sz * 0.8, ry: sz * 0.8 });
+      placed++;
+    }
+
+    var t = tally(ch.stages), tu = tally(full.stages);
+    // 道路
+    segs.forEach(function (sg) { out.push('<path d="' + curve(sg.a, sg.da, sg.b, sg.db) + '" fill="none" stroke="#d6bd8a" stroke-width="32" stroke-linecap="round"/>'); });
+    segs.forEach(function (sg) { out.push('<path d="' + curve(sg.a, sg.da, sg.b, sg.db) + '" fill="none" stroke="#f4e4c1" stroke-width="25" stroke-linecap="round"/>'); });
+    segs.forEach(function (sg) {
+      if (sg.lit) out.push('<path d="' + curve(sg.a, sg.da, sg.b, sg.db) + '" fill="none" stroke="#f2b33d" stroke-width="7" stroke-linecap="round" stroke-dasharray="1 13"/>');
+    });
+
+    // 起点小旗
+    out.push(use("i-flag", J[0].x - 46, J[0].y - 56, 40, 56));
+    out.push('<text x="' + (J[0].x - 26) + '" y="' + (J[0].y + 20) + '" font-size="14" font-weight="600" text-anchor="middle" fill="#7a4a1e">出发</text>');
+
+    // 关卡
+    steps.forEach(function (step) {
+      step.forEach(function (s) {
+        var p = pos[s.id], st = state(s.id), open = unlocked(full, s.id);
+        var fill, ring, icon, iconColor;
+        if (st === "mastered") { fill = "#f2b33d"; ring = "#a86d06"; icon = "i-star"; iconColor = "#fff"; }
+        else if (st === "default") { fill = "#f7d88c"; ring = "#c99a2e"; icon = "i-check"; iconColor = "#8a5a00"; }
+        else if (isDoing(st)) { fill = "#6c5ce7"; ring = "#3d32a8"; icon = s.kind === "skill" ? "i-ruler" : "i-bulb"; iconColor = "#fff"; }
+        else if (open) { fill = "#fff"; ring = "#6c5ce7"; icon = s.kind === "skill" ? "i-ruler" : "i-bulb"; iconColor = "#6c5ce7"; }
+        else { fill = "#cbc6bc"; ring = "#8d887e"; icon = "i-lock"; iconColor = "#fff"; }
+        var g = '<g class="stage' + (view.sel === s.id ? " sel" : "") + '" tabindex="0" role="button" data-id="' + s.id + '" aria-label="' + esc(s.name) + '">';
+        if (st === "none" && open) g += '<circle class="pulse" cx="' + p.x + '" cy="' + p.y + '" r="45" fill="none" stroke="#6c5ce7" stroke-width="3" stroke-dasharray="6 6"/>';
+        g += '<ellipse cx="' + p.x + '" cy="' + (p.y + 33) + '" rx="30" ry="7" fill="#000" opacity=".13"/>';
+        g += '<circle class="ring" cx="' + p.x + '" cy="' + p.y + '" r="34" fill="' + fill + '" stroke="' + ring + '" stroke-width="5"/>';
+        g += '<g style="color:' + iconColor + '" fill="' + iconColor + '">' + use(icon, p.x - 17, p.y - 17, 34, 34) + "</g>";
+        if (st === "default") g += '<rect x="' + (p.x + 16) + '" y="' + (p.y - 44) + '" width="38" height="19" rx="9.5" fill="#fff" stroke="#c99a2e"/>' +
+          '<text x="' + (p.x + 35) + '" y="' + (p.y - 30) + '" font-size="11.5" text-anchor="middle" fill="#8a5a00">默认</text>';
+        var n = starCount(st);
+        for (var k = 0; k < 3; k++) g += '<g fill="' + (k < n ? "#f5a300" : "#d2ccc0") + '">' + use("i-star", p.x - 29 + k * 20, p.y + 38, 18, 18) + "</g>";
+        var lines = splitName(s.name), bw = Math.max.apply(null, lines.map(function (l) { return l.length; })) * 15 + 22, by = p.y + 58;
+        g += '<rect x="' + (p.x - bw / 2) + '" y="' + by + '" width="' + bw + '" height="' + (lines.length * 19 + 9) + '" rx="10" fill="#fff" opacity=".96"/>';
+        lines.forEach(function (l, li) {
+          g += '<text x="' + p.x + '" y="' + (by + 19 + li * 19) + '" font-size="14.5" font-weight="600" text-anchor="middle" fill="#2b2a33">' + esc(l) + "</text>";
+        });
+        out.push(g + "</g>");
+        if (s.id === P.current) {
+          var ax = p.x - 66 * stepDir[steps.indexOf(step)], ay = p.y - 30;
+          out.push('<g class="bob">' + use("i-kid", ax - 24, ay - 24, 48, 48) +
+            '<rect x="' + (ax - 28) + '" y="' + (ay - 50) + '" width="56" height="21" rx="10.5" fill="#3d32a8"/>' +
+            '<text x="' + ax + '" y="' + (ay - 35) + '" font-size="12" fill="#fff" text-anchor="middle">我在这</text></g>');
+        }
+      });
+    });
+
+    // 终点：宝箱 / 奖杯，以及以后通往哪里
+    var je = J[S], cx = je.x + lastDir * 34, allDone = t.total && t.done === t.total;
+    out.push(use(allDone ? "i-cup" : "i-chest", cx - 34, je.y - 34, 68, 60));
+    out.push('<text x="' + cx + '" y="' + (je.y + 46) + '" font-size="14" font-weight="600" text-anchor="middle" fill="#2b2a33">' + (allDone ? "本单元通关" : "通关宝箱") + "</text>");
+    var far = (ch.next || []).filter(function (n) { return n.id.indexOf(view.book) !== 0; })[0];
+    if (far) {
+      var cname = far.name.replace(/^第.+?章\s*/, "");
+      if (cname.length > 7) cname = cname.slice(0, 6) + "…";
+      var sw = 132, sh = 62, sx = Math.max(12, Math.min(W - sw - 40, cx - sw / 2)), sy = je.y + 66;
+      out.push('<g class="jump" data-jump-ch="' + far.id + '" data-jump-book="' + esc(far.book) + '" role="button" tabindex="0" style="cursor:pointer">' +
+        "<title>点一下，看看以后要学的内容</title>" +
+        '<rect x="' + (cx - 3) + '" y="' + (sy - 10) + '" width="6" height="14" fill="#7a4a1e"/>' +
+        '<rect class="board" x="' + sx + '" y="' + sy + '" width="' + sw + '" height="' + sh + '" rx="10" fill="#a36b35"/>' +
+        '<text x="' + (sx + 12) + '" y="' + (sy + 17) + '" font-size="11" fill="#ffe2bd">以后这条路通往</text>' +
+        '<text x="' + (sx + 12) + '" y="' + (sy + 35) + '" font-size="13.5" font-weight="700" fill="#fff">' + esc(far.book) + "</text>" +
+        '<text x="' + (sx + 12) + '" y="' + (sy + 52) + '" font-size="12.5" fill="#fff">' + esc(cname) + "</text>" +
+        '<g class="go"><circle cx="' + (sx + sw + 14) + '" cy="' + (sy + sh / 2) + '" r="15" fill="#fff" stroke="#a36b35" stroke-width="3"/>' +
+        '<path d="M' + (sx + sw + 9) + " " + (sy + sh / 2 - 6) + " l7 6 l-7 6" + '" fill="none" stroke="#a36b35" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g></g>');
+    }
+    out.push("</svg>");
+
+    // 图例
+    function dot(fill, ring) { return '<svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="' + fill + '" stroke="' + ring + '" stroke-width="2"/></svg>'; }
+    var legend = '<div class="legend">' +
+      "<span>" + dot("#f2b33d", "#a86d06") + "已完成</span><span>" + dot("#f7d88c", "#c99a2e") + "默认已会</span>" +
+      "<span>" + dot("#6c5ce7", "#3d32a8") + "正在学</span><span>" + dot("#fff", "#6c5ce7") + "可以挑战</span>" +
+      "<span>" + dot("#cbc6bc", "#8d887e") + "还没解锁</span><span>星星：讲过 · 练习通过 · 举一反三通过</span></div>";
+
+    // 单元标题：固定在地图左上角（HTML 叠层，不随地图缩放）
+    var title = '<div class="map-title"><small>第' + CN[ch.order - 1] + '单元</small><b>' + esc(ch.name) + '</b><span>' + tu.done + ' / ' + tu.total + ' 关</span></div>';
+    if (groups) {
+      title += '<div class="sec-bar">' + groups.map(function (g, i) {
+        var tg = tally(g.stages);
+        return '<button class="sec' + (i === gi ? " on" : "") + '" data-sec="' + g.id + '">' + esc(g.name) + "<small>" + tg.done + "/" + tg.total + "</small></button>";
+      }).join("") + "</div>";
+    }
+    box.classList.toggle("has-sec", !!groups);
+    // 关卡太多、缩到字看不清时，地图区域内可拖动，页面本身仍是一屏
+    var MIN = 0.62, tooSmall = L.s < MIN;
+    box.classList.toggle("scroll", tooSmall);
+    box.innerHTML = '<div class="map-inner">' + out.join("") + '</div>' + title + legend +
+      '<div class="brand-foot"><img src="' + LOGO + '" alt="">小高老师 · AI 自学 skill<span class="ver">' + esc(XG.version ? "v" + XG.version : "") + "</span></div>";
+    if (tooSmall) { var svgEl = box.querySelector("svg.map"); svgEl.style.width = (W * MIN) + "px"; svgEl.style.height = (H * MIN) + "px"; }
+  }
+
+  // ---------- 右侧详情 ----------
+  var STEPS = ["听讲解", "自己讲", "练习", "举一反三"];
+  var STEP_DONE = { none: 0, explained: 2, practiced: 3, mastered: 4, "default": 4 };
+  var currentPrompt = "";
+
+  function where(hit) { return "人教版" + (XG.subjectName || "") + hit.book.name + " 第" + CN[hit.ch.order - 1] + "单元《" + hit.ch.name + "》"; }
+  function pointsOf(s) {
+    var t = (s.text || "").replace(/\s+/g, "");
+    if (t.length > 80) t = t.slice(0, 78) + "…";
+    return (t || s.name) + (s.formula ? "；公式：" + s.formula : "");
+  }
+  function prereqNames(hit) {
+    return prereqsOf(hit.ch, hit.s.id).map(function (id) { var h = findStage(id); return h ? "「" + h.s.name + "」" : ""; }).filter(Boolean).join("、");
+  }
+  // 根据孩子在这一关走到哪一步，生成下一步要复制给 WorkBuddy 的话
+  function promptFor(hit) {
+    var s = hit.s, st = state(s.id), who = (P.learner.nickname || "我") + "（" + (P.learner.grade || "") + "）";
+    var head = "知识点编号：" + s.id + "（" + s.name + "）\n位置：" + where(hit) + "\n学习者：" + who + "\n";
+    var pre = prereqNames(hit);
+    if (st === "none") return {
+      title: "下一步：听讲解，再用自己的话讲一遍",
+      text: "【xgteacher 自学闯关 · 开始新的一关】\n请用 xgteacher-self-study-skills 技能带我学这一关。\n阶段：讲解和复述（explain）\n" + head +
+        "我现在：这一关还没学过\n这一步请你：\n" +
+        "1. 按我的年龄和年级，用我听得懂的话讲「" + s.name + "」，多用生活里的例子，一定要配示意图或演示动画让我看见；我说听不懂，就换一种更简单的讲法。\n" +
+        "2. 讲完让我用自己的话讲一遍，对照这些要点检查我讲全了没有：" + pointsOf(s) + "。漏了哪一点就提醒我、引导我补上。\n" +
+        "3. 关键定义让我自己背一遍。\n" +
+        "4. 我讲对了，就把这一关记成「讲过」，更新我的闯关地图。"
+    };
+    if (st === "explained") return {
+      title: "下一步：练习闯关",
+      text: "【xgteacher 自学闯关 · 练习关】\n请用 xgteacher-self-study-skills 技能继续这一关。\n阶段：练习（practice）\n" + head +
+        "我现在：已经听过讲解、也用自己的话讲过了（一颗星）\n这一步请你：\n" +
+        "1. 用练习网页模板给我出一组闯关练习，题目要覆盖这些要点：" + pointsOf(s) + "。\n" +
+        "2. 我做完会点「复制学习记录」粘贴给你；你读取记录，告诉我哪里对、哪里错，错的是为什么。\n" +
+        "3. 练习通过就把这一关记成「练习通过」。没通过就换一种更简单的讲法再讲一次" +
+        (pre ? "；还是不行，就带我回去补先修" + pre : "") + "。"
+    };
+    if (st === "practiced") return {
+      title: "下一步：举一反三",
+      text: "【xgteacher 自学闯关 · 举一反三】\n请用 xgteacher-self-study-skills 技能继续这一关。\n阶段：举一反三（transfer）\n" + head +
+        "我现在：练习已经通过了（两颗星）\n这一步请你：\n" +
+        "1. 出几道换了情境、比练习稍难一点的题，看我能不能把「" + s.name + "」用到新问题上。\n" +
+        "2. 我做完会点「复制学习记录」粘贴给你；你给我反馈：哪里想对了、卡在哪里、还可以怎么想。\n" +
+        "3. 通过了就把这一关点亮成三颗星，并告诉我下一关可以去哪；没通过就带我回到练习关再补一补。"
+    };
+    return null;
+  }
+  // 这一关已经点亮时，推荐接着去哪一关
+  function nextAfter(hit) {
+    var ch = hit.ch, id = hit.s.id;
+    var pick = function (list) { return list.find(function (x) { return !isDone(state(x)) && (findStage(x) ? unlocked(findStage(x).ch, x) : false); }); };
+    var inner = ch.roads.filter(function (r) { return r[0] === id; }).map(function (r) { return r[1]; });
+    var same = ch.stages.slice().sort(function (a, b) { return a.layer - b.layer || a.order - b.order; }).map(function (x) { return x.id; });
+    var here = bookRank(bookOf(ch.id));
+    var far = (hit.s.unlocksFar || []).filter(function (x) { return bookRank(bookOf(x)) >= here; });
+    var n = pick(inner) || pick(same) || pick(far);
+    return n ? findStage(n) : null;
+  }
+
+  function renderPanel() {
+    var book = DATA[view.book];
+    var ch = book.chapters.find(function (c) { return c.id === view.chapter; });
+    var s = ch && ch.stages.find(function (x) { return x.id === view.sel; });
+    currentPrompt = "";
+    if (!s) { el("panel").innerHTML = '<div class="empty">点地图上的任意一关<br>看看它讲什么、下一步做什么</div>'; return; }
+    var hit = { s: s, ch: ch, book: book }, st = state(s.id), open = unlocked(ch, s.id);
+    var label = {
+      mastered: "已完成：举一反三通过", "default": "建档时默认已会", practiced: "正在学：练习通过了",
+      explained: "正在学：讲过了", none: open ? "可以挑战这一关" : "还没解锁"
+    }[st];
+
+    function ref(id) {
+      var h = findStage(id), r = (book.refs || {})[id];
+      return { name: h ? h.s.name : (r ? r.name : id), ch: h ? h.ch.id : (r ? r.ch : ""), book: h ? h.book.name : (r ? r.bookName : "") };
+    }
+    function chip(id, showBook) {
+      var c = state(id), r = ref(id), cls = isDone(c) ? "chip done" : (isDoing(c) ? "chip doing" : "chip");
+      var label = (showBook && r.book ? r.book + " · " : "") + r.name;
+      return '<button class="' + cls + '" data-jump-ch="' + r.ch + '" data-jump-id="' + id + '">' + esc(label) + "</button>";
+    }
+
+    // 四步进度
+    var done = STEP_DONE[st] || 0, steps = '<ol class="steps">';
+    STEPS.forEach(function (name, i) {
+      steps += '<li class="' + (i < done ? "ok" : (i === done && open ? "now" : "")) + '"><span>' + (i < done ? '<svg viewBox="0 0 24 24"><use href="#i-check"/></svg>' : i + 1) + "</span>" + name + "</li>";
+    });
+    steps += "</ol>";
+
+    var html = '<span class="kind"><svg viewBox="0 0 24 24" fill="#6b6878"><use href="#' + (s.kind === "skill" ? "i-ruler" : "i-bulb") + '"/></svg>' +
+      (s.kind === "skill" ? "技能" : "概念") + '</span><span class="status">' + label + "</span><h3>" + esc(s.name) + "</h3>" + steps;
+    if (s.text) html += '<div class="text">' + esc(s.text) + (s.formula ? '<div class="formula">' + esc(s.formula) + "</div>" : "") + "</div>";
+
+    // 下一步提示词
+    var target = hit, note = "";
+    var missing = prereqsOf(ch, s.id).filter(function (p) { return !isDone(state(p)); }).map(findStage).filter(Boolean);
+    if (!open && isDoing(st)) {
+      // 已经开始学的关卡（比如补差时先学了它）：照常往下走，只提醒先修还没点亮
+      note = "先修「" + missing.map(function (m) { return m.s.name; }).join("」「") + "」还没点亮，学完这关记得回去补";
+    } else if (!open) {
+      var blocker = missing[0];
+      if (blocker) { target = blocker; note = "这一关还锁着，先去闯「" + blocker.s.name + "」"; }
+    } else if (isDone(st)) {
+      var nx = nextAfter(hit);
+      if (nx) { target = nx; note = "这一关已经点亮，接着闯「" + nx.s.name + "」"; } else { target = null; note = "这一关已经点亮"; }
+    }
+    var pr = target && promptFor(target);
+    if (pr) {
+      currentPrompt = pr.text;
+      html += '<div class="next">' + (note ? '<div class="note">' + esc(note) +
+        (target.s.id !== s.id ? ' <button class="link" data-jump-ch="' + target.ch.id + '" data-jump-id="' + target.s.id + '">去这一关</button>' : "") + "</div>" : "") +
+        '<div class="p-head">' + esc(pr.title) + '</div><pre class="prompt">' + esc(pr.text) + "</pre>" +
+        (PANEL ? '<button class="copy" id="copyBtn">发给小高老师</button><div class="hint">点一下，这段话就发到对话里了</div></div>'
+               : '<button class="copy" id="copyBtn">复制这段话</button><div class="hint">复制后，粘贴到 WorkBuddy 里发送</div></div>');
+    } else if (note) {
+      html += '<div class="next"><div class="note">' + esc(note) + "</div></div>";
+    }
+
+    var needs = prereqsOf(ch, s.id);
+    var unlocksIn = ch.roads.filter(function (r) { return r[0] === s.id; }).map(function (r) { return r[1]; });
+    var here = bookRank(bookOf(ch.id));
+    var unlocksFar = (s.unlocksFar || []).filter(function (x) { return bookRank(bookOf(x)) >= here; });
+    html += "<h4>先要会</h4>" + (needs.length ? '<div class="chips">' + needs.map(function (x) { return chip(x, bookOf(x) !== view.book); }).join("") + "</div>" :
+      '<div class="chips"><span class="chip">不用先学别的</span></div>');
+    if (unlocksIn.length) html += '<h4>闯过这一关，能解锁</h4><div class="chips">' + unlocksIn.map(function (x) { return chip(x, false); }).join("") + "</div>";
+    if (unlocksFar.length) html += '<h4>学会了，还能跳去学</h4><div class="chips">' + unlocksFar.map(function (x) { return chip(x, true); }).join("") + "</div>";
+    el("panel").innerHTML = html;
+  }
+
+  function copyFallback(text) {
+    var ta = document.createElement("textarea"); ta.value = text; ta.style.position = "absolute"; ta.style.left = "-9999px";
+    document.body.appendChild(ta); ta.select();
+    var ok = false; try { ok = document.execCommand("copy"); } catch (e) { ok = false; } ta.remove();
+    return ok;
+  }
+  // 先用系统剪贴板；没权限（比如直接打开本地文件）就退回老办法
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return copyFallback(text); });
+    }
+    return Promise.resolve(copyFallback(text));
+  }
+  function jumpTo(chId, stageId, bookName) {
+    var b = bookOf(chId);
+    if (!DATA[b]) {
+      var r = (DATA[view.book].refs || {})[stageId] || {};
+      el("panel").insertAdjacentHTML("afterbegin", '<div class="toast">' + esc((bookName || r.bookName || "这一册") + " 还没放进这个原型") + "</div>");
+      return;
+    }
+    view.book = b; view.chapter = chId; view.sel = stageId || null; view.section = null; renderAll();
+  }
+
+  function pickChapter() {
+    var book = DATA[view.book];
+    var cur = book.chapters.find(function (c) { return c.stages.some(function (s) { return s.id === P.current; }); });
+    var firstOpen = book.chapters.find(function (c) { return c.stages.some(function (s) { return !isDone(state(s.id)); }); });
+    view.chapter = (cur || firstOpen || book.chapters[0]).id;
+    view.sel = cur ? P.current : null;
+    view.section = null;
+  }
+  function renderAll() { renderHeader(); renderTerms(); renderUnits(); renderMap(); renderPanel(); }
+
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("#copyBtn")) {
+      var btn = e.target.closest("#copyBtn");
+      if (PANEL) {
+        btn.disabled = true;
+        HOST.say(currentPrompt).then(function () { btn.textContent = "已发给小高老师，回到对话看看"; btn.classList.add("done"); },
+          function () {
+            btn.disabled = false;
+            copyText(currentPrompt).then(function (ok) { btn.textContent = ok ? "没发出去，已经复制好了，去对话里粘贴" : "没发出去，请手动选中上面的文字复制"; });
+          });
+        return;
+      }
+      copyText(currentPrompt).then(function (ok) {
+        btn.textContent = ok ? "已复制，去 WorkBuddy 粘贴" : "没复制成功，请手动选中上面的文字复制";
+        btn.classList.toggle("done", !!ok);
+      });
+      return;
+    }
+    var j = e.target.closest("[data-jump-ch]");
+    if (j) { jumpTo(j.dataset.jumpCh, j.dataset.jumpId, j.dataset.jumpBook); return; }
+    var b = e.target.closest("[data-book]");
+    if (b) { view.book = b.dataset.book; pickChapter(); renderAll(); return; }
+    var u = e.target.closest("[data-ch]");
+    if (u) { view.chapter = u.dataset.ch; view.sel = null; view.section = null; renderUnits(); renderMap(); renderPanel(); return; }
+    var sec = e.target.closest("[data-sec]");
+    if (sec) { view.section = sec.dataset.sec; view.sel = null; renderMap(); renderPanel(); return; }
+    var s = e.target.closest(".stage");
+    if (s) { view.sel = s.dataset.id; renderMap(); renderPanel(); }
+  });
+  document.addEventListener("keydown", function (e) {
+    var s = e.target.closest && e.target.closest(".stage");
+    if (s && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); view.sel = s.dataset.id; renderMap(); renderPanel(); }
+  });
+  var rt;
+  window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(renderMap, 120); });
+  window.addEventListener("xg:shape", function () { clearTimeout(rt); rt = setTimeout(renderMap, 30); });
+
+  if (!DATA[view.book]) view.book = BOOKS.length ? BOOKS[0][0] : null;
+  if (!view.book) { el("mapbox").innerHTML = '<div class="empty">找不到地图数据</div>'; return; }
+  pickChapter(); renderAll();
+}
+
+(function () {
+  "use strict";
+  var H = window.XGHost;
+  XGFrame.init({ minWidth: 340, squareAt: 620, wideAt: 980, preferHeight: function (shape) { return shape === "wide" ? 680 : 900; } });
+  if (window.XG) { XGMap(window.XG, null); return; }
+  function wait(msg) { document.getElementById("mapbox").innerHTML = '<div class="empty">' + msg + "</div>"; }
+  wait("正在打开闯关地图……");
+  H.connect({ name: "map" }).then(function (inHost) {
+    if (!inHost) { wait("这个页面要在小高老师的对话里打开。请回到对话，说「打开闯关地图」。"); return; }
+    return H.waitToolResult().then(function (r) {
+      var a = (r && r.structuredContent) || H.toolInput || {};
+      return H.callTool("xg_page_data", { kind: "map", workspace: a.workspace, subject: a.subject }).then(function (res) {
+        XGMap(res.structuredContent.data, { workspace: a.workspace });
+      });
+    }).catch(function (e) { wait("地图没打开：" + (e && e.message || "") + "。请回到对话，说「打开闯关地图」。"); });
+  });
+})();
+</script>
+</body>
+</html>

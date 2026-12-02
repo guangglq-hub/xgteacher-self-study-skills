@@ -1,0 +1,83 @@
+# 练习操作记录（xg-trace/2）
+
+孩子做完后，完成页有一个大按钮「复制学习记录」：把下面这份完整记录压缩成一段 `XGR1.` 开头的文字（`XGR1.` + base64url(deflate-raw(JSON))；不支持压缩的浏览器用 `XGR0.` + base64url(JSON)），孩子粘贴回 WorkBuddy，用 `practice.py result` 解开。
+
+这样不依赖下载文件——在 WorkBuddy 的内置预览里打开网页时，下载的文件不会存到"下载"文件夹。页面同时仍会尝试下载 `xg-<编号>-<阶段>-<练习编号>.json`，并显示一个简短结果码 `XG-<编号尾4位>-<总题数>-<一次答对>-<最后答对>-<提示次数>` 作为最后的兜底（只有汇总）。
+
+网页本身只显示对错，**这一关算不算通过由你读记录后判断**。
+
+```json
+{
+  "schema": "xg-trace/2",
+  "session": "p202611291432a1b2",
+  "node": "math_3a_rjb_cpt26",
+  "step": "practice",
+  "startedAt": "2026-11-29T06:32:05.000Z",
+  "finishedAt": "2026-11-29T06:41:40.000Z",
+  "items": [
+    {
+      "qid": "q1", "type": "choice", "node": "math_3a_rjb_cpt26",
+      "attempts": [ {"t": 8200, "answer": "A", "correct": false}, {"t": 15100, "answer": "C", "correct": true} ],
+      "hints": 1, "timeMs": 15100, "firstTry": false, "finalCorrect": true,
+      "ops": [ {"t": 4100, "op": "pick", "v": "A 二分之一"}, {"t": 8200, "op": "submit", "v": "A", "ok": false},
+               {"t": 9800, "op": "hint"}, {"t": 15100, "op": "submit", "v": "C", "ok": true} ]
+    },
+    {
+      "qid": "q2", "type": "fill", "node": "math_3a_rjb_cpt26",
+      "attempts": [ {"t": 6000, "answer": "1", "correct": true} ],
+      "hints": 0, "timeMs": 6000, "firstTry": true, "finalCorrect": true, "keys": 3, "dels": 1, "awayMs": 12000,
+      "ops": [ {"t": 3200, "op": "type", "v": "2"}, {"t": 3500, "op": "away", "ms": 12000},
+               {"t": 5100, "op": "type", "v": "1"}, {"t": 6000, "op": "submit", "v": "1", "ok": true} ]
+    }
+  ],
+  "summary": { "total": 8, "firstTryCorrect": 5, "finalCorrect": 7, "hints": 2, "durationMs": 575000,
+               "byNode": { "math_3a_rjb_cpt26": {"total": 8, "firstTry": 5, "final": 7} } },
+  "resultCode": "XG-A1B2-8-5-7-2"
+}
+```
+
+- `attempts[].t`：从题目出现到这次作答的毫秒数；`answer` 是孩子作答的可读形式（选项字母、填的内容、连线结果、排序结果）。
+- 每题最多 3 次；3 次都错 `finalCorrect` 为 false，页面会给出正确答案和讲解。
+
+## 操作流水 `ops`（提交之前的过程）
+
+每题按时间记下孩子在网页里的操作，`t` 是从题目出现算起的毫秒数，每题最多 150 条（超出记 `opsCut: true`）。
+
+| op | 什么时候记 | v |
+|---|---|---|
+| `type` | 填空：输入停住超过 0.9 秒的内容（每个按键不记，连续快速删改合并成一条；数字键盘和键盘都算） | 当时框里的内容 |
+| `pick` / `unpick` | 多选：勾上 / 取消一个选项 | 选项字母和文字 |
+| `link` / `unlink` | 连线：连上 / 擦掉一根线（包括连到别处时自动拆掉的旧线） | "左 → 右" |
+| `add` / `remove` / `move` | 排序：放入 / 退回 / 拖动换位置（`from`、`to` 是第几个） | 卡片文字 |
+| `hint` | 点了提示 | — |
+| `away` | 离开页面（切窗口、回到 WorkBuddy 对话）超过 2 秒，`ms` 是离开多久 | — |
+| `submit` | 提交，`ok` 是对错 | 提交的答案 |
+
+填空题另有 `keys`（一共改动了几次）、`dels`（删除了几次）；离开过页面的题有 `awayMs`。单选、判断点一下就提交，所以只有 `submit`。
+
+页面不会显示这些，孩子看不到；它们只给 AI 判断"是自己想通改对的，还是来回猜的"。
+
+旧版页面的记录（`xg-trace/1`）没有 `ops`，照样能读，只是没有过程分析。
+
+## practice.py result / collect 给出的评价
+
+| 字段 | 含义 |
+|---|---|
+| `firstTryRate` / `finalRate` | 一次答对率 / 最终答对率 |
+| `passed` / `rule` | 是否通过、用的规则（练习和举一反三） |
+| `knownNodes` / `failedNodes` | 摸底：每个知识点一次答对的题 ≥ 一半算会 |
+| `wrongOrSlow` | 错过或用时超过 90 秒的题：题干、每次作答、提示次数、用时 |
+| `process` | 提交前的过程有特点的题：`flags`（自己改对 / 犹豫 / 先看提示再答 / 答得太快 / 中途离开页面）、`timeline` 一行时间线、`drafts`（填空停住过的内容）、`revisionsBeforeFirstSubmit`、`firstActionSec`（多久才开始动手）、`longestPauseSec`（最长停顿） |
+| `processSummary` | 上面几类各有几道题 |
+
+过程分析只用来讲评，**不影响是否通过**。怎么跟孩子说见 [../learn/practice.md](../learn/practice.md) 第 5 步。
+
+## 通过线
+
+| 阶段 | 规则 |
+|---|---|
+| 练习 practice | 最终答对 ≥ 80% 且一次答对 ≥ 60% |
+| 举一反三 transfer | 最终答对 ≥ 70% 且一次答对 ≥ 50% |
+| 摸底 diagnose | 按知识点：一次答对 ≥ 一半算会 |
+
+记录文件存进 `学习档案/records/`，并挂在对应知识点的 `evidence` 下，作为"学完留下的证据"。

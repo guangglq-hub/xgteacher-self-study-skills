@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>三栏模拟 · 右侧互动面板测试</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; font: 13px/1.5 "PingFang SC", system-ui, sans-serif; color: #222; }
+  .cols { display: flex; height: 100%; }
+  .left { width: 200px; flex: 0 0 auto; border-right: 1px solid #ddd; background: #f6f6f8; padding: 10px; overflow: auto; }
+  .left h4, .mid h4 { margin: 0 0 8px; font-size: 12px; color: #888; font-weight: 600; }
+  .left div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+  .mid { flex: 1 1 auto; min-width: 160px; padding: 10px; overflow: auto; background: #fff; }
+  .msg { margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: #eef; white-space: pre-wrap; word-break: break-all; }
+  .msg.sys { background: #f3f3f3; color: #777; font-size: 12px; }
+  .msg.user { background: #e7f6ec; }
+  .split { flex: 0 0 6px; cursor: col-resize; background: #e3e3e8; }
+  .split:hover, .split.on { background: #a9a2f0; }
+  .right { flex: 0 0 auto; width: 520px; position: relative; background: #fafafa; }
+  .right iframe { border: 0; width: 100%; height: 100%; display: block; }
+  .size { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.6); color: #fff; font-size: 11px; padding: 1px 6px; border-radius: 6px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div class="cols">
+  <aside class="left" id="left"><h4>学习档案</h4></aside>
+  <main class="mid" id="mid"><h4>对话</h4></main>
+  <div class="split" id="split"></div>
+  <section class="right" id="right"><span class="size" id="size"></span></section>
+</div>
+<script>
+(function () {
+  var WS = __WS__, q = new URLSearchParams(location.search), open = q.get("open") || "map";
+  var mid = document.getElementById("mid"), right = document.getElementById("right"), frame = null;
+  function log(text, cls) { var d = document.createElement("div"); d.className = "msg " + (cls || ""); d.textContent = text; mid.appendChild(d); mid.scrollTop = 1e9; }
+  function rpc(method, params) {
+    return fetch("/rpc", { method: "POST", body: JSON.stringify({ method: method, params: params }) }).then(function (r) { return r.json(); });
+  }
+  function files() {
+    fetch("/files").then(function (r) { return r.json(); }).then(function (d) {
+      document.getElementById("left").innerHTML = "<h4>学习档案</h4>" + d.files.map(function (f) { return "<div>" + f + "</div>"; }).join("");
+    });
+  }
+  files();
+  window.HARNESS = { messages: [], context: null, toolCalls: [] };
+
+  var tool = open === "practice" ? "xg_open_practice" : "xg_open_map";
+  var args = open === "practice" ? { workspace: WS, session: q.get("session") } : { workspace: WS, subject: q.get("subject") || undefined };
+  log("AI 调用 " + tool, "sys");
+  rpc("tools/list", {}).then(function (r) {
+    var t = r.result.tools.find(function (x) { return x.name === tool; });
+    var uri = t._meta.ui.resourceUri;
+    log("界面：" + uri + "，打开位置：" + ((t._meta.workbuddy || {}).ui || {}).launchSurface, "sys");
+    return Promise.all([rpc("resources/read", { uri: uri }), rpc("tools/call", { name: tool, arguments: args })]);
+  }).then(function (rs) {
+    var html = rs[0].result.contents[0].text, toolResult = rs[1].result;
+    log("工具结果：" + toolResult.content[0].text, "sys");
+    mount(html, toolResult);
+  });
+
+  function dims() { return { width: right.clientWidth, height: right.clientHeight }; }
+  function showSize() { var d = dims(); document.getElementById("size").textContent = d.width + " × " + d.height; }
+  function send(msg) { frame.contentWindow.postMessage(msg, "*"); }
+  function mount(html, toolResult) {
+    frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+    frame.srcdoc = html;
+    right.insertBefore(frame, right.firstChild);
+    showSize();
+    window.addEventListener("message", function (ev) {
+      if (ev.source !== frame.contentWindow) return;
+      var m = ev.data; if (!m || m.jsonrpc !== "2.0") return;
+      if (m.method === "ui/initialize") {
+        send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2026-01-26", hostInfo: { name: "panel-harness", version: "1" },
+          hostCapabilities: { serverTools: {}, openLinks: {} }, hostContext: { displayMode: "inline", containerDimensions: dims(), theme: "light" } } });
+      } else if (m.method === "ui/notifications/initialized") {
+        log("页面握手完成", "sys");
+        send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: args } });
+        send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: toolResult });
+      } else if (m.method === "tools/call") {
+        window.HARNESS.toolCalls.push(m.params.name);
+        log("页面调用 " + m.params.name, "sys");
+        rpc("tools/call", m.params).then(function (r) {
+          send(r.error ? { jsonrpc: "2.0", id: m.id, error: r.error } : { jsonrpc: "2.0", id: m.id, result: r.result });
+          if (m.params.name === "xg_save_practice") { log("→ " + r.result.content[0].text, "sys"); files(); }
+        });
+      } else if (m.method === "ui/message") {
+        var text = (m.params.content || []).map(function (c) { return c.text; }).join("");
+        window.HARNESS.messages.push(text); log(text, "user");
+        send({ jsonrpc: "2.0", id: m.id, result: {} });
+      } else if (m.method === "ui/update-model-context") {
+        window.HARNESS.context = m.params; send({ jsonrpc: "2.0", id: m.id, result: {} });
+      } else if (m.method === "ui/notifications/size-changed") {
+        /* 固定尺寸的面板，不用跟着变 */
+      } else if (m.id != null) {
+        send({ jsonrpc: "2.0", id: m.id, result: {} });
+      }
+    });
+  }
+  // 拖动分隔线：改右栏宽度，并告诉页面容器变了
+  var split = document.getElementById("split"), dragging = false;
+  split.addEventListener("pointerdown", function (e) { dragging = true; split.classList.add("on"); split.setPointerCapture(e.pointerId); if (frame) frame.style.pointerEvents = "none"; });
+  split.addEventListener("pointermove", function (e) { if (!dragging) return; setWidth(window.innerWidth - e.clientX - 3); });
+  split.addEventListener("pointerup", function () { dragging = false; split.classList.remove("on"); if (frame) frame.style.pointerEvents = ""; });
+  function setWidth(w) {
+    right.style.width = Math.max(200, Math.min(window.innerWidth - 380, w)) + "px"; showSize();
+    if (frame) send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { containerDimensions: dims() } });
+  }
+  window.HARNESS.setWidth = setWidth;
+  window.addEventListener("resize", showSize);
+})();
+</script>
+</body>
+</html>

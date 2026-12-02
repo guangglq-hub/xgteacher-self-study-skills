@@ -1,0 +1,546 @@
+"""xgteacher-self-study-skills 脚本测试。运行：python3 -m unittest discover -s tests -v（在项目根目录）"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SKILL = os.path.join(ROOT, "xgteacher-self-study-skills")
+SCRIPTS = os.path.join(SKILL, "scripts")
+sys.path.insert(0, SCRIPTS)
+import xglib as X  # noqa: E402
+
+
+def run(script, *args, home, ok=True, scripts=SCRIPTS, env=None):
+    # 测试默认不联网查更新、不读家长电脑上真的 WorkBuddy 配置
+    e = dict(os.environ, XG_UPDATE_OFF="1", XG_MCP_CONFIG=os.path.join(tempfile.gettempdir(), "xg-test-no-such-mcp.json"))
+    e.update(env or {})
+    p = subprocess.run([sys.executable, os.path.join(scripts, script), *args, "--home", home],
+                       capture_output=True, text=True, encoding="utf-8", cwd=home, env=e)
+    out = json.loads(p.stdout) if p.stdout.strip() else {}
+    if ok and p.returncode != 0:
+        raise AssertionError(f"{script} {args} 失败：{p.stdout}{p.stderr}")
+    return p.returncode, out
+
+
+class GraphData(unittest.TestCase):
+    def test_no_dangling_no_cycles_no_later_prereqs(self):
+        for subj in X.SUBJECTS:
+            g = X.Graph(subj)
+            for typ, outs in g.out.items():
+                for s, ts in outs.items():
+                    self.assertIn(s, g.nodes, f"{subj} {typ} 起点不存在 {s}")
+                    for t in ts:
+                        self.assertIn(t, g.nodes, f"{subj} {typ} 终点不存在 {t}")
+            for i, n in g.nodes.items():
+                self.assertTrue(n["name"].strip(), f"{subj} 空名字 {i}")
+            for typ in ("prerequisites_for", "is_a"):
+                color = {}
+
+                def dfs(v):
+                    color[v] = 1
+                    for w in g.out[typ].get(v, []):
+                        if color.get(w) == 1:
+                            self.fail(f"{subj} {typ} 有环：{v} -> {w}")
+                        if w not in color:
+                            dfs(w)
+                    color[v] = 2
+                sys.setrecursionlimit(10000)
+                for v in list(g.out[typ]):
+                    if v not in color:
+                        dfs(v)
+            for s, ts in g.out["prerequisites_for"].items():
+                for t in ts:
+                    self.assertLessEqual(g.order(X.book_of(s)), g.order(X.book_of(t)), f"以后学期的先修没删：{s}->{t}")
+
+    def test_book_maps_cover_every_chapter(self):
+        g = X.Graph("math")
+        for b in g.books:
+            m = g.book_map(b["id"])
+            self.assertEqual(len(m["chapters"]), len(b["chapters"]))
+        ch8 = next(c for c in g.book_map("math_3a_rjb")["chapters"] if c["order"] == 8)
+        self.assertEqual(ch8["name"], "分数的初步认识")
+        self.assertIn(["math_3a_rjb_skl16", "math_3a_rjb_cpt26"], ch8["roads"])
+
+    def test_sections_and_all_stages(self):
+        """初高中知识点按节标注；每一科每一册都能生成地图，且每个单元都有关卡。"""
+        for subj in X.SUBJECTS:
+            g = X.Graph(subj)
+            for b in g.books:
+                m = g.book_map(b["id"])
+                self.assertTrue(all(c["stages"] for c in m["chapters"]), f"{b['id']} 有空单元")
+        c = X.Graph("chemistry").book_map("chemistry_bx1_rjb")["chapters"][1]
+        self.assertGreater(len(c["sections"]), 1)
+        self.assertTrue(all(st.get("sec") for st in c["stages"]))
+
+    def test_find_and_match(self):
+        g = X.Graph("math")
+        self.assertEqual(g.find("分子")[0]["id"], "math_3a_rjb_cpt27")
+        r = g.match_problem("哥哥吃了一个西瓜的3/8，弟弟吃了2/8，两人一共吃了这个西瓜的几分之几？")
+        self.assertIn("同分母分数加法", [c["name"] for c in r["candidates"][:2]])
+        r = g.match_problem("把24个苹果平均分给6个小朋友，每人分几个？")
+        self.assertEqual(r["candidates"][0]["name"], "平均分")
+
+
+class LearnerFlow(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="xg-test-")
+
+    def tearDown(self):
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def init_kid(self):
+        return run("learner.py", "init", "--nickname", "小禾", "--birth", "2017-09", "--grade", "3", "--term", "上",
+                   "--unit", "8", "--subject", "数学", home=self.home)[1]
+
+    def test_status_without_profile(self):
+        _, out = run("learner.py", "status", home=self.home)
+        self.assertFalse(out["hasProfile"])
+
+    def test_init_defaults_and_map(self):
+        out = self.init_kid()
+        subj = out["profile"]["subjects"]["math"]
+        self.assertEqual(subj["book"], "math_3a_rjb")
+        self.assertEqual(subj["defaultBooks"], ["math_1a_rjb", "math_1b_rjb", "math_2a_rjb", "math_2b_rjb"])
+        html = X.read_text(out["maps"][0])
+        self.assertIn("window.XG = ", html)
+        self.assertNotIn("/*__XG_BOOT__*/", html)
+        self.assertIn("data:image/jpeg;base64,", html)
+        self.assertIn("AI 自学 skill", html)
+        self.assertNotIn("__XG_LOGO__", html)
+        # 已经建档再 init 要报错
+        code, _ = run("learner.py", "init", "--nickname", "x", "--birth", "2017-09", "--grade", "3", "--term", "上",
+                      "--unit", "1", "--subject", "math", home=self.home, ok=False)
+        self.assertNotEqual(code, 0)
+
+    def test_subject_grade_checks(self):
+        code, out = run("learner.py", "init", "--nickname", "x", "--birth", "2017-09", "--grade", "3", "--term", "上",
+                        "--unit", "1", "--subject", "物理", home=self.home, ok=False)
+        self.assertNotEqual(code, 0)
+        self.assertIn("没有", out["error"])
+        code, out = run("learner.py", "init", "--nickname", "x", "--birth", "2009-09", "--grade", "10", "--term", "上",
+                        "--unit", "1", "--subject", "math", home=self.home, ok=False)
+        self.assertIn("--book", out["error"])
+        run("learner.py", "init", "--nickname", "x", "--birth", "2009-09", "--grade", "10", "--term", "上",
+            "--unit", "1", "--subject", "math", "--book", "math_bx1_rjb", home=self.home)
+
+    def test_map_includes_earlier_books(self):
+        _, out = run("learner.py", "init", "--nickname", "x", "--birth", "2010-02", "--grade", "10", "--term", "上",
+                     "--unit", "2", "--subject", "chemistry", "--book", "chemistry_bx1_rjb", home=self.home)
+        html = X.read_text(out["maps"][0])
+        self.assertIn('"chemistry_9a_rjb"', html)   # 初中化学（默认已会）也能回看
+        self.assertIn('"sections"', html)
+
+    def test_diagnosis_set_and_unlock(self):
+        self.init_kid()
+        _, d = run("kg.py", "diagnose", "--subject", "math", "--unit", "7", home=self.home)
+        self.assertTrue(all(i["unit"] <= 7 for i in d["items"]))
+        _, ap = run("learner.py", "apply-diagnosis", "--book", "math_3a_rjb", "--unit", "7",
+                    "--failed", "math_3a_rjb_cpt4", "--asked", "14", home=self.home)
+        weak = [x["name"] for x in ap["needLearn"]]
+        self.assertIn("时间单位的换算", weak)
+        self.assertIn("时间的加减计算", weak)  # 依赖答错知识点的也算没学
+        _, nx = run("kg.py", "next", "--subject", "math", home=self.home)
+        self.assertEqual(nx["next"][0]["name"], "时间单位的换算")
+        run("learner.py", "set", "math_3a_rjb_cpt4", "explained", home=self.home)
+        _, st = run("learner.py", "status", home=self.home)
+        self.assertEqual(st["current"]["id"], "math_3a_rjb_cpt4")
+        _, m = run("learner.py", "set", "math_3a_rjb_cpt4", "mastered", home=self.home)
+        self.assertIn("时间的加减计算", [x["name"] for x in m["unlockedNow"]])
+        _, bf = run("kg.py", "backfill", "math_3a_rjb_cpt29", home=self.home)
+        self.assertEqual([x["name"] for x in bf["toLearnFirst"]], ["用图形表示分数", "分数"])
+        code, _ = run("learner.py", "set", "math_3a_rjb_cpt4", "great", home=self.home, ok=False)
+        self.assertNotEqual(code, 0)
+
+    def test_record(self):
+        self.init_kid()
+        _, r = run("learner.py", "record", "--kind", "retell", "--node", "math_3a_rjb_cpt26",
+                   "--json", '{"points": {"平均分": "讲到了"}}', home=self.home)
+        self.assertTrue(os.path.exists(r["path"]))
+
+
+SPEC = {
+    "node": "math_3a_rjb_cpt26", "step": "practice",
+    "items": [
+        {"type": "choice", "q": "涂色部分是几分之几？", "options": ["1/2", "1/3", "1/4"], "answer": 2,
+         "svg": "<svg viewBox='0 0 10 10' onload='alert(1)'><script>alert(1)</script><circle r='4'/></svg>"},
+        {"type": "truefalse", "q": "随便切成 3 块，每块是 1/3。", "answer": False},
+        {"type": "fill", "q": "3 段是几分之几？", "answer": ["3/8"]},
+        {"type": "match", "q": "连线", "pairs": [["1/2", "二分之一"], ["2/3", "三分之二"]]},
+        {"type": "order", "q": "从小到大", "items": ["1/8", "1/4", "1/2"]},
+    ],
+}
+
+
+def fake_trace(session, step, node, results):
+    items = [{"qid": f"q{k + 1}", "node": n, "attempts": [{"t": 1000, "answer": "x", "correct": f}],
+              "hints": 0, "timeMs": 1000, "firstTry": f, "finalCorrect": f} for k, (n, f) in enumerate(results)]
+    by = {}
+    for n, f in results:
+        b = by.setdefault(n, {"total": 0, "firstTry": 0, "final": 0})
+        b["total"] += 1
+        b["firstTry"] += f
+        b["final"] += f
+    return {"schema": "xg-trace/2", "session": session, "node": node, "step": step, "items": items,
+            "summary": {"total": len(items), "firstTryCorrect": sum(f for _, f in results),
+                        "finalCorrect": sum(f for _, f in results), "hints": 0, "durationMs": 5000, "byNode": by}}
+
+
+class Practice(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="xg-test-")
+        self.dl = tempfile.mkdtemp(prefix="xg-dl-")
+        run("learner.py", "init", "--nickname", "小禾", "--birth", "2017-09", "--grade", "3", "--term", "上",
+            "--unit", "8", "--subject", "math", home=self.home)
+
+    def tearDown(self):
+        shutil.rmtree(self.home, ignore_errors=True)
+        shutil.rmtree(self.dl, ignore_errors=True)
+
+    def build(self, spec):
+        p = os.path.join(self.home, "spec.json")
+        X.write_json_file(p, spec, ensure_ascii=False)
+        return run("practice.py", "build", p, home=self.home, ok=False)
+
+    def test_build_sanitizes_and_embeds(self):
+        code, out = self.build(SPEC)
+        self.assertEqual(code, 0, out)
+        html = X.read_text(out["page"])
+        self.assertIn("window.XG_PRACTICE = ", html)
+        self.assertNotIn("alert(1)", html)
+        self.assertNotIn("/*__XG_PRACTICE__*/", html)
+
+    def test_brand_and_visual(self):
+        spec = dict(SPEC, items=SPEC["items"] + [{"type": "choice", "q": "几分之几？", "options": ["1/2", "1/4"], "answer": 1,
+                                                   "visual": {"type": "fraction", "parts": 4, "shade": 1, "label": False}}])
+        code, out = self.build(spec)
+        self.assertEqual(code, 0, out)
+        html = X.read_text(out["page"])
+        self.assertIn("小高老师", html)
+        self.assertIn("AI 自学 skill", html)
+        self.assertIn("data:image/jpeg;base64,", html)   # logo 已打包进页面
+        self.assertIn("window.XGVisual", html)          # 示意图组件已打包进页面
+        self.assertNotIn("__XG_LOGO__", html)
+        bad = dict(SPEC, items=SPEC["items"][:3] + [{"type": "truefalse", "q": "x", "answer": True, "visual": {"type": "pie"}}])
+        code, out = self.build(bad)
+        self.assertNotEqual(code, 0)
+        self.assertTrue(any("visual" in e for e in out["errors"]))
+
+    def test_result_from_pasted_record(self):
+        """孩子在完成页点「复制学习记录」粘贴回来的文字：XGR1. + base64url(deflate-raw(JSON))"""
+        import base64
+        import zlib
+        _, out = self.build(SPEC)
+        s = out["session"]
+        tr = fake_trace(s, "practice", "math_3a_rjb_cpt26", [("math_3a_rjb_cpt26", True)] * 3 + [("math_3a_rjb_cpt26", False)] * 2)
+        co = zlib.compressobj(9, zlib.DEFLATED, -15)
+        raw = co.compress(json.dumps(tr).encode()) + co.flush()
+        text = "这是我的学习记录：XGR1." + base64.urlsafe_b64encode(raw).decode().rstrip("=")
+        _, r = run("practice.py", "result", text, home=self.home)
+        self.assertEqual(r["source"], "学习记录（逐题完整）")
+        self.assertFalse(r["evaluation"]["passed"])
+        self.assertEqual(len(r["evaluation"]["wrongOrSlow"]), 2)
+        self.assertTrue(os.path.exists(r["saved"]))
+        plain = "XGR0." + base64.urlsafe_b64encode(json.dumps(tr).encode()).decode().rstrip("=")
+        _, r0 = run("practice.py", "result", plain, home=self.home)
+        self.assertEqual(r0["evaluation"]["total"], 5)
+        code, bad = run("practice.py", "result", "XGR1.abc", home=self.home, ok=False)
+        self.assertNotEqual(code, 0)
+        _, k = run("practice.py", "result", f"XG-{s[-4:].upper()}-5-3-3-0", home=self.home)
+        self.assertIn("只有结果码", k["evaluation"]["note"])
+
+    def test_process_from_ops(self):
+        """提交前的操作流水：自己改对、犹豫、答得太快、离开页面；接着往后打（1 → 12）不算修改"""
+        import base64
+        _, out = self.build(SPEC)
+        s = out["session"]
+        tr = fake_trace(s, "practice", "math_3a_rjb_cpt26", [("math_3a_rjb_cpt26", True)] * 4 + [("math_3a_rjb_cpt26", False)])
+        tr["items"][0].update(type="fill", keys=3, dels=1, awayMs=12000, ops=[
+            {"t": 3200, "op": "type", "v": "2"}, {"t": 3500, "op": "away", "ms": 12000},
+            {"t": 16100, "op": "type", "v": "1"}, {"t": 17000, "op": "submit", "v": "1", "ok": True}])
+        tr["items"][1].update(type="fill", ops=[
+            {"t": 2000, "op": "type", "v": "1"}, {"t": 3500, "op": "type", "v": "12"}, {"t": 4000, "op": "submit", "v": "12", "ok": True}])
+        tr["items"][2].update(type="multi", ops=[
+            {"t": 1000, "op": "pick", "v": "A"}, {"t": 2000, "op": "unpick", "v": "A"}, {"t": 3000, "op": "pick", "v": "A"},
+            {"t": 4000, "op": "submit", "v": "A", "ok": True}])
+        tr["items"][3].update(type="match", ops=[
+            {"t": 1500, "op": "link", "v": "1/2 → 二分之一"}, {"t": 6000, "op": "submit", "v": "…", "ok": True}])
+        tr["items"][4].update(type="choice", ops=[{"t": 1200, "op": "submit", "v": "B", "ok": False}])
+        rec = "XGR0." + base64.urlsafe_b64encode(json.dumps(tr, ensure_ascii=False).encode()).decode().rstrip("=")
+        _, r = run("practice.py", "result", rec, home=self.home)
+        ev = r["evaluation"]
+        pr = {p["qid"]: p for p in ev["process"]}
+        self.assertTrue(any(f.startswith("自己改对") for f in pr["q1"]["flags"]))
+        self.assertTrue(any(f.startswith("中途离开页面") for f in pr["q1"]["flags"]))
+        self.assertEqual(pr["q1"]["drafts"], ["2", "1"])
+        self.assertIn("输入 2", pr["q1"]["timeline"])
+        self.assertNotIn("q2", pr)                      # 1 → 12 是接着打，不算改
+        self.assertTrue(any(f.startswith("犹豫") for f in pr["q3"]["flags"]))
+        self.assertNotIn("q4", pr)                      # 一次连好没有特点
+        self.assertTrue(any(f.startswith("答得太快") for f in pr["q5"]["flags"]))
+        self.assertEqual(ev["processSummary"]["自己改对"], 1)
+        self.assertEqual(ev["processSummary"]["犹豫"], 1)
+        old = dict(tr, schema="xg-trace/1", items=[{k: v for k, v in it.items() if k != "ops"} for it in tr["items"]])
+        _, r1 = run("practice.py", "result", "XGR0." + base64.urlsafe_b64encode(json.dumps(old).encode()).decode().rstrip("="), home=self.home)
+        self.assertNotIn("process", r1["evaluation"])  # 旧版记录照样能读
+
+    def test_build_rejects_bad_spec(self):
+        bad = dict(SPEC, items=[{"type": "choice", "q": "x", "options": ["a", "a"], "answer": 9}])
+        code, out = self.build(bad)
+        self.assertNotEqual(code, 0)
+        self.assertTrue(out["errors"])
+
+    def test_collect_practice_and_code(self):
+        _, out = self.build(SPEC)
+        s = out["session"]
+        tr = fake_trace(s, "practice", "math_3a_rjb_cpt26", [("math_3a_rjb_cpt26", True)] * 4 + [("math_3a_rjb_cpt26", False)])
+        X.write_json_file(os.path.join(self.dl, f"xg-x-practice-{s} (1).json"), tr)
+        _, c = run("practice.py", "collect", s, "--dir", self.dl, home=self.home)
+        self.assertTrue(c["evaluation"]["passed"])
+        self.assertTrue(os.path.exists(c["saved"]))
+        _, k = run("practice.py", "code", f"XG-{s[-4:].upper()}-10-5-7-1", home=self.home)
+        self.assertFalse(k["evaluation"]["passed"])
+        self.assertEqual(k["evaluation"]["node"], "math_3a_rjb_cpt26")
+
+    def test_collect_diagnose(self):
+        spec = {"step": "diagnose", "items": [
+            {"type": "truefalse", "q": "a", "answer": True, "node": "math_3a_rjb_cpt4"},
+            {"type": "truefalse", "q": "b", "answer": True, "node": "math_3a_rjb_cpt26"},
+            {"type": "truefalse", "q": "c", "answer": True, "node": "math_3a_rjb_cpt26"}]}
+        code, out = self.build(spec)
+        self.assertEqual(code, 0, out)
+        s = out["session"]
+        tr = fake_trace(s, "diagnose", None, [("math_3a_rjb_cpt4", False), ("math_3a_rjb_cpt26", True), ("math_3a_rjb_cpt26", False)])
+        X.write_json_file(os.path.join(self.dl, f"xg-diagnose-diagnose-{s}.json"), tr)
+        _, c = run("practice.py", "collect", s, "--dir", self.dl, home=self.home)
+        self.assertEqual(c["evaluation"]["failedNodes"], ["math_3a_rjb_cpt4"])
+        self.assertEqual(c["evaluation"]["knownNodes"], ["math_3a_rjb_cpt26"])
+
+    def test_collect_missing(self):
+        code, out = run("practice.py", "collect", "pnothere", "--dir", self.dl, home=self.home, ok=False)
+        self.assertEqual(code, 3)
+        self.assertFalse(out["found"])
+
+
+class Update(unittest.TestCase):
+    """检查更新、一句话更新、退回上一版。用本地文件模拟小高老师网站。"""
+
+    def setUp(self):
+        import hashlib
+        import zipfile
+        self.tmp = tempfile.mkdtemp(prefix="xg-upd-")
+        self.ws = os.path.join(self.tmp, "孩子的自学")
+        self.site = os.path.join(self.tmp, "site")
+        os.makedirs(self.site)
+        # 孩子工作空间里装着当前版本的技能
+        self.skill = os.path.join(self.ws, "xgteacher-self-study-skills")
+        shutil.copytree(SKILL, self.skill, ignore=shutil.ignore_patterns("__pycache__"))
+        self.cur = X.read_json(os.path.join(SKILL, "version.json"))["version"]
+        # 网站上放一个 9.9.9 新版本
+        src = os.path.join(self.tmp, "src", "xgteacher-self-study-skills")
+        shutil.copytree(SKILL, src, ignore=shutil.ignore_patterns("__pycache__"))
+        v = X.read_json(os.path.join(src, "version.json"))
+        v.update(version="9.9.9", notes=["测试新版本"])
+        X.write_json_file(os.path.join(src, "version.json"), v, ensure_ascii=False)
+        zp = os.path.join(self.site, "xgteacher-self-study-skills-9.9.9.zip")
+        with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
+            for d, _, files in os.walk(src):
+                for f in files:
+                    z.write(os.path.join(d, f), os.path.relpath(os.path.join(d, f), os.path.dirname(src)))
+        self.zip = zp
+        self.latest = {"name": "xgteacher-self-study-skills", "version": "9.9.9", "notes": ["测试新版本"],
+                       "url": "file://" + zp, "sha256": hashlib.sha256(self._bytes(zp)).hexdigest()}
+        self.write_latest()
+        self.env = {"XG_UPDATE_OFF": "1", "XG_UPDATE_ALLOW_FILE": "1", "XG_UPDATE_URL": "file://" + os.path.join(self.site, "latest.json")}
+        self.scripts = os.path.join(self.skill, "scripts")
+        self.run_s("learner.py", "init", "--nickname", "小禾", "--birth", "2017-09", "--grade", "3", "--term", "上",
+                   "--unit", "8", "--subject", "math")
+        self.run_s("learner.py", "set", "math_3a_rjb_cpt26", "explained")
+        self.env["XG_UPDATE_OFF"] = "0"
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    @staticmethod
+    def _bytes(p):
+        with open(p, "rb") as f:
+            return f.read()
+
+    def write_latest(self, **kw):
+        X.write_json_file(os.path.join(self.site, "latest.json"), dict(self.latest, **kw), ensure_ascii=False)
+
+    def run_s(self, script, *args, ok=True):
+        return run(script, *args, home=self.ws, ok=ok, scripts=self.scripts, env=self.env)[1 if ok else slice(None)]
+
+    def version_installed(self):
+        return X.read_json(os.path.join(self.skill, "version.json"))["version"]
+
+    def test_notice_once_then_update_and_rollback(self):
+        self.assertTrue(self.run_s("update.py", "check")["hasUpdate"])
+        st = self.run_s("learner.py", "status")
+        self.assertEqual(st["update"]["latest"], "9.9.9")
+        self.assertIn("更新技能", st["update"]["tellParent"])
+        self.assertNotIn("update", self.run_s("learner.py", "status"))   # 同一个版本只提醒一次
+        self.run_s("learner.py", "map")
+        self.assertTrue("\"update\":\"9.9.9\"" in X.read_text(os.path.join(self.ws, "学习档案", "闯关地图-数学.html")))
+        r = self.run_s("update.py", "apply")
+        self.assertEqual((r["from"], r["to"]), (self.cur, "9.9.9"))
+        self.assertEqual(self.version_installed(), "9.9.9")
+        self.assertTrue(os.path.exists(r["archiveBackup"]))
+        self.assertTrue(r["mapsRefreshed"])
+        st = self.run_s("learner.py", "status")                            # 进度还在
+        self.assertEqual(st["skillVersion"], "9.9.9")
+        self.assertEqual(st["profile"]["subjects"]["math"]["counts"].get("讲过"), 1)
+        self.assertTrue("\"update\":null" in X.read_text(os.path.join(self.ws, "学习档案", "闯关地图-数学.html")))
+        self.assertEqual(self.run_s("update.py", "apply")["upToDate"], True)
+        r = self.run_s("update.py", "rollback")
+        self.assertEqual(r["to"], self.cur)
+        self.assertEqual(self.version_installed(), self.cur)
+
+    def test_bad_checksum_keeps_old_version(self):
+        self.write_latest(sha256="0" * 64)
+        code, out = self.run_s("update.py", "apply", ok=False)
+        self.assertNotEqual(code, 0)
+        self.assertIn("校验", out["error"] if "error" in out else json.dumps(out, ensure_ascii=False))
+        self.assertEqual(self.version_installed(), self.cur)
+
+    def test_rejects_wrong_package_and_old_version(self):
+        import zipfile
+        bad = os.path.join(self.tmp, "bad.zip")
+        with zipfile.ZipFile(bad, "w") as z:
+            z.writestr("../evil.txt", "x")
+        code, _ = self.run_s("update.py", "apply", "--zip", bad, ok=False)
+        self.assertNotEqual(code, 0)
+        old = os.path.join(self.tmp, "same.zip")
+        shutil.make_archive(old[:-4], "zip", self.ws, "xgteacher-self-study-skills")
+        code, _ = self.run_s("update.py", "apply", "--zip", old, ok=False)
+        self.assertNotEqual(code, 0)                                       # 不比现在新，不换
+        self.assertEqual(self.version_installed(), self.cur)
+        self.assertEqual(self.run_s("update.py", "apply", "--zip", self.zip)["to"], "9.9.9")
+
+    def test_no_network_does_not_block(self):
+        self.env["XG_UPDATE_URL"] = "file://" + os.path.join(self.tmp, "nothing", "latest.json")
+        st = self.run_s("learner.py", "status")   # 第一次：放到后台去查，马上返回
+        self.assertTrue(st["hasProfile"])
+        self.assertNotIn("update", st)
+        code, _ = self.run_s("update.py", "check", ok=False)
+        self.assertNotEqual(code, 0)
+
+
+class Panel(unittest.TestCase):
+    """右侧互动面板：MCP 服务、接到 WorkBuddy、页面模板。"""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="xg-test-")
+        run("learner.py", "init", "--nickname", "小禾", "--birth", "2017-09", "--grade", "3", "--term", "上",
+            "--unit", "8", "--subject", "math", home=self.home)
+        p = os.path.join(self.home, "spec.json")
+        X.write_json_file(p, SPEC, ensure_ascii=False)
+        self.session = run("practice.py", "build", p, home=self.home)[1]["session"]
+        env = dict(os.environ, XG_UPDATE_OFF="1")
+        self.p = subprocess.Popen([sys.executable, os.path.join(SCRIPTS, "mcp_server.py")], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        self.n = 0
+
+    def tearDown(self):
+        self.p.stdin.close()
+        self.p.wait(timeout=10)
+        self.p.stdout.close()
+        self.p.stderr.close()
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def rpc(self, method, params=None):
+        self.n += 1
+        self.p.stdin.write((json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params or {}}, ensure_ascii=False) + "\n").encode())
+        self.p.stdin.flush()
+        return json.loads(self.p.stdout.readline())
+
+    def call(self, name, **args):
+        return self.rpc("tools/call", {"name": name, "arguments": args})["result"]
+
+    def test_handshake_tools_and_pages(self):
+        r = self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})["result"]
+        self.assertEqual(r["protocolVersion"], "2025-06-18")
+        self.assertIn("io.modelcontextprotocol/ui", r["capabilities"]["extensions"])
+        self.p.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+        tools = {t["name"]: t for t in self.rpc("tools/list")["result"]["tools"]}
+        self.assertEqual(tools["xg_open_practice"]["_meta"]["ui"]["resourceUri"], "ui://xgteacher/practice")
+        self.assertEqual(tools["xg_open_practice"]["_meta"]["workbuddy"]["ui"]["launchSurface"], "panel")
+        self.assertEqual(tools["xg_save_practice"]["_meta"]["ui"]["visibility"], ["app"])   # AI 看不到
+        for uri in ("ui://xgteacher/practice", "ui://xgteacher/map"):
+            c = self.rpc("resources/read", {"uri": uri})["result"]["contents"][0]
+            self.assertEqual(c["mimeType"], "text/html;profile=mcp-app")
+            html = c["text"]
+            self.assertTrue("小高老师 · AI 自学 skill" in html and "data:image/jpeg;base64," in html)
+            self.assertTrue("window.XGHost" in html and "XGFrame.init" in html and "地方太挤啦" in html)
+            self.assertFalse("/*__XG_HOST__*/" in html or "https://" in html.split("<script>")[0])
+        self.assertIn("error", self.rpc("resources/read", {"uri": "ui://xgteacher/nope"}))
+        self.assertEqual(self.rpc("no/such")["error"]["code"], -32601)
+
+    def test_open_load_save_review(self):
+        r = self.call("xg_open_practice", workspace=self.home, session=self.session)
+        self.assertFalse(r.get("isError"), r)
+        self.assertEqual(r["structuredContent"]["session"], self.session)
+        data = self.call("xg_page_data", kind="practice", workspace=self.home, session=self.session)["structuredContent"]["data"]
+        self.assertEqual(len(data["items"]), len(SPEC["items"]))
+        m = self.call("xg_page_data", kind="map", workspace=self.home)["structuredContent"]["data"]
+        self.assertEqual(m["subject"], "math")
+        self.assertNotIn("bg", m)   # 背景图随页面模板给，不重复传
+        trace = fake_trace(self.session, "practice", SPEC["node"], [(SPEC["node"], True)] * len(SPEC["items"]))
+        saved = self.call("xg_save_practice", workspace=self.home, record=trace)
+        self.assertFalse(saved.get("isError"), saved)
+        self.assertTrue(saved["structuredContent"]["passed"])
+        self.assertTrue(os.path.exists(os.path.join(self.home, saved["structuredContent"]["saved"])))
+        out = run("practice.py", "review", self.session, home=self.home)[1]
+        self.assertTrue(out["evaluation"]["passed"])
+
+    def test_rejects_bad_input_without_breaking_the_stream(self):
+        for args in ({"workspace": "relative", "session": self.session},
+                     {"workspace": self.home, "session": "../../etc"},
+                     {"workspace": self.home, "session": "p202601010000ffff"}):
+            r = self.call("xg_open_practice", **args)
+            self.assertTrue(r.get("isError"), args)
+        r = self.call("xg_open_map", workspace=self.home, subject="语文")   # 脚本里的 X.fail 不能把通信线路弄坏
+        self.assertTrue(r.get("isError"))
+        self.assertIn("只支持理科", r["content"][0]["text"])
+        bad = fake_trace("p202601010000ffff", "practice", SPEC["node"], [(SPEC["node"], True)])
+        self.assertTrue(self.call("xg_save_practice", workspace=self.home, record=bad).get("isError"))
+        self.assertTrue(self.call("xg_save_practice", workspace=self.home, record={"schema": "x"}).get("isError"))
+        self.assertEqual(self.rpc("ping")["result"], {})   # 还活着
+
+    def test_connect_workbuddy_keeps_other_servers(self):
+        cfg = os.path.join(self.home, "wb", "mcp.json")
+        os.makedirs(os.path.dirname(cfg))
+        X.write_json_file(cfg, {"mcpServers": {"other": {"command": "node", "args": ["x.js"]}}, "keep": 1})
+        env = {"XG_MCP_CONFIG": cfg}
+        self.assertFalse(run("learner.py", "status", home=self.home, env=env)[1]["panel"]["connected"])
+        out = run("connect.py", "workbuddy", "--config", cfg, home=self.home)[1]
+        self.assertTrue(out["changed"] and out["backup"] and out["server"]["ok"])
+        d = X.read_json(cfg)
+        self.assertEqual(d["keep"], 1)
+        self.assertIn("other", d["mcpServers"])
+        self.assertTrue(d["mcpServers"]["xgteacher"]["args"][0].endswith("mcp_server.py"))
+        self.assertFalse(run("connect.py", "workbuddy", "--config", cfg, home=self.home)[1]["changed"])   # 再装一次不重复改
+        self.assertTrue(run("learner.py", "status", home=self.home, env=env)[1]["panel"]["connected"])
+        self.assertTrue(run("connect.py", "remove", "--config", cfg, home=self.home)[1]["changed"])
+        self.assertEqual(list(X.read_json(cfg)["mcpServers"]), ["other"])
+        broken = os.path.join(self.home, "wb", "broken.json")
+        with open(broken, "w") as f:
+            f.write("{not json")
+        self.assertNotEqual(run("connect.py", "workbuddy", "--config", broken, home=self.home, ok=False)[0], 0)
+        with open(broken) as f:
+            self.assertEqual(f.read(), "{not json")   # 坏文件不动
+
+    def test_file_pages_still_work_without_panel(self):
+        html = X.read_text(os.path.join(self.home, "学习档案", "练习", [f for f in os.listdir(os.path.join(self.home, "学习档案", "练习")) if f.endswith(".html")][0]))
+        self.assertTrue("window.XG_PRACTICE = " in html and "XGPractice(window.XG_PRACTICE, null)" in html)
+        self.assertTrue('html[data-shape="tall"]' in html and "复制学习记录" in html)
+        m = X.read_text(os.path.join(self.home, "学习档案", "闯关地图-数学.html"))
+        self.assertTrue("window.XG = " in m and "XGMap(window.XG, null)" in m and 'html[data-shape="square"]' in m)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,16 @@
+# 原始 K12-KGraph 数据（约 30MB），用 tools/fetch_kgraph.sh 重新下载
+source/K12-KGraph-data/
+
+# Codex 生图的原图（PNG 约 1.6MB/张），仓库里只留压缩后的 JPG
+**/bg/*.png
+prototypes/route-map/logs/
+
+# 打包产物
+dist/
+
+# 本机文件
+.DS_Store
+__pycache__/
+*.pyc
+.claude/
+.codebuddy/

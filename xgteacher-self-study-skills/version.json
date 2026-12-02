@@ -1,0 +1,10 @@
+{
+  "name": "xgteacher-self-study-skills",
+  "version": "1.2.0",
+  "date": "2026-12-02",
+  "notes": [
+    "新增右侧互动面板（可选）：地图和练习页在 WorkBuddy 右边打开，孩子做完自动交给小高老师，不用复制粘贴",
+    "网页会跟着右边这一栏的宽窄自动换成竖屏、方形、宽屏三种排法，太窄时提示把栏拉宽"
+  ],
+  "updateUrl": "https://edu.xgteacher.cn/skills/xgteacher-self-study-skills/latest.json"
+}
