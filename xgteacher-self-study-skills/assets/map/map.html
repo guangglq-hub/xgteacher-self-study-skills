@@ -93,6 +93,10 @@
   .map-title small { font-size: 13px; color: var(--ink-soft); }
   .map-title b { font-size: 20px; }
   .map-title span { margin-left: auto; font-size: 18px; font-weight: 700; color: var(--done-deep); }
+  .map-title .unit-go { align-self: center; border: 0; border-radius: 10px; background: var(--doing); color: #fff; font-size: 13px; font-weight: 700; padding: 5px 10px; cursor: pointer; white-space: nowrap; }
+  .map-title .unit-go.done { background: var(--done-deep); }
+  .panel .diag { margin-top: 14px; font-size: 11px; color: var(--ink-soft); text-align: center; }
+  .panel .diag button { border: 0; background: none; color: inherit; text-decoration: underline; font: inherit; cursor: pointer; padding: 0; }
   .sec-bar { position: absolute; top: 62px; left: 12px; right: 12px; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
   .sec { flex: 0 0 auto; border: 1.5px solid var(--line); background: rgba(255,255,255,.94); border-radius: 12px; padding: 5px 12px; font-size: 13px; cursor: pointer; }
   .sec small { color: var(--done-deep); margin-left: 6px; font-weight: 600; }
@@ -157,16 +161,26 @@
   .demo { font-size: 11px; color: #8a5a00; background: #fff3d1; border-radius: 99px; padding: 1px 8px; margin-left: 6px; vertical-align: middle; }
 
   /* 三种版式：host.js 按右侧栏的实际宽高在 <html> 上标 data-shape —— wide 宽屏（上面的默认样式，一屏放下）/ square 方形 / tall 竖屏 */
+  /* 地图和详情要同时看得见，不能让孩子往下滑才找到详情：
+     square 左右并排（详情窄一点）；tall 上下分，地图在上、详情在下，详情限高、在自己里面滚，「发给小高老师」排在最前面 */
   html[data-shape="square"] body, html[data-shape="tall"] body { overflow: auto; }
-  html[data-shape="square"] .app, html[data-shape="tall"] .app { height: auto; min-height: 100%; grid-template-rows: none; }
+  html[data-shape="square"] .app, html[data-shape="tall"] .app { height: 100vh; min-height: 0; grid-template-rows: auto auto minmax(0, 1fr); }
   html[data-shape="square"] .units, html[data-shape="tall"] .units { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 7px 7px 2px; margin: -7px -7px 0; }
   html[data-shape="square"] .unit, html[data-shape="tall"] .unit { flex: 0 0 150px; }
-  html[data-shape="square"] .main, html[data-shape="tall"] .main { grid-template-columns: minmax(0, 1fr); }
-  html[data-shape="square"] .panel, html[data-shape="tall"] .panel { overflow: visible; }
+  html[data-shape="square"] .main { grid-template-columns: minmax(0, 1fr) minmax(260px, 36%); gap: 10px; }
+  html[data-shape="tall"] .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(220px, 1fr) auto; }
+  html[data-shape="square"] .panel { overflow: auto; padding: 12px; }
+  html[data-shape="tall"] .panel { overflow: auto; max-height: min(36vh, 330px); display: flex; flex-direction: column; align-items: stretch; }
+  html[data-shape="tall"] .panel > * { order: 3; }
+  html[data-shape="tall"] .panel > .kind, html[data-shape="tall"] .panel > .status { order: 0; align-self: flex-start; }
+  html[data-shape="tall"] .panel > h3 { order: 1; margin-top: 4px; }
+  html[data-shape="tall"] .panel > .next { order: 2; margin-top: 4px; }
+  html[data-shape="tall"] .panel > .empty { order: 0; height: auto; padding: 10px; }
+  html[data-shape="tall"] .prompt { max-height: 6.5em; }
 
   html[data-shape="square"] .top { grid-template-columns: auto minmax(0, 1fr); gap: 10px 16px; }
   html[data-shape="square"] .prog { grid-column: 1 / -1; }
-  html[data-shape="square"] .mapbox { height: 60vh; min-height: 360px; }
+  html[data-shape="square"] .mapbox { height: auto; min-height: 300px; }
 
   html[data-shape="tall"] .app { padding: 8px 8px 12px; gap: 8px; }
   html[data-shape="tall"] .top { grid-template-columns: minmax(0, 1fr); gap: 8px; }
@@ -174,12 +188,16 @@
   html[data-shape="tall"] .who b { font-size: 16px; }
   html[data-shape="tall"] .unit { flex-basis: 136px; }
   html[data-shape="tall"] .main { gap: 10px; }
-  html[data-shape="tall"] .mapbox { height: 70vh; min-height: 380px; max-height: 640px; border-radius: 18px; }
+  html[data-shape="tall"] .mapbox { height: auto; min-height: 220px; border-radius: 18px; }
   html[data-shape="tall"] .map-title { padding: 6px 10px; gap: 6px; }
   html[data-shape="tall"] .map-title b { font-size: 16px; }
   html[data-shape="tall"] .map-title small { font-size: 12px; }
   html[data-shape="tall"] .map-title span { font-size: 15px; }
-  html[data-shape="tall"] .legend { bottom: 44px; right: 12px; gap: 8px; font-size: 11px; }
+  html[data-shape="tall"] .map-title small { display: none; }
+  html[data-shape="tall"] .map-title .unit-go { font-size: 12px; padding: 4px 8px; }
+  html[data-shape="tall"] .legend { display: none; }   /* 竖屏地图只有一小块，图例会盖住关卡 */
+  html[data-shape="tall"] .prog .note { display: none; }
+  html[data-shape="tall"] .main { gap: 8px; }
   html[data-shape="tall"] .panel { padding: 12px; border-radius: 18px; }
   html[data-shape="tall"] .panel h3 { font-size: 19px; }
   html[data-shape="tall"] .upd-pop { width: min(260px, calc(100vw - 30px)); }
@@ -666,7 +684,8 @@ function XGMap(XG, PANEL) {
       "<span>" + dot("#cbc6bc", "#8d887e") + "还没解锁</span><span>星星：讲过 · 练习通过 · 举一反三通过</span></div>";
 
     // 单元标题：固定在地图左上角（HTML 叠层，不随地图缩放）
-    var title = '<div class="map-title"><small>第' + CN[ch.order - 1] + '单元</small><b>' + esc(ch.name) + '</b><span>' + tu.done + ' / ' + tu.total + ' 关</span></div>';
+    var title = '<div class="map-title"><small>第' + CN[ch.order - 1] + '单元</small><b>' + esc(ch.name) + '</b><span>' + tu.done + ' / ' + tu.total + ' 关</span>' +
+      (tu.done < tu.total ? '<button class="unit-go" id="unitBtn" type="button">' + (PANEL ? "学这个单元" : "复制：学这个单元") + "</button>" : "") + "</div>";
     if (groups) {
       title += '<div class="sec-bar">' + groups.map(function (g, i) {
         var tg = tally(g.stages);
@@ -687,6 +706,24 @@ function XGMap(XG, PANEL) {
   var STEP_DONE = { none: 0, explained: 2, practiced: 3, mastered: 4, "default": 4 };
   var currentPrompt = "";
 
+  // 练习做完怎么回到对话：地图在右侧面板里打开的，说明面板接好了，就请 AI 也在右侧打开练习（做完自动发回）
+  function backLine() {
+    return PANEL ? "练习请用 xg_open_practice 在右侧面板打开，我做完会自动把学习记录发给你，不用复制粘贴；"
+                 : "我做完会点「复制学习记录」粘贴给你；";
+  }
+  // 学一整个单元：从这个单元里第一关还没学会、已经解锁的开始
+  function unitPrompt(ch) {
+    var order = ch.stages.slice().sort(function (a, b) { return a.layer - b.layer || a.order - b.order; });
+    var start = order.find(function (s) { return !isDone(state(s.id)) && unlocked(ch, s.id); }) || order.find(function (s) { return !isDone(state(s.id)); });
+    var tu = tally(ch.stages), who = (P.learner.nickname || "我") + "（" + (P.learner.grade || "") + "）";
+    var hit = start ? findStage(start.id) : null;
+    return "【xgteacher 自学闯关 · 学一个单元】\n请用 xgteacher-self-study-skills 技能带我学这个单元。\n" +
+      "单元：" + (hit ? where(hit) : "第" + CN[ch.order - 1] + "单元《" + ch.name + "》") + "（共 " + tu.total + " 关，已点亮 " + tu.done + " 关）\n" +
+      "学习者：" + who + "\n" +
+      (start ? "从这一关开始：" + start.id + "（" + start.name + "）\n" : "") +
+      "这一步请你：\n1. 按闯关地图的顺序，一关一关带我学，每一关都走 讲解 → 我用自己的话讲一遍 → 练习 → 举一反三。\n" +
+      "2. " + backLine() + "\n3. 每过一关就更新我的闯关地图，告诉我下一关是什么；一次不要学太多，我说累了就停。";
+  }
   function where(hit) { return "人教版" + (XG.subjectName || "") + hit.book.name + " 第" + CN[hit.ch.order - 1] + "单元《" + hit.ch.name + "》"; }
   function pointsOf(s) {
     var t = (s.text || "").replace(/\s+/g, "");
@@ -715,7 +752,7 @@ function XGMap(XG, PANEL) {
       text: "【xgteacher 自学闯关 · 练习关】\n请用 xgteacher-self-study-skills 技能继续这一关。\n阶段：练习（practice）\n" + head +
         "我现在：已经听过讲解、也用自己的话讲过了（一颗星）\n这一步请你：\n" +
         "1. 用练习网页模板给我出一组闯关练习，题目要覆盖这些要点：" + pointsOf(s) + "。\n" +
-        "2. 我做完会点「复制学习记录」粘贴给你；你读取记录，告诉我哪里对、哪里错，错的是为什么。\n" +
+        "2. " + backLine() + "你读取记录，告诉我哪里对、哪里错，错的是为什么。\n" +
         "3. 练习通过就把这一关记成「练习通过」。没通过就换一种更简单的讲法再讲一次" +
         (pre ? "；还是不行，就带我回去补先修" + pre : "") + "。"
     };
@@ -724,7 +761,7 @@ function XGMap(XG, PANEL) {
       text: "【xgteacher 自学闯关 · 举一反三】\n请用 xgteacher-self-study-skills 技能继续这一关。\n阶段：举一反三（transfer）\n" + head +
         "我现在：练习已经通过了（两颗星）\n这一步请你：\n" +
         "1. 出几道换了情境、比练习稍难一点的题，看我能不能把「" + s.name + "」用到新问题上。\n" +
-        "2. 我做完会点「复制学习记录」粘贴给你；你给我反馈：哪里想对了、卡在哪里、还可以怎么想。\n" +
+        "2. " + backLine() + "你给我反馈：哪里想对了、卡在哪里、还可以怎么想。\n" +
         "3. 通过了就把这一关点亮成三颗星，并告诉我下一关可以去哪；没通过就带我回到练习关再补一补。"
     };
     return null;
@@ -807,6 +844,7 @@ function XGMap(XG, PANEL) {
       '<div class="chips"><span class="chip">不用先学别的</span></div>');
     if (unlocksIn.length) html += '<h4>闯过这一关，能解锁</h4><div class="chips">' + unlocksIn.map(function (x) { return chip(x, false); }).join("") + "</div>";
     if (unlocksFar.length) html += '<h4>学会了，还能跳去学</h4><div class="chips">' + unlocksFar.map(function (x) { return chip(x, true); }).join("") + "</div>";
+    if (PANEL) html += '<div class="diag">发送有问题？家长可以<button type="button" id="copyDiag">复制诊断信息</button></div>';
     el("panel").innerHTML = html;
   }
 
@@ -843,11 +881,37 @@ function XGMap(XG, PANEL) {
   }
   function renderAll() { renderHeader(); renderTerms(); renderUnits(); renderMap(); renderPanel(); }
 
+  function sendOrCopy(btn, text, labels) {
+    if (PANEL) {
+      btn.disabled = true;
+      HOST.log && HOST.log("点了「" + labels.what + "」：发到对话");
+      HOST.say(text).then(function () { btn.disabled = false; btn.textContent = labels.sent; btn.classList.add("done"); },
+        function (e) {
+          btn.disabled = false;
+          HOST.log && HOST.log("没发出去：" + (e && e.message) + "，改成复制");
+          copyText(text).then(function (ok) { btn.textContent = ok ? "没发出去，已复制，去对话粘贴" : "没发出去，请手动复制"; });
+        });
+      return;
+    }
+    copyText(text).then(function (ok) { btn.textContent = ok ? labels.copied : "没复制成功，请手动复制"; btn.classList.toggle("done", !!ok); });
+  }
+
   document.addEventListener("click", function (e) {
+    if (e.target.closest("#unitBtn")) {
+      var ub = e.target.closest("#unitBtn"), uch = DATA[view.book].chapters.find(function (c) { return c.id === view.chapter; });
+      if (uch) sendOrCopy(ub, unitPrompt(uch), { what: "学这个单元", sent: "已发给小高老师", copied: "已复制，去对话粘贴" });
+      return;
+    }
+    if (e.target.closest("#copyDiag")) {
+      var db = e.target.closest("#copyDiag");
+      copyText(HOST && HOST.diagnostics ? HOST.diagnostics() : "（没有诊断信息）").then(function (ok) { db.textContent = ok ? "已复制诊断信息" : "复制失败"; });
+      return;
+    }
     if (e.target.closest("#copyBtn")) {
       var btn = e.target.closest("#copyBtn");
       if (PANEL) {
         btn.disabled = true;
+        HOST.log && HOST.log("点了「发给小高老师」：发到对话");
         HOST.say(currentPrompt).then(function () { btn.textContent = "已发给小高老师，回到对话看看"; btn.classList.add("done"); },
           function () {
             btn.disabled = false;
@@ -879,6 +943,14 @@ function XGMap(XG, PANEL) {
   var rt;
   window.addEventListener("resize", function () { clearTimeout(rt); rt = setTimeout(renderMap, 120); });
   window.addEventListener("xg:shape", function () { clearTimeout(rt); rt = setTimeout(renderMap, 30); });
+  // 地图框的大小会跟着详情变（竖屏时详情在下面，内容多少不一样）：框变了就重画地图
+  if (window.ResizeObserver) {
+    var lastBox = "";
+    new ResizeObserver(function () {
+      var b = el("mapbox"), key = b.clientWidth + "x" + b.clientHeight;
+      if (key === lastBox) return; lastBox = key; clearTimeout(rt); rt = setTimeout(renderMap, 80);
+    }).observe(el("mapbox"));
+  }
 
   if (!DATA[view.book]) view.book = BOOKS.length ? BOOKS[0][0] : null;
   if (!view.book) { el("mapbox").innerHTML = '<div class="empty">找不到地图数据</div>'; return; }
@@ -896,10 +968,12 @@ function XGMap(XG, PANEL) {
     if (!inHost) { wait("这个页面要在小高老师的对话里打开。请回到对话，说「打开闯关地图」。"); return; }
     return H.waitToolResult().then(function (r) {
       var a = (r && r.structuredContent) || H.toolInput || {};
+      H.setLogWorkspace && H.setLogWorkspace(a.workspace);
       return H.callTool("xg_page_data", { kind: "map", workspace: a.workspace, subject: a.subject }).then(function (res) {
         XGMap(res.structuredContent.data, { workspace: a.workspace });
+        H.flushLog && H.flushLog();
       });
-    }).catch(function (e) { wait("地图没打开：" + (e && e.message || "") + "。请回到对话，说「打开闯关地图」。"); });
+    }).catch(function (e) { H.log && H.log("地图没打开：" + (e && e.message)); H.flushLog && H.flushLog(); wait("地图没打开：" + (e && e.message || "") + "。请回到对话，说「打开闯关地图」。"); });
   });
 })();
 </script>

@@ -1,0 +1,214 @@
+"""出题质量检查：图文是否一致、图有没有泄露答案、自画图会不会被裁掉。
+
+practice.py build 会调用 check_items(spec)，返回 (errors, warnings)：
+- errors：一定是错的，必须改好才生成网页（例如图下方印着的算式就是正确选项）。
+- warnings：很可能有问题，AI 要逐条看一遍，确认没问题再把网页给孩子。
+"""
+import re
+
+# 和 assets/common/visuals.js 保持一致：这些组件默认在图下方印一行算式或分数
+FORMULA_VISUALS = {"fraction", "array", "groups", "counters"}
+# 这些组件的排法跟栏宽、数量有关（线段图总是上下排；分组超过 4 组换行；点阵、计数按行排），题干不能用左右指代
+REFLOW_VISUALS = {"bars", "groups", "array", "counters"}
+LEFT_RIGHT = re.compile(r"左边|右边|左侧|右侧|左面|右面|左上|右上|左下|右下|最左|最右|靠左|靠右")
+CN_NUM = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
+
+
+def _int(v, d, lo, hi):
+    try:
+        v = round(float(v))
+    except (TypeError, ValueError):
+        v = d
+    return max(lo, min(hi, v))
+
+
+def caption(v):
+    """组件在图下方印出来的那行字（和 visuals.js 一致）；不印字时返回 None。"""
+    if not isinstance(v, dict) or v.get("label") is False:
+        return None
+    t, hide = v.get("type"), v.get("showAnswer") is False
+    if t == "fraction":
+        parts = _int(v.get("parts"), 4, 1, 24)
+        return f"{_int(v.get('shade'), 1, 0, parts)}/{parts}"
+    if t == "array":
+        r, c = _int(v.get("rows"), 3, 1, 10), _int(v.get("cols"), 4, 1, 12)
+        return f"{r} × {c} = " + ("?" if hide else str(r * c))
+    if t == "groups":
+        g, e = _int(v.get("groups"), 3, 1, 8), _int(v.get("each"), 4, 0, 12)
+        mode = v.get("mode")
+        if mode == "add":
+            return " + ".join([str(e)] * g) + " = " + ("?" if hide else str(g * e))
+        if mode == "divide":
+            return f"{g * e} ÷ {g} = " + ("?" if hide else str(e))
+        return f"{g} × {e} = " + ("?" if hide else str(g * e))
+    if t == "counters":
+        count = _int(v.get("count"), 8, 0, 30)
+        take = _int(v.get("take"), 0, 0, count)
+        add = _int(v.get("add"), 0, 0, 20)
+        if take:
+            return f"{count} − {take} = " + ("?" if hide else str(count - take))
+        if add:
+            return f"{count} + {add} = " + ("?" if hide else str(count + add))
+        return str(count)
+    return None
+
+
+def norm(s):
+    """比较用：去空白，全角转半角，乘号、减号写法统一。"""
+    s = str(s)
+    s = "".join(chr(ord(ch) - 0xFEE0) if "！" <= ch <= "～" else ch for ch in s)
+    s = re.sub(r"\s+", "", s)
+    s = s.replace("x", "×").replace("X", "×").replace("*", "×").replace("−", "-").replace("－", "-").replace("（", "(").replace("）", ")")
+    return s
+
+
+def correct_texts(it):
+    """这道题的正确答案文字（可能有几种写法）。"""
+    t, ans = it.get("type"), it.get("answer")
+    opts = it.get("options") or []
+    if t == "choice" and isinstance(ans, int) and 0 <= ans < len(opts):
+        return [str(opts[ans])]
+    if t == "multi" and isinstance(ans, list):
+        return [str(opts[a]) for a in ans if isinstance(a, int) and 0 <= a < len(opts)]
+    if t == "fill":
+        return [str(a) for a in (ans if isinstance(ans, list) else [ans])]
+    return []
+
+
+def leaks(cap, answers):
+    """图下方的字是否把答案直接写出来了。"""
+    c = norm(cap)
+    result = c.split("=", 1)[1] if "=" in c else None
+    left = c.split("=", 1)[0]
+    for a in answers:
+        a = norm(a)
+        if not a:
+            continue
+        if a == c or (result is not None and a == result) or a == left:
+            return a
+        # 算式、分数这类带运算符号的答案，出现在图下方就算泄露
+        if re.search(r"[+\-×÷/]", a) and a in c:
+            return a
+    return None
+
+
+def numbers_in(text):
+    found = {int(x) for x in re.findall(r"\d+", str(text))}
+    # 只认后面跟量词的中文数（「两盘」「三个」），避免把「一共」「一起」当成 1
+    for ch in re.findall(r"([零一二两三四五六七八九十])(?=[个盘只组行列条根块朵颗张份排堆袋包本支瓶杯次])", str(text)):
+        found.add(CN_NUM[ch])
+    return found
+
+
+def key_numbers(v):
+    """图上能数出来的数（题干里提到图的时候应该对得上）。"""
+    t = v.get("type")
+    if t == "groups":
+        return {"组数": _int(v.get("groups"), 3, 1, 8), "每组": _int(v.get("each"), 4, 0, 12)}
+    if t == "array":
+        return {"行": _int(v.get("rows"), 3, 1, 10), "列": _int(v.get("cols"), 4, 1, 12)}
+    if t == "counters":
+        out = {"个数": _int(v.get("count"), 8, 0, 30)}
+        if v.get("take"):
+            out["划掉"] = _int(v.get("take"), 0, 0, 30)
+        if v.get("add"):
+            out["再来"] = _int(v.get("add"), 0, 0, 20)
+        return out
+    return {}
+
+
+def _viewbox(svg):
+    m = re.search(r"viewBox\s*=\s*[\"']\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([-\d.]+)[\s,]+([-\d.]+)", svg)
+    return tuple(float(x) for x in m.groups()) if m else None
+
+
+def _attr(tag, name):
+    m = re.search(r"\s" + name + r"\s*=\s*[\"']?\s*(-?[\d.]+)", tag)
+    return float(m.group(1)) if m else None
+
+
+def svg_problems(svg):
+    """自画图：没有 viewBox，或者文字、图形跑到 viewBox 外面（会被裁掉、显示不全）。"""
+    if not svg:
+        return []
+    box = _viewbox(svg)
+    if not box:
+        return ["自画图缺少 viewBox，在窄屏上会显示不全"]
+    x0, y0, w, h = box
+    x1, y1 = x0 + w, y0 + h
+    out = []
+    for m in re.finditer(r"<text\b([^>]*)>([^<]*)", svg, re.I):
+        tag, words = m.group(1), m.group(2).strip()
+        x, y = _attr(tag, "x"), _attr(tag, "y")
+        size = _attr(tag, "font-size") or 16
+        if x is None or y is None:
+            continue
+        anchor = re.search(r"text-anchor\s*=\s*[\"']?(\w+)", tag)
+        width = size * max(1, len(words)) * 0.9
+        left = {"middle": x - width / 2, "end": x - width}.get(anchor.group(1) if anchor else "", x)
+        if left < x0 - 1 or left + width > x1 + 1 or y - size < y0 - 1 or y > y1 + 1:
+            out.append(f"自画图里的文字「{words[:12]}」超出了画布（viewBox {w:g}×{h:g}），会被裁掉")
+        if size < 12:
+            out.append(f"自画图里的文字「{words[:12]}」字号 {size:g} 太小，至少 12")
+    for m in re.finditer(r"<rect\b([^>]*)>", svg, re.I):
+        x, y = _attr(m.group(1), "x") or 0, _attr(m.group(1), "y") or 0
+        rw, rh = _attr(m.group(1), "width"), _attr(m.group(1), "height")
+        if rw is not None and rh is not None and (x < x0 - 1 or y < y0 - 1 or x + rw > x1 + 1 or y + rh > y1 + 1):
+            out.append("自画图里有矩形超出了画布，会被裁掉")
+            break
+    for m in re.finditer(r"<circle\b([^>]*)>", svg, re.I):
+        cx, cy, r = _attr(m.group(1), "cx"), _attr(m.group(1), "cy"), _attr(m.group(1), "r") or 0
+        if cx is not None and cy is not None and (cx - r < x0 - 1 or cy - r < y0 - 1 or cx + r > x1 + 1 or cy + r > y1 + 1):
+            out.append("自画图里有圆超出了画布，会被裁掉")
+            break
+    return out
+
+
+def check_items(spec):
+    errors, warnings = [], []
+    for k, it in enumerate(spec.get("items") or [], 1):
+        where = f"第 {k} 题"
+        v = it.get("visual") if isinstance(it.get("visual"), dict) else None
+        q = str(it.get("q", ""))
+        words = " ".join([q, str(it.get("hint", ""))] + [str(o) for o in it.get("options") or []])
+
+        if v:
+            cap = caption(v)
+            hit = leaks(cap, correct_texts(it)) if cap else None
+            if hit:
+                only_result = "=" in cap and norm(hit) == norm(cap).split("=", 1)[1]
+                how = ("给 visual 加 \"showAnswer\": false 把得数换成「?」，或加 \"label\": false 整行不印" if only_result else
+                       "给 visual 加 \"label\": false 把这一行整个藏起来（showAnswer: false 只藏得数，藏不住算式）")
+                errors.append(f"{where}：图下方会印出「{cap}」，正确答案「{hit}」就写在图上了。{how}")
+            if v.get("type") in REFLOW_VISUALS and LEFT_RIGHT.search(words):
+                lay = "线段图的各行总是上下排" if v.get("type") == "bars" else "这个图的排法会随数量和屏幕宽度换行"
+                errors.append(f"{where}：题干说了「{LEFT_RIGHT.search(words).group(0)}」，但{lay}，图上不一定是左右。"
+                              "用图上的名字、颜色或标签指代（例如「小明那一行」「红色的盘子」）")
+            nums = key_numbers(v)
+            said = numbers_in(q)
+            if nums and said:
+                missing = [f"{name} {n}" for name, n in nums.items() if n not in said]
+                if missing:
+                    warnings.append(f"{where}：图上是 {('、'.join(f'{a} {b}' for a, b in nums.items()))}，"
+                                    f"题干里没提到 {'、'.join(missing)}，确认题干和图说的是同一件事")
+            if v.get("type") == "bars":
+                labels = [str(r.get("label", "")) for r in v.get("rows") or [] if r.get("label")]
+                if labels and not any(lb and lb in words for lb in labels):
+                    warnings.append(f"{where}：线段图的行名是 {'、'.join(labels)}，题干里一个都没提到，孩子不知道哪条对应谁")
+            if cap and "?" not in cap and it.get("type") in ("fill", "choice") and re.search(r"多少|几|算式", q):
+                warnings.append(f"{where}：图下方印着完整的「{cap}」，确认它没有替孩子把题做了")
+
+        for p in svg_problems(it.get("svg") or ""):
+            errors.append(f"{where}：{p}")
+        if it.get("svg") and LEFT_RIGHT.search(words):
+            warnings.append(f"{where}：题干用了「{LEFT_RIGHT.search(words).group(0)}」，确认自画图里确实是这样摆的")
+
+        if it.get("type") in ("choice", "multi"):
+            opts = [norm(o) for o in it.get("options") or []]
+            if q and any(o and len(o) >= 3 and o in norm(q) for o in opts):
+                warnings.append(f"{where}：有选项原样出现在题干里，确认题干没有把答案说出来")
+        if not str(it.get("hint", "")).strip():
+            warnings.append(f"{where}：没有 hint（提示）")
+        if not str(it.get("explain", "")).strip():
+            warnings.append(f"{where}：没有 explain（做完后的讲解）")
+    return errors, warnings

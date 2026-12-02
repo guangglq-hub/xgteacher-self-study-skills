@@ -29,7 +29,7 @@
   .brand b { display: block; font-size: 15px; line-height: 1.2; }
   .brand span { font-size: 11px; color: var(--soft); letter-spacing: .5px; }
   .title { flex: 1; min-width: 0; }
-  .title h1 { margin: 0 0 6px; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title h1 { margin: 0 0 6px; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .dots { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .dot { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: #ece7dc; color: var(--soft); transition: transform .2s; }
   .dot.now { background: var(--main); color: #fff; transform: scale(1.15); box-shadow: 0 0 0 4px var(--main-soft); }
@@ -168,6 +168,7 @@
   .send textarea.show { display: block; }
   .codeline { font-size: 13px; color: var(--soft); margin-top: 10px; }
   .codeline code { font: 700 14px Menlo, Consolas, monospace; color: var(--main-deep); }
+  .codeline.diag { font-size: 12px; opacity: .8; }
   .link { border: 0; background: none; color: var(--main-deep); text-decoration: underline; font-size: 13px; padding: 0 4px; }
 
   .foot { text-align: center; font-size: 12px; color: var(--soft); padding: 4px 0 2px; }
@@ -671,10 +672,12 @@ function XGPractice(D, PANEL) {
       '</b><span>最后答对</span></div><div class="stat"><b>' + Math.max(1, Math.round(s.durationMs / 60000)) + '</b><span>分钟</span></div><div class="stat"><b>' + s.hints + '</b><span>看了提示</span></div></div>' +
       (PANEL ? '<div class="send"><div class="say" id="sendSay">正在把这次的学习记录交给小高老师……</div>' +
         '<div style="margin-top:12px"><button class="btn big gold" id="sendRec" disabled>' + icon("i-copy") + "发给小高老师</button></div>" +
-        '<textarea id="recBox" readonly></textarea><div class="codeline">发不出去？<button class="link" id="copyRec">复制学习记录</button>，回到对话粘贴发送</div></div></section>'
+        '<textarea id="recBox" readonly></textarea><div class="codeline">发不出去？<button class="link" id="copyRec">复制学习记录</button>，回到对话粘贴发送</div>' +
+        '<div class="codeline diag">家长：自动发送有问题时，<button class="link" id="copyDiag">复制诊断信息</button>发给技术支持</div></div></section>'
       : '<div class="send"><div class="say"><b>最后一步：</b>点下面的按钮复制学习记录，回到 WorkBuddy <b>粘贴发送</b>，小高老师就知道你每道题是怎么做的了。</div>' +
         '<div style="margin-top:12px"><button class="btn big gold" id="copyRec">' + icon("i-copy") + "复制学习记录</button></div>" +
-        '<textarea id="recBox" readonly></textarea><div class="codeline">复制不了？念给 AI 这个结果码：<code>' + trace.resultCode + '</code>　<button class="link" id="dlBtn">保存记录文件</button></div></div></section>');
+        '<textarea id="recBox" readonly></textarea><div class="codeline">复制不了？念给 AI 这个结果码：<code>' + trace.resultCode + '</code>　<button class="link" id="dlBtn">保存记录文件</button></div>' +
+        '<div class="codeline diag">这是网页文件，做完不会自动发回对话。家长：<button class="link" id="copyDiag">复制诊断信息</button></div></div></section>');
     tone([523, 659, 784, 1046], .16); if (stars >= 2) confetti(80);
     recordText().then(function (t) { RECORD = t; });
     if (PANEL) setTimeout(sendToTeacher, 1200); else download();
@@ -691,18 +694,21 @@ function XGPractice(D, PANEL) {
     if (sent) return;
     var btn = el("sendRec"), sayBox = el("sendSay");
     if (btn) btn.disabled = true;
+    HOST.log && HOST.log("做完了：先存学习记录（xg_save_practice），再发到对话（ui/message）");
     HOST.callTool("xg_save_practice", { workspace: PANEL.workspace, record: trace }).then(function () {
       return HOST.say(sendLine() + "（练习编号 " + D.session + "，学习记录已经自动保存）");
-    }, function () {
+    }, function (e) {
+      HOST.log && HOST.log("存记录没成功（" + (e && e.message) + "），改成把压缩记录直接放进消息里发");
       // 存不进去（比如面板不让调工具）：把压缩好的完整记录直接放进消息里，AI 用 practice.py result 解开
       return (RECORD ? Promise.resolve(RECORD) : recordText()).then(function (t) { RECORD = t; return HOST.say(sendLine() + "\n学习记录：" + t); });
     }).then(function () {
       sent = true;
+      HOST.log && HOST.log("已经发到对话");
       if (sayBox) sayBox.innerHTML = "<b>已经告诉小高老师了！</b>回到对话里，听听小高老师怎么说。";
       if (btn) { btn.innerHTML = icon("i-check") + "已发给小高老师"; btn.disabled = true; }
       tone([784, 1046], .12);
     }, function () {
-      if (sayBox) sayBox.innerHTML = "没发出去，再点一次试试；还不行就点下面的「复制学习记录」，回到对话粘贴发送。";
+      if (sayBox) sayBox.innerHTML = "没发出去，再点一次试试；还不行就点下面的「复制学习记录」，回到对话粘贴发送。<br><small>家长可以点最下面的「复制诊断信息」，看看是哪一步没通。</small>";
       if (btn) { btn.disabled = false; btn.textContent = "再发一次"; }
     });
   }
@@ -714,6 +720,14 @@ function XGPractice(D, PANEL) {
     if (e.target.closest("#nextBtn")) { if (idx < D.items.length - 1) start(idx + 1); else finishAll(); return; }
     if (e.target.closest("#dlBtn")) { download(); return; }
     if (e.target.closest("#sendRec")) { sendToTeacher(); return; }
+    if (e.target.closest("#copyDiag")) {
+      var db = e.target.closest("#copyDiag"), text = HOST && HOST.diagnostics ? HOST.diagnostics() : "（没有诊断信息）";
+      copyText(text).then(function (ok) {
+        if (ok) db.textContent = "已复制诊断信息";
+        else { var box = el("recBox"); box.value = text; box.classList.add("show"); box.select(); db.textContent = "请手动复制下面的文字"; }
+      });
+      return;
+    }
     if (e.target.closest("#copyRec")) {
       var btn = e.target.closest("#copyRec");
       (RECORD ? Promise.resolve(RECORD) : recordText()).then(function (t) {
@@ -816,10 +830,13 @@ function XGPractice(D, PANEL) {
     if (!inHost) { wait("这个页面要在小高老师的对话里打开。请回到对话，让小高老师重新出题。"); return; }
     return H.waitToolResult().then(function (r) {
       var a = (r && r.structuredContent) || H.toolInput || {};
+      H.setLogWorkspace && H.setLogWorkspace(a.workspace);
+      H.log && H.log("打开练习 " + a.session);
       return H.callTool("xg_page_data", { kind: "practice", workspace: a.workspace, session: a.session }).then(function (res) {
         XGPractice(res.structuredContent.data, { workspace: a.workspace });
+        H.flushLog && H.flushLog();
       });
-    }).catch(function (e) { wait("练习没打开：" + (e && e.message || "") + "。请回到对话，让小高老师再出一次。"); });
+    }).catch(function (e) { H.log && H.log("练习没打开：" + (e && e.message)); H.flushLog && H.flushLog(); wait("练习没打开：" + (e && e.message || "") + "。请回到对话，让小高老师再出一次。"); });
   });
 })();
 </script>

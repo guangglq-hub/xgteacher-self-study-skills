@@ -20,6 +20,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xglib as X  # noqa: E402
+import itemcheck  # noqa: E402
 
 TYPES = {"choice", "multi", "truefalse", "fill", "match", "order"}
 STEPS = {"practice": "练习", "transfer": "举一反三", "diagnose": "摸底"}
@@ -89,8 +90,11 @@ def cmd_build(a, lr):
     except (OSError, json.JSONDecodeError) as e:
         X.fail(f"读不了题目文件：{e}")
     errs = validate(spec)
+    quality, warnings = itemcheck.check_items(spec) if not errs else ([], [])
+    errs += quality
     if errs:
-        X.emit({"ok": False, "errors": errs})
+        X.emit({"ok": False, "errors": errs,
+                "fix": "按 errors 逐条改题目 JSON，再运行 build。图文不一致、图泄露答案的题，孩子会做得莫名其妙。"})
         sys.exit(2)
     session = "p" + datetime.now().strftime("%Y%m%d%H%M") + format(random.randrange(16 ** 4), "04x")
     node = spec.get("node") or "diagnose"
@@ -117,7 +121,10 @@ def cmd_build(a, lr):
             "tellKid": "打开这个网页做题。做完点「复制学习记录」，回到这里粘贴发送。",
             "panel": {"tool": "xg_open_practice", "args": {"workspace": os.path.dirname(lr.dir), "session": session},
                       "note": "接好了右侧互动面板（connect.py status）就用这个工具在右侧打开，孩子做完记录会自动发回来"},
-            "expectFile": data["fileName"]})
+            "expectFile": data["fileName"],
+            "warnings": warnings,
+            "review": ("先逐条看 warnings：真有问题就改 JSON 重新 build（会得到新的练习编号），确认没问题再把网页给孩子。"
+                       if warnings else "")})
 
 
 def page_data(spec):

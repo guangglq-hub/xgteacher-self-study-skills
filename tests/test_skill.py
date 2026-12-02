@@ -14,9 +14,15 @@ sys.path.insert(0, SCRIPTS)
 import xglib as X  # noqa: E402
 
 
+# 测试的面板日志写到临时目录，不弄脏家长电脑上真的诊断日志
+TEST_LOG_DIR = tempfile.mkdtemp(prefix="xg-test-logs-")
+os.environ["XG_LOG_DIR"] = TEST_LOG_DIR
+
+
 def run(script, *args, home, ok=True, scripts=SCRIPTS, env=None):
     # 测试默认不联网查更新、不读家长电脑上真的 WorkBuddy 配置
-    e = dict(os.environ, XG_UPDATE_OFF="1", XG_MCP_CONFIG=os.path.join(tempfile.gettempdir(), "xg-test-no-such-mcp.json"))
+    e = dict(os.environ, XG_UPDATE_OFF="1", XG_MCP_CONFIG=os.path.join(tempfile.gettempdir(), "xg-test-no-such-mcp.json"),
+             XG_LOG_DIR=TEST_LOG_DIR)
     e.update(env or {})
     p = subprocess.run([sys.executable, os.path.join(scripts, script), *args, "--home", home],
                        capture_output=True, text=True, encoding="utf-8", cwd=home, env=e)
@@ -325,6 +331,75 @@ class Practice(unittest.TestCase):
         self.assertFalse(out["found"])
 
 
+class ItemCheck(unittest.TestCase):
+    """图文一致、图不泄露答案、自画图不越界（实测反馈：算式印在图下、题干说左右图是上下）。"""
+
+    def setUp(self):
+        import itemcheck
+        self.ic = itemcheck
+
+    def errs(self, *items):
+        return self.ic.check_items({"items": list(items)})
+
+    def test_caption_matches_visuals_js(self):
+        c = self.ic.caption
+        self.assertEqual(c({"type": "groups", "groups": 4, "each": 2, "mode": "add", "showAnswer": False}), "2 + 2 + 2 + 2 = ?")
+        self.assertEqual(c({"type": "groups", "groups": 3, "each": 4}), "3 × 4 = 12")
+        self.assertEqual(c({"type": "array", "rows": 3, "cols": 5, "showAnswer": False}), "3 × 5 = ?")
+        self.assertEqual(c({"type": "fraction", "parts": 4, "shade": 1}), "1/4")
+        self.assertEqual(c({"type": "counters", "count": 9, "take": 3}), "9 − 3 = 6")
+        self.assertIsNone(c({"type": "groups", "groups": 4, "each": 2, "label": False}))
+        self.assertIsNone(c({"type": "bars", "rows": []}))
+
+    def test_formula_printed_under_figure_is_an_error(self):
+        q = {"type": "choice", "q": "每个盘子里 2 个苹果，一共 4 盘。哪个算式是对的？",
+             "visual": {"type": "groups", "groups": 4, "each": 2, "mode": "add", "showAnswer": False},
+             "options": ["2+2+2", "4+2", "2+2+2+2", "4+4"], "answer": 2, "hint": "h", "explain": "e"}
+        errors, _ = self.errs(q)
+        self.assertTrue(any("label" in e and "2+2+2+2" in e for e in errors), errors)
+        q["visual"]["label"] = False
+        self.assertEqual(self.errs(q), ([], []))
+        frac = {"type": "fill", "q": "涂色部分是几分之几？", "visual": {"type": "fraction", "parts": 4, "shade": 1},
+                "answer": ["1/4"], "hint": "h", "explain": "e"}
+        self.assertTrue(self.errs(frac)[0])
+        result = {"type": "fill", "q": "一共有几个？", "visual": {"type": "array", "rows": 3, "cols": 5},
+                  "answer": "15", "hint": "h", "explain": "e"}
+        self.assertTrue(any("showAnswer" in e for e in self.errs(result)[0]))
+        result["visual"]["showAnswer"] = False
+        self.assertEqual(self.errs(result)[0], [])
+
+    def test_left_right_words_with_reflowing_figure_is_an_error(self):
+        q = {"type": "choice", "q": "左边的线段比右边长多少？",
+             "visual": {"type": "bars", "rows": [{"label": "小明", "value": 8}, {"label": "小红", "value": 5}]},
+             "options": ["2", "3", "4"], "answer": 1, "hint": "h", "explain": "e"}
+        self.assertTrue(any("上下" in e for e in self.errs(q)[0]))
+        q["q"] = "小明的线段比小红的长多少？"
+        self.assertEqual(self.errs(q), ([], []))
+        q["q"] = "长的比短的多多少？"
+        self.assertTrue(any("行名" in w for w in self.errs(q)[1]))
+        # “下面哪个算式”说的是选项，不算指代图
+        g = {"type": "choice", "q": "下面哪个算式是对的？", "visual": {"type": "groups", "groups": 2, "each": 3, "label": False},
+             "options": ["2×3", "2+3"], "answer": 0, "hint": "h", "explain": "e"}
+        self.assertEqual(self.errs(g)[0], [])
+
+    def test_numbers_in_question_must_match_figure(self):
+        q = {"type": "fill", "q": "每盘 3 个，一共 5 盘，一共几个？",
+             "visual": {"type": "groups", "groups": 4, "each": 3, "showAnswer": False},
+             "answer": "15", "hint": "h", "explain": "e"}
+        self.assertTrue(any("组数 4" in w for w in self.errs(q)[1]))
+        q["visual"]["groups"] = 5
+        self.assertEqual(self.errs(q), ([], []))
+        self.assertEqual(self.ic.numbers_in("三盘苹果，每盘两个，一共几个"), {3, 2})
+
+    def test_hand_drawn_svg_must_fit_its_canvas(self):
+        bad = "<svg viewBox='0 0 100 60'><text x='80' y='30' font-size='16'>很长很长的标签</text></svg>"
+        self.assertTrue(self.ic.svg_problems(bad))
+        self.assertTrue(self.ic.svg_problems("<svg width='100'><circle cx='5' cy='5' r='3'/></svg>"))
+        self.assertTrue(self.ic.svg_problems("<svg viewBox='0 0 100 100'><circle cx='95' cy='50' r='20'/></svg>"))
+        ok = "<svg viewBox='0 0 200 60'><text x='10' y='35' font-size='16'>标签</text><rect x='10' y='40' width='100' height='10'/></svg>"
+        self.assertEqual(self.ic.svg_problems(ok), [])
+
+
 class Update(unittest.TestCase):
     """检查更新、一句话更新、退回上一版。用本地文件模拟小高老师网站。"""
 
@@ -479,6 +554,32 @@ class Panel(unittest.TestCase):
             self.assertFalse("/*__XG_HOST__*/" in html or "https://" in html.split("<script>")[0])
         self.assertIn("error", self.rpc("resources/read", {"uri": "ui://xgteacher/nope"}))
         self.assertEqual(self.rpc("no/such")["error"]["code"], -32601)
+
+    def test_diagnostic_log_records_calls_and_page_lines_without_answers(self):
+        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "WorkBuddy", "version": "5.11"}})
+        self.call("xg_open_practice", workspace=self.home, session=self.session)
+        self.call("xg_save_practice", workspace=self.home, record={"schema": "xg-trace/2", "session": "p000000000000zzzz", "secret": "孩子的答案"})
+        r = self.call("xg_log", page="practice", lines=["10:00:00 → xg3 ui/message（发到对话，20 字）", "10:00:20 ✗ xg3 ui/message：20 秒没有回复"])
+        self.assertEqual(r["structuredContent"]["logged"], 2)
+        files = [f for f in os.listdir(TEST_LOG_DIR) if f.startswith("panel-")]
+        self.assertTrue(files)
+        text = "".join(open(os.path.join(TEST_LOG_DIR, f), encoding="utf-8").read() for f in files)
+        self.assertIn("WorkBuddy", text)                              # 记下是哪个客户端
+        self.assertIn("tools/call xg_open_practice", text)
+        self.assertIn("✗ xg_save_practice 工具报错", text)               # 工具出错要记
+        self.assertIn("[页面 practice]", text)                         # 页面那边的握手、发消息结果
+        self.assertIn("20 秒没有回复", text)
+        self.assertNotIn("孩子的答案", text)                            # 不记答题内容
+
+    def test_diag_report_is_plain_text_and_shows_where_the_panel_points(self):
+        cfg = os.path.join(self.home, "mcp.json")
+        run("connect.py", "workbuddy", "--config", cfg, home=self.home)
+        p = subprocess.run([sys.executable, os.path.join(SCRIPTS, "connect.py"), "diag", "--config", cfg], capture_output=True, text=True,
+                           encoding="utf-8", env=dict(os.environ, XG_UPDATE_OFF="1"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("右侧面板已接：是", p.stdout)
+        self.assertIn("指向这一份技能：是", p.stdout)
+        self.assertIn("服务自检：通过", p.stdout)
 
     def test_open_load_save_review(self):
         r = self.call("xg_open_practice", workspace=self.home, session=self.session)

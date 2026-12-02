@@ -4,6 +4,8 @@
  *    拿题目数据、做完自动把学习记录存进学习档案、给对话发一句话。直接打开网页文件时什么都不做。
  * 2. XGFrame：按右侧栏的实际宽高切三种版式（tall 竖屏 / square 方形 / wide 宽屏），
  *    栏太窄、画面放不下时弹出"太挤啦"提示，教孩子把预览栏往左拉宽。
+ * 3. 诊断日志：和宿主之间每一次握手、请求、回复、出错都记一行（不记孩子的答题内容）。
+ *    XGHost.diagnostics() 拿到整段文字给家长复制；在面板里时也会存到电脑上的日志文件（xg_log）。
  */
 (function () {
   "use strict";
@@ -19,17 +21,50 @@
   };
   var embedded = window.parent && window.parent !== window;
 
+  // ---------------------------------------------------------------- 诊断日志
+  var T0 = Date.now(), LOG = [], LOG_MAX = 400, unsent = [], pageName = "page";
+  function stamp() { var d = new Date(); return d.toTimeString().slice(0, 8) + "." + String(d.getMilliseconds()).padStart(3, "0") + " +" + ((Date.now() - T0) / 1000).toFixed(1) + "s"; }
+  function short(v, n) { v = typeof v === "string" ? v : JSON.stringify(v); v = v == null ? "" : String(v); return v.length > (n || 80) ? v.slice(0, n || 80) + "…" : v; }
+  function log(line) {
+    var s = stamp() + "  " + line;
+    LOG.push(s); if (LOG.length > LOG_MAX) LOG.splice(0, LOG.length - LOG_MAX);
+    unsent.push(s);
+    try { console.log("[xg]", line); } catch (e) { /* 没有 console */ }
+  }
+  host.log = log;
+  log("页面启动：" + location.protocol + (embedded ? "，在框架里（可能是 Agent 面板）" : "，不在框架里（直接打开的网页文件）") +
+      "，窗口 " + window.innerWidth + "×" + window.innerHeight);
+
   function post(msg) { try { window.parent.postMessage(msg, "*"); } catch (e) { /* 宿主不在了 */ } }
-  function request(method, params, timeoutMs) {
-    if (!embedded) return Promise.reject(new Error("不在 Agent 面板里"));
-    var id = "xg" + (nextId++);
+  function describe(method, params) {
+    params = params || {};
+    if (method === "tools/call") return "tools/call " + params.name;
+    if (method === "ui/message") { var c = (params.content || [])[0] || {}; return "ui/message（发到对话，" + String(c.text || "").length + " 字：" + short(c.text, 30) + "）"; }
+    if (method === "ui/initialize") return "ui/initialize（握手，协议 " + params.protocolVersion + "）";
+    return method;
+  }
+  function request(method, params, timeoutMs, quiet) {
+    if (!embedded) { if (!quiet) log("✗ " + describe(method, params) + "：不在 Agent 面板里，发不出去"); return Promise.reject(new Error("不在 Agent 面板里")); }
+    var id = "xg" + (nextId++), sentAt = Date.now(), what = describe(method, params);
+    if (!quiet) log("→ " + id + " " + what);
     return new Promise(function (resolve, reject) {
-      var t = setTimeout(function () { delete pending[id]; reject(new Error(method + " 超时")); }, timeoutMs || 20000);
-      pending[id] = { resolve: function (r) { clearTimeout(t); resolve(r); }, reject: function (e) { clearTimeout(t); reject(e); } };
+      var t = setTimeout(function () {
+        delete pending[id];
+        if (!quiet) log("✗ " + id + " " + what + "：" + ((timeoutMs || 20000) / 1000) + " 秒没有回复（宿主可能不支持这个请求）");
+        reject(new Error(method + " 超时"));
+      }, timeoutMs || 20000);
+      pending[id] = {
+        resolve: function (r) {
+          clearTimeout(t);
+          if (!quiet) log("← " + id + " 成功 " + (Date.now() - sentAt) + "ms" + (r && r.isError ? "，但工具报错：" + short(((r.content || [])[0] || {}).text, 120) : ""));
+          resolve(r);
+        },
+        reject: function (e) { clearTimeout(t); if (!quiet) log("✗ " + id + " " + what + " 被拒绝：" + short(e && e.message, 160)); reject(e); }
+      };
       post({ jsonrpc: "2.0", id: id, method: method, params: params || {} });
     });
   }
-  function notify(method, params) { if (embedded) post({ jsonrpc: "2.0", method: method, params: params || {} }); }
+  function notify(method, params) { if (embedded) { log("→ 通知 " + method); post({ jsonrpc: "2.0", method: method, params: params || {} }); } }
   function emit(name, data) {
     if (handlers[name] && handlers[name].length) handlers[name].forEach(function (cb) { try { cb(data); } catch (e) { console.error(e); } });
     else buffered[name] = data;   // 先到的通知留着，等页面挂上回调再交给它
@@ -43,17 +78,21 @@
     if (!embedded || ev.source !== window.parent) return;
     var m = ev.data;
     if (!m || m.jsonrpc !== "2.0") return;
+    if (m.id != null && !m.method && !pending[m.id]) { log("← 收到对 " + m.id + " 的回复，但已经超时放弃了"); return; }
     if (m.id != null && !m.method && pending[m.id]) {       // 宿主对我们请求的回复
       var p = pending[m.id]; delete pending[m.id];
       if (m.error) p.reject(new Error(m.error.message || "宿主拒绝了请求")); else p.resolve(m.result || {});
       return;
     }
     if (m.method && m.id != null) {                          // 宿主发来的请求
+      log("← 宿主请求 " + m.method);
       if (m.method === "ui/resource-teardown") { emit("teardown", m.params); post({ jsonrpc: "2.0", id: m.id, result: {} }); return; }
       if (m.method === "ping") { post({ jsonrpc: "2.0", id: m.id, result: {} }); return; }
+      log("  （页面不支持 " + m.method + "，已回复不支持）");
       post({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "不支持：" + m.method } });
       return;
     }
+    if (m.method !== "ui/notifications/host-context-changed") log("← 通知 " + m.method + (m.method === "ui/notifications/tool-result" ? "（structuredContent：" + short(Object.keys(((m.params || {}).structuredContent) || {}).join(","), 80) + "）" : ""));
     switch (m.method) {                                      // 宿主发来的通知
       case "ui/notifications/tool-input": host.toolInput = (m.params || {}).arguments || {}; emit("toolInput", host.toolInput); break;
       case "ui/notifications/tool-result": host.toolResult = m.params || {}; emit("toolResult", host.toolResult); break;
@@ -69,7 +108,8 @@
   host.connect = function (opts) {
     if (connecting) return connecting;
     opts = opts || {};
-    if (!embedded) return (connecting = Promise.resolve(false));
+    pageName = opts.name || pageName;
+    if (!embedded) { log("网页文件模式：做完只能复制粘贴回对话（要自动发回，得让小高老师用右侧面板工具打开）"); return (connecting = Promise.resolve(false)); }
     connecting = request("ui/initialize", {
       appInfo: { name: "xgteacher-" + (opts.name || "page"), version: opts.version || "1" },
       appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
@@ -78,11 +118,14 @@
       host.inHost = true;
       host.ctx = (r && r.hostContext) || {};
       host.hostInfo = r && r.hostInfo;
+      host.hostCapabilities = (r && r.hostCapabilities) || {};
+      log("握手成功：宿主 " + short(host.hostInfo, 80) + "，协议 " + (r && r.protocolVersion) + "，宿主能力 " + short(Object.keys(host.hostCapabilities).join(",") || "（没说）", 120) +
+          "，容器 " + short(host.ctx.containerDimensions, 80) + "，displayMode " + host.ctx.displayMode);
       document.documentElement.classList.add("in-host");
       notify("ui/notifications/initialized", {});
       applyContainer(); frame.update(); startSizeReport();
       return true;
-    }, function () { return false; });
+    }, function (e) { log("握手失败：" + short(e && e.message, 120) + "。按网页文件模式运行（复制粘贴）"); return false; });
     return connecting;
   };
   // 打开面板的那次工具调用结果（里面有 workspace、session…）
@@ -103,7 +146,37 @@
     });
   };
   // 往对话里发一句话（就像孩子自己打字发出去），AI 会接着回应
-  host.say = function (text) { return request("ui/message", { role: "user", content: [{ type: "text", text: text }] }); };
+  host.say = function (text) {
+    return request("ui/message", { role: "user", content: [{ type: "text", text: text }] }).then(function (r) {
+      if (r && r.isError) { log("  宿主说没发出去：" + short(r, 160)); throw new Error("宿主没有把消息发到对话"); }
+      return r;
+    }).finally(function () { host.flushLog(); });
+  };
+
+  // 诊断：整段文字（家长点「复制诊断信息」），以及在面板里存到电脑上的日志文件
+  host.diagnostics = function () {
+    var head = [
+      "小高老师 · AI 自学 skill 诊断信息（" + pageName + "）",
+      "时间：" + new Date().toString(),
+      "模式：" + (host.inHost ? "右侧面板（MCP Apps）" : (embedded ? "在框架里，但没和宿主握手成功" : "网页文件（直接打开）")),
+      "宿主：" + short(host.hostInfo || "无", 120) + "　宿主能力：" + short(Object.keys(host.hostCapabilities || {}).join(",") || "无", 120),
+      "版式：" + frame.shape + "　窗口：" + window.innerWidth + "×" + window.innerHeight + "　容器：" + short(host.ctx.containerDimensions || "无", 80),
+      "浏览器：" + short(navigator.userAgent, 160),
+      "---- 日志 ----"
+    ];
+    return head.concat(LOG).join("\n");
+  };
+  var workspaceForLog = null;
+  host.setLogWorkspace = function (ws) { workspaceForLog = ws; };
+  host.flushLog = function () {
+    if (!host.inHost || !unsent.length) return Promise.resolve();
+    var lines = unsent.splice(0, unsent.length);
+    return request("tools/call", { name: "xg_log", arguments: { page: pageName, workspace: workspaceForLog || undefined, lines: lines } }, 8000, true)
+      .then(function () { /* 已存 */ }, function () { unsent = lines.concat(unsent).slice(-LOG_MAX); });
+  };
+  window.addEventListener("error", function (e) { log("页面脚本出错：" + short(e.message, 160) + " @" + short(e.filename, 40) + ":" + e.lineno); });
+  window.addEventListener("unhandledrejection", function (e) { log("未处理的失败：" + short(e.reason && e.reason.message || e.reason, 160)); });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") host.flushLog(); });
   // 悄悄告诉 AI 现在的状态（不占一条消息，下一轮对话时 AI 能看到）
   host.setContext = function (text, structured) {
     var p = { content: [{ type: "text", text: text }] };

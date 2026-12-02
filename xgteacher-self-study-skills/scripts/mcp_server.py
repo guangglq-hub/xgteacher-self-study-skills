@@ -12,6 +12,10 @@
 只给页面用的工具（visibility 只有 app，AI 看不到）：
     xg_page_data      {kind, workspace, …}   页面要的数据（题目 / 地图）
     xg_save_practice  {workspace, record}    做完自动把逐题记录存进 学习档案/records/
+    xg_log            {page, lines, workspace?}  页面的诊断日志，追加到日志文件
+
+诊断日志：~/.xgteacher-self-study/logs/panel-日期.log（XG_LOG_DIR 可改）。每次请求、工具调用、出错都记一行，
+页面那边的握手、发消息结果也通过 xg_log 记进来；不记孩子的答题内容。看日志：python3 scripts/connect.py diag
 
 workspace 是孩子的工作空间文件夹（里面有「学习档案/」），用绝对路径。
 """
@@ -23,7 +27,9 @@ import json
 import os
 import re
 import sys
+import time
 import traceback
+from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xglib as X  # noqa: E402
@@ -68,6 +74,11 @@ TOOLS = [
                                                       "session": {"type": "string"}, "subject": {"type": "string"}},
                      "required": ["kind", "workspace"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
+    {"name": "xg_log", "title": "诊断日志（页面自己用）",
+     "description": "右侧页面把握手、发消息的结果写进诊断日志，AI 不用调。",
+     "inputSchema": {"type": "object", "properties": {"page": {"type": "string"}, "workspace": {"type": "string"},
+                                                      "lines": {"type": "array", "items": {"type": "string"}}}, "required": ["lines"]},
+     "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_save_practice", "title": "保存练习记录（页面自己用）",
      "description": "右侧练习页做完自动保存逐题记录，AI 不用调。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "record": {"type": "object"}}, "required": ["workspace", "record"]},
@@ -77,6 +88,34 @@ TOOLS = [
 
 class ToolError(Exception):
     pass
+
+
+def log_dir():
+    return os.environ.get("XG_LOG_DIR") or os.path.join(os.path.expanduser("~"), ".xgteacher-self-study", "logs")
+
+
+def log(line):
+    """诊断日志：写不进去也不影响服务。"""
+    try:
+        d = log_dir()
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "panel-" + datetime.now().strftime("%Y-%m-%d") + ".log"), "a", encoding="utf-8") as f:
+            f.write(datetime.now().strftime("%H:%M:%S.%f")[:-3] + "  [服务] " + line + "\n")
+    except OSError:
+        pass
+
+
+def brief(args):
+    """工具参数只记有什么，不记孩子的答题内容。"""
+    out = []
+    for k, v in (args or {}).items():
+        if k == "record":
+            out.append(f"record=<{len(json.dumps(v, ensure_ascii=False))} 字节>")
+        elif k == "lines":
+            out.append(f"lines=<{len(v) if isinstance(v, list) else 0} 行>")
+        else:
+            out.append(f"{k}={str(v)[:80]}")
+    return " ".join(out)
 
 
 @contextlib.contextmanager
@@ -163,6 +202,12 @@ def call_tool(name, args):
         else:
             raise ToolError("kind 只能是 practice 或 map")
         return text_result("ok", {"data": data})
+    if name == "xg_log":
+        lines = args.get("lines") if isinstance(args.get("lines"), list) else []
+        page = re.sub(r"[^\w-]", "", str(args.get("page") or "page"))[:20]
+        for ln in lines[:400]:
+            log(f"[页面 {page}] " + str(ln).replace("\n", " ")[:500])
+        return text_result("ok", {"logged": min(len(lines), 400)})
     if name == "xg_save_practice":
         ws, lr = learner_at(args.get("workspace"))
         rec = args.get("record")
@@ -252,6 +297,7 @@ class RpcError(Exception):
 
 
 def serve():
+    log(f"服务启动：版本 {server_info()['version']}，Python {sys.version.split()[0]}，pid {os.getpid()}")
     wire = sys.stdout.buffer
     sys.stdout = sys.stderr   # 任何零散 print 都去标准错误，通信线路只走 JSON-RPC
     for raw in sys.stdin.buffer:
@@ -266,13 +312,27 @@ def serve():
             if not isinstance(msg, dict) or "method" not in msg:
                 continue   # 回复或者乱码：服务端不发请求，忽略
             if "id" not in msg:
+                log(f"通知 {msg.get('method')}")
                 continue   # 通知（notifications/initialized、cancelled…）不用回
+            method, params, t0 = msg.get("method"), msg.get("params") or {}, time.time()
+            what = method + (f" {params.get('name')} {brief(params.get('arguments'))}" if method == "tools/call" else
+                             f" {params.get('uri')}" if method == "resources/read" else "")
+            if not (method == "tools/call" and params.get("name") == "xg_log"):
+                log(f"→ {what}" + (f"（客户端 {json.dumps(params.get('clientInfo'), ensure_ascii=False)[:120]}，"
+                                    f"能力 {','.join((params.get('capabilities') or {}).keys())}）" if method == "initialize" else ""))
             try:
                 out = {"jsonrpc": "2.0", "id": msg["id"], "result": handle(msg)}
+                res = out["result"]
+                if method == "tools/call" and res.get("isError"):
+                    log(f"✗ {params.get('name')} 工具报错：{res['content'][0]['text'][:200]}")
+                elif not (method == "tools/call" and params.get("name") == "xg_log"):
+                    log(f"✓ {method} {int((time.time() - t0) * 1000)}ms")
             except RpcError as e:
+                log(f"✗ {what}：{e}")
                 out = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": e.code, "message": str(e)}}
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc(file=sys.stderr)
+                log(f"✗ {what} 内部错误：{e!r}")
                 out = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": f"内部错误：{e}"}}
         wire.write(json.dumps(out, ensure_ascii=False).encode("utf-8") + b"\n")
         wire.flush()
