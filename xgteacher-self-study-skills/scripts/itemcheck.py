@@ -164,6 +164,15 @@ def svg_problems(svg):
     return out
 
 
+# 填空题孩子能打出来的字：键盘上的、输入法打得出的中文，加上练习页算式键盘上的 ² ³ √ π − × ÷
+PAD_CHARS = set("²³√π−×÷")
+
+
+def typeable(ch):
+    return (" " <= ch <= "~") or ("\u4e00" <= ch <= "\u9fff") or ch in PAD_CHARS or ch in "，。：；、（）？！“”‘’　" \
+        or ("\uff01" <= ch <= "\uff5e")
+
+
 def check_items(spec):
     errors, warnings = [], []
     for k, it in enumerate(spec.get("items") or [], 1):
@@ -203,6 +212,12 @@ def check_items(spec):
         if it.get("svg") and LEFT_RIGHT.search(words):
             warnings.append(f"{where}：题干用了「{LEFT_RIGHT.search(words).group(0)}」，确认自画图里确实是这样摆的")
 
+        if it.get("type") == "fill":
+            answers = [str(a) for a in (it.get("answer") if isinstance(it.get("answer"), list) else [it.get("answer")])]
+            if answers and all(any(not typeable(c) for c in a) for a in answers):
+                bad = "".join(sorted({c for a in answers for c in a if not typeable(c)}))
+                errors.append(f"{where}：答案里的「{bad}」孩子在键盘和算式键盘上都打不出来。改成选择题，或者再给一种能打出来的写法"
+                              "（平方写 ² 或 ^2 都行，练习页有算式键盘）")
         if it.get("type") in ("choice", "multi"):
             opts = [norm(o) for o in it.get("options") or []]
             if q and any(o and len(o) >= 3 and o in norm(q) for o in opts):

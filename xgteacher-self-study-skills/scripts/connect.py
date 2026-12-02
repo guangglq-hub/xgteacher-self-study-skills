@@ -35,6 +35,34 @@ def default_config():
     return os.environ.get("XG_MCP_CONFIG") or os.path.join(os.path.expanduser("~"), ".workbuddy", "mcp.json")
 
 
+TRUST_HINT = ("WorkBuddy 要家长先「信任」这个服务才会启动它：打开 WorkBuddy 的设置，找到 MCP（或「连接器」）里的 xgteacher，"
+              "点「信任 / 允许」并打开开关，然后新建一个任务")
+
+
+def trust_state(config_path):
+    """WorkBuddy 只启动家长信任过的 MCP 服务（mcp-approvals.json，和 mcp.json 同一个文件夹）。
+    返回 True 信任过 / False 没信任 / None 看不出来（不是 WorkBuddy 的配置）。"""
+    path = os.path.join(os.path.dirname(config_path), "mcp-approvals.json")
+    if not os.path.exists(path):
+        return False if os.path.basename(os.path.dirname(config_path)) == ".workbuddy" else None
+    try:
+        with open(path, encoding="utf-8") as f:
+            keys = list((json.load(f) or {}).keys())
+    except (OSError, ValueError, AttributeError):
+        return None
+    return any(str(k).endswith("::" + KEY) for k in keys)
+
+
+def tools_loaded(config_path):
+    """WorkBuddy 的工具缓存里有没有我们的工具（有就说明它真的启动过这个服务）。"""
+    path = os.path.join(os.path.dirname(config_path), "mcp-tool-list.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return "xg_open_practice" in f.read()
+    except OSError:
+        return None
+
+
 def panel_state():
     """status 用：右侧互动面板接到 WorkBuddy 了没有（只读配置，不启动服务）。"""
     try:
@@ -42,7 +70,26 @@ def panel_state():
             cur = (json.load(f).get("mcpServers") or {}).get(KEY)
     except (OSError, ValueError, AttributeError):
         cur = None
-    return {"connected": bool(cur), "agent": "WorkBuddy"}
+    """每次开始（learner.py status）都读一遍 WorkBuddy 的 MCP 配置，给出一个状态，AI 按状态走默认流程：
+    ready 接好了、指向这份技能、家长信任过 / trust_pending 还没信任 / points_elsewhere 指向别的（可能是旧的）技能 /
+    not_connected 没接。"""
+    out = {"connected": bool(cur), "agent": "WorkBuddy"}
+    if not cur:
+        out["state"] = "not_connected"
+        return out
+    args = [os.path.realpath(str(a)) for a in (cur.get("args") or [])]
+    out["pointsHere"] = os.path.realpath(SERVER) in args
+    out["trusted"] = trust_state(default_config())
+    if not out["pointsHere"]:
+        out["state"] = "points_elsewhere"
+        out["tellParent"] = ("右侧互动面板指向的是另一份小高老师技能（可能是旧版本）。家长同意后我来改成现在这一份；"
+                             "改完还要在 WorkBuddy 设置里重新「信任」一次 xgteacher，然后新建一个任务。")
+    elif out["trusted"] is False:
+        out["state"] = "trust_pending"
+        out["tellParent"] = "右侧互动面板还没生效：" + TRUST_HINT + "。"
+    else:
+        out["state"] = "ready"
+    return out
 
 
 def load(path):
@@ -92,6 +139,9 @@ def diag(path, data):
         lines.append("配置里的服务：" + str(cur.get("command")) + " " + " ".join(map(str, args)))
         lines.append("指向这一份技能：" + ("是" if SERVER in args else "否（指向别处，可能是旧版本，重新运行 connect.py workbuddy）"))
         lines.append("服务脚本存在：" + ("是" if any(os.path.exists(str(a)) for a in args) else "否"))
+        tr, seen = trust_state(path), tools_loaded(path)
+        lines.append("WorkBuddy 已信任这个服务：" + {True: "是", False: "否 ← " + TRUST_HINT, None: "看不出来"}[tr])
+        lines.append("WorkBuddy 的工具缓存里有我们的工具：" + {True: "有（启动过）", False: "没有（从没启动过）", None: "看不出来"}[seen])
     st = selftest()
     lines.append("服务自检：" + ("通过，工具 " + ",".join(st.get("tools") or []) if st.get("ok") else "失败 " + str(st.get("error"))))
     files = sorted(glob.glob(os.path.join(M.log_dir(), "panel-*.log")))[-2:] + sorted(glob.glob(os.path.join(M.log_dir(), "update-*.log")))[-2:]
@@ -135,10 +185,13 @@ def main():
     servers = data.get("mcpServers") if isinstance(data.get("mcpServers"), dict) else {}
     if a.cmd == "status":
         cur = servers.get(KEY)
+        trusted = trust_state(path)
         X.emit({"ok": True, "connected": bool(cur), "config": path,
                 "pointsHere": bool(cur) and SERVER in (cur.get("args") or []),
+                "trusted": trusted, "toolsSeenByWorkBuddy": tools_loaded(path),
                 "server": selftest(),
-                "next": None if cur else "还没接：问家长同意后运行 connect.py workbuddy"})
+                "next": ("还没接：问家长同意后运行 connect.py workbuddy" if not cur else
+                         TRUST_HINT if trusted is False else None)})
         return
     if a.cmd == "workbuddy":
         same = servers.get(KEY) == entry()
@@ -149,8 +202,9 @@ def main():
         else:
             backup = None
         X.emit({"ok": True, "changed": not same, "config": path, "backup": backup, "server": selftest(),
-                "tellParent": "右侧互动面板接好了。请在 WorkBuddy 里新开一个任务（第一次用时 WorkBuddy 可能会问要不要允许，选允许），"
-                              "以后闯关地图和练习页会在右侧打开，孩子做完不用再复制粘贴。"})
+                "trusted": trust_state(path),
+                "tellParent": "右侧互动面板已经加进 WorkBuddy 的设置。还差一步要家长来做：" + TRUST_HINT +
+                              "。之后闯关地图和练习页会在右侧打开，孩子做完不用再复制粘贴。"})
         return
     if a.cmd == "remove":
         if KEY not in servers:

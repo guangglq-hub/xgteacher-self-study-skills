@@ -391,6 +391,14 @@ class ItemCheck(unittest.TestCase):
         self.assertEqual(self.errs(q), ([], []))
         self.assertEqual(self.ic.numbers_in("三盘苹果，每盘两个，一共几个"), {3, 2})
 
+    def test_fill_answers_a_child_cannot_type_are_rejected(self):
+        ok = {"type": "fill", "q": "合并同类项：3x² + 5x² =（　）", "answer": "8x²", "hint": "h", "explain": "e"}
+        self.assertEqual(self.errs(ok)[0], [])                       # ² 在练习页的算式键盘上
+        bad = {"type": "fill", "q": "比大小：3（　）2", "answer": "≥", "hint": "h", "explain": "e"}
+        self.assertTrue(any("打不出来" in e for e in self.errs(bad)[0]))
+        bad["answer"] = ["≥", ">="]                                    # 给了能打出来的写法就行
+        self.assertEqual(self.errs(bad)[0], [])
+
     def test_hand_drawn_svg_must_fit_its_canvas(self):
         bad = "<svg viewBox='0 0 100 60'><text x='80' y='30' font-size='16'>很长很长的标签</text></svg>"
         self.assertTrue(self.ic.svg_problems(bad))
@@ -593,6 +601,61 @@ class Panel(unittest.TestCase):
         self.assertIn("[页面 practice]", text)                         # 页面那边的握手、发消息结果
         self.assertIn("20 秒没有回复", text)
         self.assertNotIn("孩子的答案", text)                            # 不记答题内容
+
+    def test_stage_of_knowledge_point_picks_the_keypad(self):
+        import practice as P
+        self.assertEqual([P.stage_of(n) for n in ("math_1a_rjb_cpt1", "math_3b_rjb_cpt2", "math_6a_rjb_cpt1", "math_7a_rjb_cpt3",
+                                                  "physics_9_rjb_cpt1", "math_bx1_rjb_cpt2", "math_xzxbx3_rjb_cpt1", None)],
+                         ["low", "mid", "high", "junior", "junior", "senior", "senior", None])
+        data = P.page_data({"session": "p202612020000abcd", "node": "math_7a_rjb_cpt3", "step": "practice", "title": "t",
+                            "items": [{"type": "fill", "q": "q", "answer": "8x²"}, {"type": "fill", "q": "q", "answer": "3", "node": "math_2a_rjb_cpt1"}]})
+        self.assertEqual(data["stage"], "junior")
+        self.assertEqual([it["stage"] for it in data["items"]], ["junior", "low"])   # 每题按自己的知识点
+
+    def test_key_presses_show_up_merged_in_the_timeline(self):
+        import practice as P
+        t = {"type": "fill", "ops": [{"t": 1000, "op": "key", "v": "8"}, {"t": 1300, "op": "key", "v": "x"},
+                                     {"t": 1500, "op": "key", "v": "del"}, {"t": 1800, "op": "key", "v": "²"},
+                                     {"t": 2900, "op": "type", "v": "8²"}, {"t": 4000, "op": "submit", "v": "8²", "ok": False}]}
+        line = P.process_of(t)["timeline"]
+        self.assertIn("1.0秒 按键 8 x 删 ²", line)
+        self.assertIn("提交 8²（错）", line)
+
+    def test_panel_state_is_read_every_time_and_says_what_to_do(self):
+        import connect as C
+        wb = os.path.join(self.home, ".workbuddy")
+        os.makedirs(wb)
+        cfg = os.path.join(wb, "mcp.json")
+        old = os.environ.get("XG_MCP_CONFIG")
+        os.environ["XG_MCP_CONFIG"] = cfg
+        try:
+            self.assertEqual(C.panel_state()["state"], "not_connected")
+            X.write_json_file(cfg, {"mcpServers": {"xgteacher": {"command": "python3", "args": ["/somewhere/old/mcp_server.py"]}}})
+            self.assertEqual(C.panel_state()["state"], "points_elsewhere")
+            run("connect.py", "workbuddy", "--config", cfg, home=self.home)
+            st = C.panel_state()
+            self.assertEqual(st["state"], "trust_pending")
+            self.assertIn("信任", st["tellParent"])
+            X.write_json_file(os.path.join(wb, "mcp-approvals.json"), {"h::xgteacher": 1})
+            self.assertEqual(C.panel_state()["state"], "ready")
+        finally:
+            if old is None:
+                os.environ.pop("XG_MCP_CONFIG", None)
+            else:
+                os.environ["XG_MCP_CONFIG"] = old
+
+    def test_status_reports_workbuddy_trust(self):
+        wb = os.path.join(self.home, ".workbuddy")
+        os.makedirs(wb)
+        cfg = os.path.join(wb, "mcp.json")
+        run("connect.py", "workbuddy", "--config", cfg, home=self.home)
+        _, st = run("connect.py", "status", "--config", cfg, home=self.home)
+        self.assertIs(st["trusted"], False)                            # 还没在 WorkBuddy 里信任
+        self.assertIn("信任", st["next"])
+        X.write_json_file(os.path.join(wb, "mcp-approvals.json"), {"abc123::xgteacher": 1796000000000})
+        _, st = run("connect.py", "status", "--config", cfg, home=self.home)
+        self.assertIs(st["trusted"], True)
+        self.assertIsNone(st["next"])
 
     def test_diag_report_is_plain_text_and_shows_where_the_panel_points(self):
         cfg = os.path.join(self.home, "mcp.json")

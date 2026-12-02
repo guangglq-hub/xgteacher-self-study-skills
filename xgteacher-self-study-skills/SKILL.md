@@ -19,6 +19,18 @@ python3 <skill>/scripts/learner.py status
 
 `python3` 不可用时依次试 `python`、`py -3`。所有脚本只用 Python 标准库，输出都是 JSON。学习档案会建在当前工作空间的 `学习档案/` 下。
 
+**每次都看 `panel`（右侧互动面板）**，再看你自己的工具里有没有 `xg_open_practice`、`xg_open_map`，按下表走（这是默认流程，每次开始都要做）：
+
+| `panel.state` | 有那两个工具 | 怎么做 |
+|---|---|---|
+| `ready` | 有 | 地图、练习一律用工具在右侧打开（见下面「右侧互动面板」） |
+| `ready` | 没有 | WorkBuddy 还没给这个任务加载：这次先用网页文件；合适的时候请家长**新建一个任务**（还不行就重启 WorkBuddy） |
+| `trust_pending` | — | 合适的时候把 `panel.tellParent` 对家长说一次（家长要在 WorkBuddy 设置里信任 xgteacher），这期间用网页文件 |
+| `points_elsewhere` | — | 配置指向别的（可能是旧的）技能：把 `panel.tellParent` 告诉家长，家长同意后 `connect.py workbuddy` 改过来，再提醒家长重新信任、新建任务 |
+| `not_connected` | — | 见下面「右侧互动面板」里没接时怎么提 |
+
+和家长说这些时，不要在孩子讲解、复述、做题中间说；同一件事一个任务里只说一次。
+
 **输出里有 `update`（有新版本）时**：先照常回应孩子，等这一段学完、或开始新一关之前，把 `update.tellParent` 对家长说一次（孩子一个人在学，就说"告诉爸爸妈妈：……"）。**不要在讲解、复述、做题中间说**，也不要反复提；脚本已经控制了只提醒一次。没有 `update` 就什么都不说。
 
 ## 判断今天走哪条路
@@ -59,6 +71,7 @@ python3 <skill>/scripts/learner.py status
 孩子用的 Agent 一般是三栏：左边文件、中间对话、右边预览。闯关地图和练习页就是右边那一栏，讲解和讲评在中间的对话里。页面要求见 [build/page-rules.md](build/page-rules.md)。
 
 - **你的工具里有 `xg_open_practice`、`xg_open_map`**（说明右侧互动面板接好了）：练习生成后用 `xg_open_practice`（参数用 `practice.py build` 输出里的 `panel.args`），看地图用 `xg_open_map`（`workspace` 填孩子工作空间的绝对路径）。页面会在右侧打开，孩子做完自动存好记录并发来"我做完练习了……（练习编号 p…）"，你用 `practice.py review <练习编号>` 读评价。**不用再让孩子复制粘贴。** 孩子从地图发来的话里写着"练习请用 xg_open_practice 在右侧面板打开"时，一定用这个工具打开，不要只给网页路径。
+- **没有这两个工具，`panel.state` 不是 `not_connected`**：按开头那张表处理（没信任、指向旧技能、要新建任务）。这期间照旧用网页文件加复制粘贴。
 - **没有这两个工具**：照旧把网页路径告诉孩子，做完复制学习记录粘贴回来。`status` 里的 `panel.connected` 为 false 时，第一次建档完成后向家长提一次"可以开右侧互动面板，孩子做完不用复制粘贴"，家长同意再 `connect.py workbuddy`；孩子复制粘贴遇到困难时可以再提一次。不要反复提。
 - `panel.connected` 为 true 但你没有这两个工具：WorkBuddy 还没加载，请家长新建一个任务；第一次用时 WorkBuddy 可能会问要不要允许，选允许。
 

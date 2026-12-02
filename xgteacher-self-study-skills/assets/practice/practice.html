@@ -91,6 +91,8 @@
   .pad button { height: 48px; border: 0; border-radius: 14px; background: #fff; font-size: 20px; font-weight: 700; box-shadow: 0 3px 0 var(--line), 0 0 0 2px var(--line) inset; }
   .pad button:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--line), 0 0 0 2px var(--line) inset; }
   .pad .del { color: var(--bad); }
+  .pad.expr { grid-template-columns: repeat(5, 50px); }
+  .pad.expr button { font-family: "Times New Roman", "PingFang SC", serif; }
 
   /* 连线 */
   .match { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 14px 130px; padding: 4px 0; }
@@ -204,6 +206,7 @@
   html[data-shape="tall"] .fill-box { flex: 1 1 100%; }
   html[data-shape="tall"] .fill input { width: 100%; min-width: 0; font-size: 22px; }
   html[data-shape="tall"] .pad { grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
+  html[data-shape="tall"] .pad.expr { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   html[data-shape="tall"] .match { gap: 10px 46px; }
   html[data-shape="tall"] .match .opt { font-size: 15px; padding: 10px 8px; }
   html[data-shape="tall"] .order-ans { min-height: 60px; padding: 8px; }
@@ -273,7 +276,7 @@ function XGPractice(D, PANEL) {
   var trace = { schema: "xg-trace/2", session: D.session, node: D.node, step: D.step,
                 startedAt: null, finishedAt: null, items: [], summary: null };
   var idx = -1, cur = null, shownAt = 0, streak = 0, sound = STORE.get("xg-sound") !== "off";
-  var MAX_OPS = 150, SETTLE_MS = 900, AWAY_MIN_MS = 2000;
+  var MAX_OPS = 300, SETTLE_MS = 900, AWAY_MIN_MS = 2000;
 
   // ---------- 操作流水：提交之前孩子怎么输入、怎么改，按时间记下来给 AI 看
   // op: type 输入停住的内容 / pick unpick 多选勾选取消 / link unlink 连线擦线 / add remove move 排序 / hint 看提示 / away 离开页面 / submit 提交
@@ -354,10 +357,37 @@ function XGPractice(D, PANEL) {
     setTimeout(function () { box.innerHTML = ""; }, 2400);
   }
 
+  // ---------- 填空键盘：按学段给键（低年级只有数字，初中才有 x、²、√），答案里要用到的符号一定有
+  var STAGE_KEYS = {
+    low: [], mid: [".", "/"], high: [".", "/", ":"],
+    junior: ["+", "-", "×", "/", "(", ")", "x", "y", "²", "³", "√"],
+    senior: ["+", "-", "×", "/", "(", ")", "x", "y", "²", "³", "^", "√", "π"]
+  };
+  function fillPad(it, answers) {
+    var all = answers.join(""), stage = it.stage || D.stage;
+    var numeric = /^[\d\s.\/:+\-−×÷=]*$/.test(all), exprOk = /^[\d\sa-zA-Z.\/+\-−×÷=()²³√π^*:]*$/.test(all);
+    if (it.pad === false || !(numeric || exprOk)) return { numeric: false, expr: false, keys: null };
+    var expr = !numeric;
+    var base;
+    if (!stage) base = numeric ? ["/", ".", ":", "×", "÷"] : ["+", "-", "×", "/", "(", ")", "x", "y", "²", "³"];   // 老练习页没写学段：照旧
+    else base = (STAGE_KEYS[stage] || []).filter(function (k) { return numeric ? !/[a-zπ²³√^()]/.test(k) : true; });
+    var need = [];
+    all.replace(/\s/g, "").replace(/−/g, "-").replace(/\*\*/g, "^").split("").forEach(function (c) {
+      if (/\d/.test(c) || c === "*") return;
+      if (c === "=" && numeric) return;
+      if (base.indexOf(c) < 0 && need.indexOf(c) < 0) need.push(/[A-Z]/.test(c) ? c.toLowerCase() : c);
+    });
+    var syms = base.concat(need.filter(function (c) { return base.indexOf(c) < 0; }));
+    var keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].concat(syms).concat(["del"]);
+    return { numeric: numeric, expr: expr, keys: keys, cols: keys.length > 16 ? 5 : 4 };
+  }
+
   // ---------- 判分
   function normAns(s) {
+    // 代数式：x^2、x**2 都当 x²；8*x、8×x 都当 8x；减号各种写法统一
     return String(s).trim().toLowerCase().replace(/[！-～]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xfee0); })
-      .replace(/\s+/g, "").replace(/[。．]$/, "").replace(/×/g, "*").replace(/÷/g, "/");
+      .replace(/\s+/g, "").replace(/[。．]$/, "").replace(/[−–—]/g, "-").replace(/×/g, "*").replace(/÷/g, "/")
+      .replace(/(\^|\*\*)2/g, "²").replace(/(\^|\*\*)3/g, "³").replace(/(\d|[²³)])\*(?=[a-z(√π])/g, "$1");
   }
   function toNum(s) {
     var m = /^(-?\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/.exec(s); if (m) return parseFloat(m[1]) / parseFloat(m[2]);
@@ -466,11 +496,11 @@ function XGPractice(D, PANEL) {
         '<button class="opt" data-k="false" style="--c:var(--bad);color:#9b2c2a">' + icon("i-cross") + "错</button></div>";
       ok.style.display = "none";
     } else if (it.type === "fill") {
-      var numeric = it.pad !== false && [].concat(it.answer).every(function (x) { return /^[\d\s.\/:+\-×÷=]+$/.test(String(x)); });
+      var answers = [].concat(it.answer).map(String), pad = fillPad(it, answers), numeric = pad.numeric, expr = pad.expr, keys = pad.keys;
       a.innerHTML = '<div class="fill"><div class="fill-box"><input id="fillIn" autocomplete="off" inputmode="' + (numeric ? "decimal" : "text") + '" placeholder="' +
-        esc(it.placeholder || "写答案") + '">' + (it.unit ? '<span class="unit">' + esc(it.unit) + "</span>" : "") + "</div>" +
-        (numeric ? '<div class="pad">' + ["1", "2", "3", "/", "4", "5", "6", ".", "7", "8", "9", ":", "0", "×", "÷", "del"].map(function (k) {
-          return '<button data-pad="' + k + '"' + (k === "del" ? ' class="del"' : "") + ">" + (k === "del" ? "删" : k) + "</button>";
+        esc(it.placeholder || (expr ? "用下面的键盘写算式" : "写答案")) + '">' + (it.unit ? '<span class="unit">' + esc(it.unit) + "</span>" : "") + "</div>" +
+        (keys ? '<div class="pad' + (pad.cols === 5 ? " expr" : "") + '">' + keys.map(function (k) {
+          return '<button data-pad="' + k + '"' + (k === "del" ? ' class="del"' : "") + ">" + (k === "del" ? "删" : (k === "-" ? "−" : k)) + "</button>";
         }).join("") + "</div>" : "") + "</div>";
       setTimeout(function () { var f = el("fillIn"); if (f) f.focus(); }, 60);
     } else if (it.type === "match") {
@@ -744,7 +774,11 @@ function XGPractice(D, PANEL) {
     if (e.target.closest("#hintBtn")) { if (it.type === "fill") flushFill(); cur.hints++; op("hint"); say("hint", icon("i-bulb", ' style="width:18px;height:18px;vertical-align:-3px;color:#d99a12"') + " " + esc(it.hint)); return; }
     if (e.target.closest("#okBtn")) { submit(currentAnswer()); return; }
     var pad = e.target.closest("[data-pad]");
-    if (pad) { var f = el("fillIn"); f.value = pad.dataset.pad === "del" ? f.value.slice(0, -1) : f.value + pad.dataset.pad; fillChanged(); tone([880], .05); return; }
+    if (pad) {
+      var f = el("fillIn");
+      op("key", pad.dataset.pad);   // 每次按键都记（AI 讲评时看得到孩子是怎么一步步写出来的）
+      f.value = pad.dataset.pad === "del" ? f.value.slice(0, -1) : f.value + pad.dataset.pad; fillChanged(); tone([880], .05); return;
+    }
     var o = e.target.closest("#area .opt");
     if (!o || o.disabled) return;
     if (it.type === "choice") submit(+o.dataset.k);

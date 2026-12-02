@@ -127,18 +127,31 @@ def cmd_build(a, lr):
                        if warnings else "")})
 
 
+def stage_of(node):
+    """知识点所在学段：low 小学 1–2 年级 / mid 3–4 / high 5–6 / junior 初中 / senior 高中（bx 必修、xzxbx 选择性必修）。
+    练习页按学段配填空键盘（低年级只有数字，初中才有 x、²、√）。认不出返回 None。"""
+    m = re.match(r"^[a-z]+_(\d{1,2})[ab]?_", node or "")
+    if m:
+        g = int(m.group(1))
+        return "low" if g <= 2 else "mid" if g <= 4 else "high" if g <= 6 else "junior" if g <= 9 else "senior"
+    return "senior" if re.match(r"^[a-z]+_(xzx)?bx\d_", node or "") else None
+
+
 def page_data(spec):
-    """练习网页要的数据（题目、编号、标题）。网页文件和右侧互动面板（mcp_server.py）共用。"""
+    """练习网页要的数据（题目、编号、标题、学段）。网页文件和右侧互动面板（mcp_server.py）共用。"""
     node = spec.get("node") or "diagnose"
     short = re.sub(r"^[a-z]+_", "", node)
+    items = [dict(it, stage=it.get("stage") or stage_of(it.get("node") or spec.get("node"))) for it in spec["items"]]
     return {"session": spec["session"], "node": spec.get("node"), "step": spec["step"], "title": spec["title"],
-            "items": spec["items"], "fileName": f"xg-{short}-{spec['step']}-{spec['session']}.json"}
+            "stage": stage_of(spec.get("node")), "items": items,
+            "fileName": f"xg-{short}-{spec['step']}-{spec['session']}.json"}
 
 
 TRACE_SCHEMAS = {"xg-trace/1", "xg-trace/2"}
-OP_NAME = {"type": "输入", "pick": "勾选", "unpick": "取消勾选", "link": "连线", "unlink": "擦掉线", "add": "放入",
+OP_NAME = {"key": "按键", "type": "输入", "pick": "勾选", "unpick": "取消勾选", "link": "连线", "unlink": "擦掉线", "add": "放入",
            "remove": "退回", "move": "挪动", "hint": "看提示", "away": "离开页面", "submit": "提交"}
 REVISE_OPS = {"unpick", "unlink", "remove", "move"}
+KEY_NAME = {"del": "删", "-": "−"}
 
 
 def _sec(ms):
@@ -196,6 +209,12 @@ def process_of(t):
     pause = max((b - a for a, b in zip(marks, marks[1:])), default=0)
     line = []
     for o in ops[:30]:
+        if o.get("op") == "key" and line and line[-1].startswith("@key "):   # 连着按的键合成一条：按键 8 x ²
+            line[-1] += " " + KEY_NAME.get(o.get("v"), str(o.get("v")))
+            continue
+        if o.get("op") == "key":
+            line.append(f"@key {_sec(o.get('t', 0))} 按键 " + KEY_NAME.get(o.get("v"), str(o.get("v"))))
+            continue
         name = OP_NAME.get(o.get("op"), o.get("op"))
         txt = f"{_sec(o.get('t', 0))} {name}"
         if o.get("op") == "away":
@@ -207,6 +226,7 @@ def process_of(t):
         if o.get("op") == "submit":
             txt += "（对）" if o.get("ok") else "（错）"
         line.append(txt)
+    line = [s[5:] if s.startswith("@key ") else s for s in line]
     if len(ops) > 30 or t.get("opsCut"):
         line.append("……（后面还有操作，省略）")
     out = {"revisionsBeforeFirstSubmit": revisions, "firstActionSec": round(marks[1] / 1000, 1) if len(marks) > 1 else None,
