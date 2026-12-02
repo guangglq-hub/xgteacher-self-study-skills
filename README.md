@@ -27,6 +27,11 @@
 
 原始 K12-KGraph 数据不放在仓库里，用 `tools/fetch_kgraph.sh` 下载后由 `tools/build_kgraph.py` 生成 `data/kgraph/`。
 
+## 许可
+
+- **代码**（脚本、页面模板、文档等）：[MIT](LICENSE)，可以自由使用、修改、商用，保留版权声明即可。
+- **图谱数据**（`xgteacher-self-study-skills/data/kgraph/` 以及由它生成的地图数据）：不适用 MIT，见下。
+
 ## 数据来源与许可
 
 图谱数据改编自 **K12-KGraph**（北京大学 PKU-DCAI 团队，NeurIPS 2026 Evaluations & Datasets Track），按 **CC BY-NC-SA 4.0** 发布：可以署名、相同方式共享地使用，**不可用于商业目的**。改动说明见 [xgteacher-self-study-skills/data/kgraph/README.md](xgteacher-self-study-skills/data/kgraph/README.md)。
