@@ -14,3 +14,6 @@ __pycache__/
 *.pyc
 .claude/
 .codebuddy/
+
+# 生图原图和日志（tools/gen_backgrounds.sh）
+ui/art/

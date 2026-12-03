@@ -1,11 +1,11 @@
 <script setup>
-// 学习台：顶栏（几册书）+ 单元条 + 单元地图；点关卡，详情浮在地图上；AI 推来的练习盖在地图上做
+// 学习台：顶栏（品牌 + 这一册进度）+ 册和章（连成一块）+ 单元地图；点关卡，详情浮在地图上；AI 推来的练习盖在地图上做
 import { computed, reactive, ref, watch } from "vue";
 import { bookOf, makeCore } from "./core.js";
 import DetailPop from "./components/DetailPop.vue";
 import MapBoard from "./components/MapBoard.vue";
 import TopBar from "./components/TopBar.vue";
-import UnitStrip from "./components/UnitStrip.vue";
+import BookNav from "./components/BookNav.vue";
 
 const props = defineProps({ boot: Object });   // main.js 里的启动状态：{ status, message, xg, inPanel, desk }
 const core = computed(() => makeCore(props.boot.xg, props.boot.inPanel));
@@ -47,8 +47,8 @@ function onKey(e) { if (e.key === "Escape" && view.sel) view.sel = null; }
     <div class="main"><div class="mapbox"><div class="empty">{{ boot.message || "找不到地图数据" }}</div></div></div>
   </div>
   <div v-else class="app" @keydown="onKey">
-    <TopBar :core="core" :view="view" @pick-book="openBook" />
-    <UnitStrip :core="core" :view="view" @pick="pickChapter" />
+    <TopBar :core="core" :view="view" />
+    <BookNav :core="core" :view="view" @pick-book="openBook" @pick-chapter="pickChapter" />
     <div ref="mainEl" class="main">
       <MapBoard :core="core" :view="view" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
       <DetailPop ref="detail" :core="core" :view="view" :main-el="mainEl" @jump="jumpTo" @close="view.sel = null" />

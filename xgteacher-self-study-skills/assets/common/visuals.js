@@ -4,9 +4,10 @@
    全部 SVG，不用 emoji；颜色和项目其他页面一致。 */
 (function () {
   "use strict";
-  var C = { ink: "#2b2a33", soft: "#6b6878", line: "#d9d2c3", main: "#6c5ce7", mainSoft: "#ebe8ff", gold: "#f2b33d",
-            goldDeep: "#a86d06", green: "#2f9e6b", red: "#e2553c", teal: "#2bb3a3", paper: "#fffdf7" };
-  var PALETTE = ["#6c5ce7", "#2bb3a3", "#f2994a", "#e2553c", "#3a8fd9", "#d4537e"];
+  // 和官网一致：深蓝为主、黄色点缀；苹果、糖果这类实物图保留实物本来的颜色，方便孩子认
+  var C = { ink: "#071a3a", soft: "#617088", line: "#bdc5ce", main: "#071a3a", mainSoft: "#e9e5da", gold: "#ffd447",
+            goldDeep: "#071a3a", green: "#2e7d5b", red: "#a53b32", teal: "#1f7a6d", paper: "#fffdf7" };
+  var PALETTE = ["#071a3a", "#1f7a6d", "#b7791f", "#a53b32", "#3d6d9e", "#6b4c8a"];
 
   var CSS = [
     ".xv{max-width:100%;height:auto;overflow:visible;font-family:'PingFang SC','Microsoft YaHei',sans-serif}",
@@ -194,7 +195,7 @@
       out += '<rect x="' + x0 + '" y="' + y0 + '" width="' + rw + '" height="' + rh + '" fill="' + C.paper + '" stroke="' + C.ink + '" stroke-width="3"/>';
       if (show === "area" || s.grid) {
         for (var i = 0; i < a; i++) for (var j = 0; j < b; j++) {
-          out += '<rect class="' + (show === "area" ? "xv-pop" : "") + '"' + d(.2 + (j * a + i) * .05) + ' x="' + (x0 + i * cell + 2) + '" y="' + (y0 + j * cell + 2) + '" width="' + (cell - 4) + '" height="' + (cell - 4) + '" rx="4" fill="' + (show === "area" ? "#c9c2f7" : "none") + '" stroke="' + C.line + '"/>';
+          out += '<rect class="' + (show === "area" ? "xv-pop" : "") + '"' + d(.2 + (j * a + i) * .05) + ' x="' + (x0 + i * cell + 2) + '" y="' + (y0 + j * cell + 2) + '" width="' + (cell - 4) + '" height="' + (cell - 4) + '" rx="4" fill="' + (show === "area" ? "#fff1b8" : "none") + '" stroke="' + C.line + '"/>';
         }
       }
       if (show === "perimeter") {
@@ -208,13 +209,13 @@
       var p = "70,190 270,190 170,40";
       out += '<polygon points="' + p + '" fill="' + C.paper + '" stroke="' + C.ink + '" stroke-width="3" stroke-linejoin="round"/>';
       if (show === "perimeter") out += '<polygon class="xv-draw" style="--len:560;--d:.3s" points="' + p + '" fill="none" stroke="' + C.red + '" stroke-width="6" stroke-linejoin="round"/>';
-      if (show === "area") out += '<polygon class="xv-fade"' + d(.3) + ' points="' + p + '" fill="#c9c2f7" stroke="' + C.ink + '" stroke-width="3"/>';
+      if (show === "area") out += '<polygon class="xv-fade"' + d(.3) + ' points="' + p + '" fill="#fff1b8" stroke="' + C.ink + '" stroke-width="3"/>';
       if (labels.a) out += text(170, 216, labels.a, 17, C.ink);
       if (labels.b) out += text(98, 112, labels.b, 17, C.ink, "end");
       if (labels.c) out += text(242, 112, labels.c, 17, C.ink, "start");
       H = 226;
     } else {
-      out += '<circle cx="170" cy="115" r="85" fill="' + (show === "area" ? "#c9c2f7" : C.paper) + '" stroke="' + C.ink + '" stroke-width="3" class="' + (show === "area" ? "xv-fade" : "") + '"/>';
+      out += '<circle cx="170" cy="115" r="85" fill="' + (show === "area" ? "#fff1b8" : C.paper) + '" stroke="' + C.ink + '" stroke-width="3" class="' + (show === "area" ? "xv-fade" : "") + '"/>';
       if (show === "perimeter") out += '<circle class="xv-draw" style="--len:540;--d:.3s" cx="170" cy="115" r="85" fill="none" stroke="' + C.red + '" stroke-width="6" transform="rotate(-90 170 115)"/>';
       out += '<line x1="170" y1="115" x2="255" y2="115" stroke="' + C.main + '" stroke-width="3" stroke-dasharray="6 5"/><circle cx="170" cy="115" r="4" fill="' + C.ink + '"/>';
       if (labels.r) out += text(212, 106, labels.r, 16, C.main);

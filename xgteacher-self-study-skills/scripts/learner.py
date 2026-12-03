@@ -18,7 +18,6 @@
 学习档案默认在当前目录的「学习档案/」，也可以用 --home 指定。
 """
 import argparse
-import base64
 import json
 import os
 import re
@@ -123,13 +122,8 @@ def map_data(lr, subject):
         "current": lr.progress.get("current") if X.subject_of(lr.progress.get("current") or "") == subject else None,
         "items": {k: {"state": v["state"]} for k, v in lr.progress["items"].items() if X.subject_of(k) == subject},
     }
-    bg = []
-    bgdir = os.path.join(X.ASSETS_DIR, "map", "bg")
-    for n in range(1, 11):
-        f = os.path.join(bgdir, f"scene-{n:02d}.jpg")
-        bg.append("data:image/jpeg;base64," + base64.b64encode(open(f, "rb").read()).decode() if os.path.exists(f) else "")
     return {"subject": subject, "subjectName": g.name,
-            "books": [[b["id"], b["short"]] for b in books], "maps": maps, "progress": progress, "bg": bg,
+            "books": [[b["id"], b["short"]] for b in books], "maps": maps, "progress": progress, "bg": X.map_backgrounds(),
             "version": U.read_version()["version"], "update": U.pending_version(lr)}
 
 

@@ -244,12 +244,12 @@
 
   // "太挤啦"：两边的墙往里挤，中间的画面被压扁；下面一只手把左边的分隔线往左拉
   var CRAMP_CSS =
-    ".xg-cramped{position:fixed;left:8px;right:8px;top:8px;z-index:9999;background:#fff;border:2.5px solid #2b2a33;border-radius:18px;" +
-    "box-shadow:0 10px 30px rgba(0,0,0,.18);padding:12px 12px 10px;font:14px/1.6 'PingFang SC','Microsoft YaHei',system-ui,sans-serif;color:#2b2a33;" +
+    ".xg-cramped{position:fixed;left:8px;right:8px;top:8px;z-index:9999;background:#fffdf7;border:1px solid #071a3a;" +
+    "box-shadow:0 12px 30px rgba(7,26,58,.2);padding:12px 12px 10px;font:14px/1.6 'SF Pro Display','PingFang SC','Microsoft YaHei',system-ui,sans-serif;color:#071a3a;" +
     "animation:xgDrop .45s cubic-bezier(.2,1.3,.4,1) both;text-align:center}" +
     ".xg-cramped b{display:block;font-size:17px;margin-top:2px}" +
-    ".xg-cramped p{margin:4px 0 8px;font-size:13px;color:#6b6878}" +
-    ".xg-cramped button{border:0;border-radius:12px;background:#ebe8ff;color:#3d32a8;font:inherit;font-weight:700;padding:6px 14px;cursor:pointer}" +
+    ".xg-cramped p{margin:4px 0 8px;font-size:13px;color:#617088}" +
+    ".xg-cramped button{border:1px solid #071a3a;background:#071a3a;color:#fffdf7;font:inherit;font-weight:700;padding:6px 14px;cursor:pointer}" +
     ".xg-cramped svg{display:block;margin:0 auto;width:150px;height:74px;overflow:visible}" +
     ".xg-cramped .wl{animation:xgWallL 1.6s ease-in-out infinite}.xg-cramped .wr{animation:xgWallR 1.6s ease-in-out infinite}" +
     ".xg-cramped .pg{transform-box:fill-box;transform-origin:center;animation:xgSquish 1.6s ease-in-out infinite}" +
@@ -264,15 +264,15 @@
     "@media (prefers-reduced-motion:reduce){.xg-cramped *{animation:none!important}}";
   var CRAMP_SVG =
     '<svg viewBox="0 0 150 74" aria-hidden="true">' +
-    '<g class="wl"><rect x="14" y="4" width="8" height="50" rx="3" fill="#cbc6bc"/></g>' +
-    '<g class="wr"><rect x="128" y="4" width="8" height="50" rx="3" fill="#cbc6bc"/></g>' +
-    '<g class="pg"><rect x="40" y="8" width="70" height="42" rx="8" fill="#ebe8ff" stroke="#6c5ce7" stroke-width="2.5"/>' +
-    '<circle cx="62" cy="26" r="3" fill="#3d32a8"/><circle cx="88" cy="26" r="3" fill="#3d32a8"/>' +
-    '<path d="M64 38q11-7 22 0" fill="none" stroke="#3d32a8" stroke-width="2.4" stroke-linecap="round"/></g>' +
-    '<path class="sw" d="M104 12q4 6 0 9q-4-3 0-9z" fill="#3a8fd9"/>' +
-    '<g class="hand"><rect x="12" y="58" width="3" height="14" rx="1.5" fill="#6c5ce7"/>' +
-    '<path d="M10 65h-10m4-4l-4 4l4 4" fill="none" stroke="#6c5ce7" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>' +
-    '<text x="75" y="70" text-anchor="middle" font-size="10" fill="#6b6878">往左拉宽</text></svg>';
+    '<g class="wl"><rect x="14" y="4" width="8" height="50" fill="#bdc5ce"/></g>' +
+    '<g class="wr"><rect x="128" y="4" width="8" height="50" fill="#bdc5ce"/></g>' +
+    '<g class="pg"><rect x="40" y="8" width="70" height="42" fill="#f5f2e9" stroke="#071a3a" stroke-width="2"/>' +
+    '<circle cx="62" cy="26" r="3" fill="#071a3a"/><circle cx="88" cy="26" r="3" fill="#071a3a"/>' +
+    '<path d="M64 38q11-7 22 0" fill="none" stroke="#071a3a" stroke-width="2.4" stroke-linecap="round"/></g>' +
+    '<path class="sw" d="M104 12q4 6 0 9q-4-3 0-9z" fill="#ffd447" stroke="#071a3a"/>' +
+    '<g class="hand"><rect x="12" y="58" width="3" height="14" fill="#071a3a"/>' +
+    '<path d="M10 65h-10m4-4l-4 4l4 4" fill="none" stroke="#071a3a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></g>' +
+    '<text x="75" y="70" text-anchor="middle" font-size="10" fill="#617088">往左拉宽</text></svg>';
   var crampBox = null, crampDismissed = false;
   function showCramped(on) {
     if (!on) { if (crampBox) crampBox.remove(); crampBox = null; crampDismissed = false; return; }

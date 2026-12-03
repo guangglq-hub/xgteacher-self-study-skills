@@ -23,9 +23,7 @@
 
 workspace 是孩子的工作空间文件夹（里面有「学习档案/」），用绝对路径。
 """
-import base64
 import contextlib
-import glob
 import hashlib
 import io
 import json
@@ -346,11 +344,8 @@ def resource_html(uri):
         return X.fill_page(tpl)
     if uri == RES_MAP:
         tpl = X.read_text(os.path.join(X.ASSETS_DIR, "map", "map.html"))
-        bg = []
-        for f in sorted(glob.glob(os.path.join(X.ASSETS_DIR, "map", "bg", "scene-*.jpg"))):
-            with open(f, "rb") as fh:
-                bg.append("data:image/jpeg;base64," + base64.b64encode(fh.read()).decode())
-        return X.fill_page(tpl, XG_BOOT="window.XG_BG = " + json.dumps(bg) + ";")
+        # 背景图随页面给（window.XG_BG），地图数据由 xg_page_data 给
+        return X.fill_page(tpl, XG_BOOT="window.XG_BG = " + json.dumps(X.map_backgrounds()) + ";")
     return None
 
 

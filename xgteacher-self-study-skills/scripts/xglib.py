@@ -3,6 +3,7 @@
 只用 Python 标准库。图谱在技能包的 data/kgraph/ 下；孩子的学习档案在当前工作空间的「学习档案/」下。
 """
 import json
+import glob
 import os
 import re
 import sys
@@ -527,3 +528,13 @@ def diag_log(kind, line):
 
 def now_iso():
     return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def map_backgrounds():
+    """学习台地图的背景图（彩色手绘插画，tools/gen_backgrounds.sh 生成），按场景顺序给 data URI；没有就空列表（页面画线稿）。"""
+    import base64
+    out = []
+    for f in sorted(glob.glob(os.path.join(ASSETS_DIR, "map", "bg", "scene-*.jpg"))):
+        with open(f, "rb") as fh:
+            out.append("data:image/jpeg;base64," + base64.b64encode(fh.read()).decode())
+    return out

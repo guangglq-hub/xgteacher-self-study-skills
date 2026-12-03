@@ -1,4 +1,4 @@
-// 和外面打交道：host.js 提供的 window.XGHost（右侧面板通信、诊断日志），剪贴板，背景图能不能加载。
+// 和外面打交道：host.js 提供的 window.XGHost（右侧面板通信、诊断日志），剪贴板，地图背景图能不能加载。
 import { reactive } from "vue";
 
 // fill_page 会把这个占位符换成小高老师头像（data URI）；整页只出现这一次
@@ -50,16 +50,18 @@ export async function sendOrCopy(inPanel, text, labels) {
   return { label: ok ? labels.copied : labels.copyFailed, done: ok };
 }
 
-// 场景背景图：先试着加载，加载得了才铺上（加载不了用 SVG 画的山坡）
-export const imgOk = reactive({});
+// 地图背景图（tools/gen_backgrounds.sh 生成的彩色手绘插画）：网页文件里在 XG.bg，右侧面板里随页面给（window.XG_BG）。
+// 先试着加载、拿到宽高比，加载得了才铺；加载不了就用页面里画的线稿
+export const bgInfo = reactive({});   // src → { ok, ratio }
 export function sceneImg(XG, i) {
-  return ((XG && XG.bg) || window.XG_BG || [])[i % 10] || "";
+  const list = (XG && XG.bg && XG.bg.length ? XG.bg : window.XG_BG) || [];
+  return list.length ? list[i % list.length] || "" : "";
 }
 export function probeImg(src) {
-  if (!src || src in imgOk) return;
-  imgOk[src] = null;
+  if (!src || src in bgInfo) return;
+  bgInfo[src] = { ok: null, ratio: 16 / 9 };
   const im = new Image();
-  im.onload = () => { imgOk[src] = true; };
-  im.onerror = () => { imgOk[src] = false; };
+  im.onload = () => { bgInfo[src] = { ok: true, ratio: im.naturalWidth / im.naturalHeight || 16 / 9 }; };
+  im.onerror = () => { bgInfo[src] = { ok: false, ratio: 16 / 9 }; };
   im.src = src;
 }

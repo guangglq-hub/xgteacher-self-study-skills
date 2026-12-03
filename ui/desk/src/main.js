@@ -1,6 +1,6 @@
 // 学习台入口。地图数据两种来路：
 // 1. 网页文件（scripts/learner.py map）：数据打包在页面里，window.XG；
-// 2. Agent 右侧面板（scripts/mcp_server.py）：通过 window.XGHost 向技能的 MCP 服务要，背景图随页面模板给（window.XG_BG），
+// 2. Agent 右侧面板（scripts/mcp_server.py）：通过 window.XGHost 向技能的 MCP 服务要，
 //    之后轮询学习台：AI 推来的练习盖在地图上做，进度变了地图自己刷新。
 import { createApp, markRaw, shallowReactive } from "vue";
 import App from "./App.vue";

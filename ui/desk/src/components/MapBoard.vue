@@ -2,8 +2,8 @@
 // 单元地图：一个单元一张图，单元里所有知识点都在上面；关卡多就在地图里上下滚
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { CN } from "../core.js";
-import { LOGO, imgOk, probeImg, sceneImg, sendOrCopy } from "../bridge.js";
-import { renderUnitMap, scene } from "../mapRender.js";
+import { LOGO, bgInfo, probeImg, sceneImg, sendOrCopy } from "../bridge.js";
+import { C, renderUnitMap } from "../mapRender.js";
 
 const props = defineProps({ core: Object, view: Object });
 const emit = defineEmits(["select", "jump", "blank", "drawn"]);
@@ -14,17 +14,25 @@ const size = ref({ w: 900, h: 520 });
 const book = computed(() => props.core.DATA[props.view.book]);
 const ci = computed(() => book.value.chapters.findIndex((c) => c.id === props.view.chapter));
 const ch = computed(() => book.value.chapters[ci.value]);
-const bg = computed(() => sceneImg(props.core.XG, ci.value));
-const hasImg = computed(() => { probeImg(bg.value); return imgOk[bg.value] === true; });
+// 这一章的背景图：加载得了才用（拿到宽高比），否则画线稿
+const bg = computed(() => {
+  const src = sceneImg(props.core.XG, Math.max(0, ci.value));
+  probeImg(src);
+  const info = bgInfo[src];
+  return info && info.ok ? { src, ratio: info.ratio } : null;
+});
 const tu = computed(() => (ch.value ? props.core.tally(ch.value.stages) : { done: 0, total: 0 }));
 
 const map = computed(() => {
   if (!ch.value || !ch.value.stages.length) return null;
   return renderUnitMap({
     core: props.core, ch: ch.value, bookId: props.view.book, sel: props.view.sel,
-    boxW: size.value.w, boxH: size.value.h - 64, sceneIndex: ci.value, hasImg: hasImg.value,
+    boxW: size.value.w, boxH: size.value.h - titleH(), sceneIndex: ci.value, bg: bg.value,
   });
 });
+
+// 地图上面标题栏的高度（和 desk.css 一致：竖屏 54，其余 60）
+const titleH = () => (document.documentElement.getAttribute("data-shape") === "tall" ? 54 : 60);
 
 // 地图是一行：关卡多就在地图里左右滑
 let scrolledTo = "";
@@ -105,27 +113,26 @@ async function learnUnit() {
 }
 
 const legend = [
-  ["#f2b33d", "#a86d06", "已完成"], ["#f7d88c", "#c99a2e", "默认已会"], ["#6c5ce7", "#3d32a8", "正在学"],
-  ["#fff", "#6c5ce7", "可以挑战"], ["#cbc6bc", "#8d887e", "还没解锁"],
+  [C.yellow, C.navy, "已完成"], ["#fff1b8", C.navy, "默认已会"], [C.navy, C.navy, "正在学"],
+  [C.white, C.navy, "可以挑战"], [C.paperDeep, C.line, "还没解锁"],
 ];
 defineExpose({ box, inner });
 </script>
 
 <template>
-  <div ref="box" class="mapbox" :class="{ scroll: map && map.scroll }"
-       :style="{ backgroundColor: scene(Math.max(0, ci)).bg, backgroundImage: hasImg ? `url(&quot;${bg}&quot;)` : 'none' }"
-       @click="onClick" @keydown="onKey">
+  <div ref="box" class="mapbox" :class="{ scroll: map && map.scroll }" @click="onClick" @keydown="onKey">
     <div v-if="!map" class="empty">这个单元还没有关卡</div>
     <template v-else>
       <div ref="inner" class="map-inner" @scroll.passive="emit('drawn')" v-html="map.svg"></div>
       <div class="map-title">
-        <small>第{{ CN[ch.order - 1] }}单元</small><b>{{ ch.name }}</b><span>{{ tu.done }} / {{ tu.total }} 关</span>
+        <span class="kicker">第{{ CN[ch.order - 1] }}单元</span><b>{{ ch.name }}</b>
+        <span class="count"><em>{{ tu.done }}</em> / {{ tu.total }} 关</span>
         <button v-if="tu.done < tu.total" class="unit-go" :class="{ done: unitBtn.done }" type="button" :disabled="unitBtn.busy" @click="learnUnit">
           {{ unitBtn.label || (core.inPanel ? "学这个单元" : "复制：学这个单元") }}
         </button>
       </div>
       <div class="legend">
-        <span v-for="l in legend" :key="l[2]"><svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" :fill="l[0]" :stroke="l[1]" stroke-width="2"/></svg>{{ l[2] }}</span>
+        <span v-for="l in legend" :key="l[2]"><svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" :fill="l[0]" :stroke="l[1]" stroke-width="1.5"/></svg>{{ l[2] }}</span>
         <span>星星：讲过 · 练习通过 · 举一反三通过</span>
       </div>
       <div class="brand-foot"><img :src="LOGO" alt="">小高老师 · AI 自学 skill<span class="ver">{{ core.XG.version ? "v" + core.XG.version : "" }}</span></div>
