@@ -160,6 +160,28 @@ button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 .panel .diag { margin-top: 16px; font-size: 11px; color: var(--muted); text-align: center; }
 .panel .diag button { border: 0; background: none; color: inherit; text-decoration: underline; font: inherit; cursor: pointer; padding: 0; }
 
+/* ---------- 得星动效：大星星在屏幕中间放大、闪一闪，飞到那一关的星星上 ---------- */
+.starfly { position: fixed; inset: 0; z-index: 120; pointer-events: none; display: none; }
+.starfly.on { display: block; }
+.sf-dim { position: absolute; inset: 0; background: rgba(7,26,58,.28); opacity: 0; transition: opacity .25s; }
+.starfly.burst .sf-dim { opacity: 1; }
+.sf-star { position: absolute; width: 120px; height: 120px; filter: drop-shadow(0 6px 18px rgba(255,212,71,.55)); will-change: transform; }
+.sf-sparks { position: absolute; left: 50%; top: 42%; width: 0; height: 0; }
+.sf-sparks i { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; background: var(--yellow); border: 1px solid var(--navy);
+               transform: rotate(var(--a)) translateY(0) rotate(45deg) scale(0); opacity: 0; }
+.starfly.burst .sf-sparks i { animation: spark .9s ease-out forwards; }
+.starfly.burst .sf-sparks i:nth-child(even) { animation-delay: .12s; width: 7px; height: 7px; }
+@keyframes spark { 0% { transform: rotate(var(--a)) translateY(0) rotate(45deg) scale(0); opacity: 0; }
+                   30% { opacity: 1; }
+                   100% { transform: rotate(var(--a)) translateY(-110px) rotate(45deg) scale(1); opacity: 0; } }
+.sf-label { position: absolute; left: 50%; top: calc(42% + 78px); transform: translateX(-50%); white-space: nowrap; background: var(--navy); color: var(--yellow);
+            font-size: 15px; font-weight: 700; padding: 6px 14px; opacity: 0; transition: opacity .2s; }
+.starfly.burst .sf-label { opacity: 1; }
+.st.lit { transform-box: fill-box; transform-origin: center; animation: starLand .5s cubic-bezier(.2,.9,.3,1.4); }
+@keyframes starLand { 0% { transform: scale(2.2); } 100% { transform: scale(1); } }
+.stage.earned .ring { animation: earned 1.5s ease-out; }
+@keyframes earned { 0%, 100% { filter: none; } 30% { filter: drop-shadow(0 0 10px #ffd447) drop-shadow(0 0 4px #ffd447); } }
+
 /* ---------- 做题遮罩 ---------- */
 .desk-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(7,26,58,.55); display: flex; align-items: stretch; justify-content: center; padding: 10px; }
 .desk-overlay[hidden] { display: none; }

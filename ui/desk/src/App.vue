@@ -1,17 +1,20 @@
 <script setup>
 // 学习台：顶栏（品牌 + 这一册进度）+ 册和章（连成一块）+ 单元地图；点关卡，详情浮在地图上；AI 推来的练习盖在地图上做
-import { computed, reactive, ref, watch } from "vue";
-import { bookOf, makeCore } from "./core.js";
+import { computed, nextTick, reactive, ref, shallowRef, watch } from "vue";
+import { bookOf, makeCore, starCount } from "./core.js";
+import StarFly from "./components/StarFly.vue";
 import DetailPop from "./components/DetailPop.vue";
 import MapBoard from "./components/MapBoard.vue";
 import TopBar from "./components/TopBar.vue";
 import BookNav from "./components/BookNav.vue";
 
 const props = defineProps({ boot: Object });   // main.js 里的启动状态：{ status, message, xg, inPanel, desk }
-const core = computed(() => makeCore(props.boot.xg, props.boot.inPanel));
+// 页面上显示的数据：新进度到了先播得星动效，星星落下以后才换上（不是一刷新就突然有了）
+const shown = shallowRef(props.boot.xg);
+const core = computed(() => makeCore(shown.value, props.boot.inPanel));
 
 const view = reactive({ book: null, chapter: null, sel: null });
-const mainEl = ref(null), detail = ref(null);
+const mainEl = ref(null), detail = ref(null), board = ref(null), fly = ref(null);
 const toast = ref("");
 
 function openBook(id) {
@@ -39,6 +42,50 @@ function jumpTo(chId, stageId, bookName) {
   }
   view.book = b; view.chapter = chId; view.sel = stageId || null;
 }
+// ---------- 得星动效 ----------
+const STAR_TEXT = ["讲过了 · 第 1 颗星", "练习通过 · 第 2 颗星", "举一反三通过 · 点亮这一关！"];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const calm = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let playing = false, queued = null;
+watch(() => props.boot.xg, (next) => {
+  if (!next) return;
+  if (!shown.value) { shown.value = next; return; }
+  if (playing) { queued = next; return; }
+  celebrate(next);
+});
+async function celebrate(next) {
+  const old = core.value, nc = makeCore(next, props.boot.inPanel), gains = [];
+  for (const id of Object.keys(nc.P.items || {})) {
+    const a = starCount(old.state(id)), b = starCount(nc.state(id));
+    if (b > a && nc.state(id) !== "default" && nc.findStage(id) && old.findStage(id)) gains.push({ id, from: a, to: b });
+  }
+  if (!gains.length || calm() || !board.value || !fly.value) { shown.value = next; return; }
+  playing = true;
+  try {
+    for (const g of gains.slice(0, 3)) {
+      const hit = old.findStage(g.id), bookId = bookOf(hit.ch.id);
+      if (view.book !== bookId || view.chapter !== hit.ch.id) {   // 先切到那一关所在的单元
+        view.book = bookId; view.chapter = hit.ch.id; view.sel = null;
+        await nextTick(); await sleep(380);
+      }
+      await board.value.reveal(g.id);                               // 把那一关滑到中间
+      for (let k = g.from; k < g.to; k++) {
+        await fly.value.play({ to: board.value.starRect(g.id, k), text: STAR_TEXT[k], first: k === g.from });
+        board.value.lightStar(g.id, k);
+        await sleep(160);
+      }
+    }
+  } catch (e) { /* 动效出错也不能卡住：直接换上新进度 */ }
+  shown.value = next;
+  await nextTick();
+  gains.forEach((g) => {
+    const el = document.querySelector('.stage[data-id="' + CSS.escape(g.id) + '"]');
+    if (el) { el.classList.add("earned"); setTimeout(() => el.classList.remove("earned"), 1600); }
+  });
+  playing = false;
+  if (queued) { const q = queued; queued = null; celebrate(q); }
+}
+
 function onKey(e) { if (e.key === "Escape" && view.sel) view.sel = null; }
 </script>
 
@@ -50,12 +97,14 @@ function onKey(e) { if (e.key === "Escape" && view.sel) view.sel = null; }
     <TopBar :core="core" :view="view" />
     <BookNav :core="core" :view="view" @pick-book="openBook" @pick-chapter="pickChapter" />
     <div ref="mainEl" class="main">
-      <MapBoard :core="core" :view="view" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
+      <MapBoard ref="board" :core="core" :view="view" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
       <DetailPop ref="detail" :core="core" :view="view" :main-el="mainEl" @jump="jumpTo" @close="view.sel = null" />
       <button v-if="boot.desk && boot.desk.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">{{ boot.desk.state.chip }}</button>
       <div v-if="toast" class="map-toast">{{ toast }}</div>
     </div>
   </div>
+
+  <StarFly ref="fly" />
 
   <!-- 做题遮罩：题目盖在地图上做，不开新页面。没做完先回地图时 iframe 留着，回来接着做 -->
   <div v-if="boot.desk" class="desk-overlay" :hidden="!boot.desk.state.open">

@@ -42,7 +42,7 @@ python3 <skill>/scripts/learner.py status
 | 消息是从闯关地图复制来的（以【xgteacher 自学闯关】开头，带"知识点编号"和"阶段"） | 直接进学习循环：阶段 explain → [learn/explain.md](learn/explain.md)；practice → [learn/practice.md](learn/practice.md)；transfer → [learn/transfer.md](learn/transfer.md) |
 | 带了做错的题（图片或文字），或说"错题""这题错了""补差" | [routes/remedy.md](routes/remedy.md) |
 | 带了一道题，想弄透、要多种解法、"这题怎么想" | [routes/deep-dive.md](routes/deep-dive.md) |
-| 消息是"我做完练习了……（练习编号 p…，学习记录已经自动保存）"（右侧练习页自动发来的） | 回到刚才那一步，用 `practice.py review <练习编号>` 读取记录（[learn/practice.md](learn/practice.md) 第 4 步） |
+| 消息是"我做完练习了……（练习编号 p…）"，带着"学习记录：XGR1.…"（右侧练习页自动发来的） | 回到刚才那一步，用 `practice.py result "XGR1.…"` 存档并读取记录（只写了"学习记录已经自动保存"、不带 XGR1 的老消息用 `practice.py review <练习编号>`）（[learn/practice.md](learn/practice.md) 第 4 步） |
 | 粘贴了一段以 `XGR1.` 开头的学习记录，或说"我做完了"、给了结果码 XG-… | 回到刚才那一步，用 `practice.py result` 读取记录（[learn/practice.md](learn/practice.md) 第 4 步） |
 | 说"继续""接着学""今天学什么" | `status` 里的 `current`（正在学的）优先；没有就看 `next`，按 [routes/plan.md](routes/plan.md) 的"日常接续" |
 | 说"看地图""地图在哪""刷新地图" | 有 `xg_open_map` 工具：学习台已经开着就告诉孩子看右边（地图会自己刷新），没开着才用它打开；没有就 `learner.py map`，把输出的地图路径告诉孩子 |
@@ -73,7 +73,7 @@ python3 <skill>/scripts/learner.py status
 - **你的工具里有 `xg_open_practice`、`xg_open_map`**（说明右侧互动面板接好了）：右侧是孩子的**学习台**——一个常驻页面，闯关地图、关卡详情（点哪关就浮在哪）、做题都在这一个页面里，不开新页面、新标签：
   - 一个任务里先用 `xg_open_map` 打开学习台一次（`workspace` 填孩子工作空间的绝对路径），之后不要反复打开。
   - 出题：`practice.py build` 生成后，用 `xg_open_practice`（参数用 build 输出里的 `panel.args`）把题**推到学习台**，题目会以遮罩盖在地图上弹出。结果里 `deskOpen` 是 false（学习台没开着）就调一次 `xg_open_map`，题目会自动弹出，不用再推一次。
-  - 孩子做完，学习台自动存好记录并发来"我做完练习了……（练习编号 p…）"，你用 `practice.py review <练习编号>` 读评价。**不用再让孩子复制粘贴。**
+  - 孩子做完，学习台自动发来"我做完练习了……（练习编号 p…）"和"学习记录：XGR1.…"，你用 `practice.py result "XGR1.…"` 存档、读评价。**不用再让孩子复制粘贴。**
   - 你用 `learner.py set` 记了新状态后，学习台上的地图会自己刷新，不用重新打开。
   - 孩子从地图发来的话里写着"练习请用 xg_open_practice 在右侧面板打开"时，一定这样推到学习台，不要只给网页路径。
 - **工具结果里有 `stalePage: true`**：右边是 WorkBuddy 内存里的旧页面，推过去的题它不会弹。把 `tellParent` 告诉家长，这次用网页文件，不要再调 `xg_open_map`（[routes/update.md](routes/update.md) 第 5 步）。

@@ -323,13 +323,7 @@ def call_tool(name, args):
         practice_spec(lr, rec.get("session"))   # 只收这个学习档案里出过的练习
         with captured():
             out = P.save_trace(lr, rec)
-        ev = out["evaluation"]
-        st = desk_state(lr)
-        if (st.get("pending") or {}).get("session") == rec.get("session"):   # 做完了：学习台不再弹这套
-            st["pending"] = None
-            st.setdefault("done", []).append(rec.get("session"))
-            st["done"] = st["done"][-50:]
-            save_desk(lr, st)
+        ev = out["evaluation"]   # save_trace 已经把这套从学习台的待做里去掉了
         return text_result(f"学习记录已保存：{os.path.relpath(out['saved'], ws)}",
                            {"saved": os.path.relpath(out["saved"], ws), "passed": ev.get("passed"),
                             "firstTryRate": ev.get("firstTryRate"), "finalRate": ev.get("finalRate")})

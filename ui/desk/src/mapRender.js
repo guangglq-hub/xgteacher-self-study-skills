@@ -204,7 +204,7 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
       if (st === "default") g += '<rect x="' + (p.x + 16) + '" y="' + (p.y - 42) + '" width="36" height="17" fill="' + C.white + '" stroke="' + C.navy + '"/>' +
         '<text x="' + (p.x + 34) + '" y="' + (p.y - 29.5) + '" font-size="11" text-anchor="middle" fill="' + C.navy + '">默认</text>';
       const n = starCount(st);
-      for (let k = 0; k < 3; k++) g += '<g fill="' + (k < n ? C.yellow : C.paperDeep) + '" stroke="' + (k < n ? C.navy : C.line) + '" stroke-width="1.4">' + use("i-star", p.x - 27 + k * 19, p.y + 37, 16, 16) + "</g>";
+      for (let k = 0; k < 3; k++) g += '<g class="st" data-k="' + k + '" fill="' + (k < n ? C.yellow : C.paperDeep) + '" stroke="' + (k < n ? C.navy : C.line) + '" stroke-width="1.4">' + use("i-star", p.x - 27 + k * 19, p.y + 37, 16, 16) + "</g>";
       const lines = splitName(s.name), bw = Math.max(...lines.map((l) => l.length)) * 14.5 + 20, by = p.y + 57;
       g += '<rect class="label" x="' + (p.x - bw / 2) + '" y="' + by + '" width="' + bw + '" height="' + (lines.length * 19 + 8) + '" fill="' + C.white + '" stroke="' + C.navy + '" stroke-opacity=".35"/>';
       lines.forEach((l, li) => {

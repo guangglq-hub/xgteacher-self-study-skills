@@ -173,6 +173,27 @@ def typeable(ch):
         or ("\uff01" <= ch <= "\uff5e")
 
 
+# 方向、收支这类相反的量：哪个记正是「约定」，题里没说的话，孩子反过来约定也是对的
+OPPOSITES = [("东", "西"), ("南", "北"), ("收入", "支出"), ("上升", "下降"), ("前进", "后退"), ("存入", "取出"),
+             ("盈利", "亏损"), ("增加", "减少"), ("运进", "运出"), ("买入", "卖出"), ("向上", "向下"), ("向左", "向右")]
+CONVENTION = re.compile(r"规定|约定|记作|记为|表示为|为正|为负|是正|是负")
+
+
+def convention_missing(it):
+    """题里同时出现一对相反的量、又要用正负数表示，但题干没说哪个记正。返回那一对（没问题返回 None）。"""
+    texts = [str(it.get("q", ""))] + [str(o) for o in it.get("options") or []] + \
+            [str(x) for p in it.get("pairs") or [] for x in (p if isinstance(p, list) else [p])]
+    allt = " ".join(texts)
+    if not re.search(r"[+＋\-−－]\s*\d|正数|负数|正负", allt) or CONVENTION.search(str(it.get("q", ""))):
+        return None
+    if it.get("type") == "match" and it.get("swap"):
+        return None
+    for a, b in OPPOSITES:
+        if a in allt and b in allt:
+            return a, b
+    return None
+
+
 def check_items(spec):
     errors, warnings = [], []
     for k, it in enumerate(spec.get("items") or [], 1):
@@ -218,6 +239,12 @@ def check_items(spec):
                 bad = "".join(sorted({c for a in answers for c in a if not typeable(c)}))
                 errors.append(f"{where}：答案里的「{bad}」孩子在键盘和算式键盘上都打不出来。改成选择题，或者再给一种能打出来的写法"
                               "（平方写 ² 或 ^2 都行，练习页有算式键盘）")
+        pair = convention_missing(it)
+        if pair:
+            fix = ("连线题也可以加 \"swap\": [[\"" + "\", \"".join(str(p[0]) for p in (it.get("pairs") or []) if pair[0] in str(p[0]) or pair[1] in str(p[0])) + "\"]]，"
+                   "孩子整组反过来连也算对" if it.get("type") == "match" else "或者把题改成先给出一个的记法、再问另一个")
+            errors.append(f"{where}：题里有「{pair[0]} / {pair[1]}」这类相反的量，但没说哪个记正——反过来约定也是对的，"
+                          f"孩子会被判错。在题干里写清约定（例如「规定向{pair[0]}为正」），{fix}")
         if it.get("type") in ("choice", "multi"):
             opts = [norm(o) for o in it.get("options") or []]
             if q and any(o and len(o) >= 3 and o in norm(q) for o in opts):

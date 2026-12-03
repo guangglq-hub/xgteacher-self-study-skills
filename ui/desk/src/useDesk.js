@@ -11,7 +11,7 @@ export function useDesk(H, a, onProgress) {
     closeDone: false,
     chip: "",             // 没做完先回地图时，地图上「接着做」的按钮
   });
-  let pending = null, loaded = null, version = null, busy = false;
+  let pending = null, loaded = null, version = null;
   const finished = {};
 
   function show() { desk.open = true; desk.chip = ""; }
@@ -47,20 +47,21 @@ export function useDesk(H, a, onProgress) {
     H.callTool("xg_page_data", { kind: "map", workspace: a.workspace, subject: a.subject, page: PAGE_VERSION }, 30000, true)
       .then((res) => onProgress(res.structuredContent.data), () => { /* 下次轮询再试 */ });
   }
+  // 轮询：AI 正在回复时 WorkBuddy 秒回；AI 没在回复时它要家长确认右侧页面的工具调用（确认框显示不出来，会一直挂着），
+  // 所以没回音就放慢到 20 秒一次，别每 2.5 秒堆一个确认请求；一有回音就恢复。
+  const FAST = 2500, SLOW = 20000;
   function poll() {
-    if (busy) return;
-    busy = true;
-    H.callTool("xg_desk_poll", { workspace: a.workspace, page: PAGE_VERSION }, 10000, true).then((res) => {
+    H.callTool("xg_desk_poll", { workspace: a.workspace, page: PAGE_VERSION }, 8000, true).then((res) => {
       const s = res.structuredContent || {};
       pending = s.pending || null;
       if (version !== null && s.progressVersion !== version) refreshMap();
       version = s.progressVersion;
       // 新推来的一套（不是正在做、也没做完的）：直接盖上来
       if (pending && !finished[pending.session] && loaded !== pending.session) open(pending);
-    }, () => { /* 面板可能刚好在忙，下次再问 */ }).then(() => { busy = false; });
+      return FAST;
+    }, () => SLOW).then((next) => { setTimeout(poll, next); });
   }
   poll();
-  setInterval(poll, 2500);
 
   return { desk, hide, resume };
 }

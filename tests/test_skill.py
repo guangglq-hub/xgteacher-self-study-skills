@@ -397,6 +397,19 @@ class ItemCheck(unittest.TestCase):
     def errs(self, *items):
         return self.ic.check_items({"items": list(items)})
 
+    def test_sign_convention_must_be_stated(self):
+        # 实测：「向东 8 米 / 向西 8 米」连 +8 / −8，题里没说哪个记正，孩子反过来连被判错
+        it = {"type": "match", "q": "相反意义的量要一个记正、一个记负，把每个量和它的记法连起来",
+              "pairs": [["零上 5℃", "+5"], ["零下 5℃", "−5"], ["向东 8 米", "+8"], ["向西 8 米", "−8"]], "hint": "h", "explain": "e"}
+        errs = self.errs(it)[0]
+        self.assertTrue(any("东 / 西" in e and "swap" in e for e in errs), errs)
+        self.assertEqual(self.errs(dict(it, swap=[["向东 8 米", "向西 8 米"]]))[0], [])     # 允许整组反过来连
+        self.assertEqual(self.errs(dict(it, q="规定向东为正，把每个量和它的记法连起来"))[0], [])  # 题干写清约定
+        self.assertEqual(self.errs({"type": "fill", "q": "向东走 5 米记作 +5 米，向西走 3 米记作多少米？", "answer": "-3",
+                                    "hint": "h", "explain": "e"})[0], [])
+        self.assertEqual(self.errs({"type": "choice", "q": "小明向东走 5 步又向西走 2 步，一共走了几步？", "options": ["7", "3"],
+                                    "answer": 0, "hint": "h", "explain": "e"})[0], [])      # 没用正负数，不管
+
     def test_caption_matches_visuals_js(self):
         c = self.ic.caption
         self.assertEqual(c({"type": "groups", "groups": 4, "each": 2, "mode": "add", "showAnswer": False}), "2 + 2 + 2 + 2 = ?")
@@ -769,6 +782,17 @@ class Panel(unittest.TestCase):
         poll = self.call("xg_desk_poll", workspace=self.home)["structuredContent"]
         self.assertIsNone(poll["pending"])                                      # 做完就不再弹
         self.assertGreater(poll["progressVersion"], v0)                         # 记录存了：学习台会刷新
+
+    def test_message_with_record_clears_the_desk(self):
+        # 1.4.1 起页面做完直接把 XGR 记录放进消息（不再调 xg_save_practice），AI 用 practice.py result 存档，学习台也要不再弹这套
+        import base64
+        self.call("xg_open_practice", workspace=self.home, session=self.session)
+        self.assertEqual(self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["pending"]["session"], self.session)
+        trace = fake_trace(self.session, "practice", SPEC["node"], [(SPEC["node"], True)] * len(SPEC["items"]))
+        msg = "我做完练习了：「x」（练习编号 " + self.session + "）\n学习记录：XGR0." + base64.urlsafe_b64encode(json.dumps(trace).encode()).decode().rstrip("=")
+        out = run("practice.py", "result", msg, home=self.home)[1]
+        self.assertTrue(out["evaluation"]["passed"])
+        self.assertIsNone(self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["pending"])
 
     def test_open_load_save_review(self):
         r = self.call("xg_open_practice", workspace=self.home, session=self.session)

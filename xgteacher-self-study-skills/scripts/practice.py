@@ -65,6 +65,11 @@ def validate(spec):
             pairs = it.get("pairs") or []
             if not 2 <= len(pairs) <= 6 or any(len(p) != 2 for p in pairs):
                 errs.append(f"{where}：pairs 需要 2–6 对 [左, 右]")
+            lefts = [str(p[0]) for p in pairs if len(p) == 2]
+            for g in it.get("swap") or []:
+                ks = [x if isinstance(x, int) else (lefts.index(str(x)) if str(x) in lefts else -1) for x in (g if isinstance(g, list) else [g])]
+                if len(ks) < 2 or any(not 0 <= k < len(pairs) for k in ks):
+                    errs.append(f"{where}：swap 每组至少 2 项，写 pairs 的序号（从 0 开始）或左边的原文")
         elif t == "order" and not 2 <= len(it.get("items") or []) <= 7:
             errs.append(f"{where}：items 需要 2–7 项（按正确顺序写）")
         if spec.get("step") == "diagnose" and not it.get("node"):
@@ -357,11 +362,23 @@ def save_trace(lr, trace):
         if rel not in ev:
             ev.append(rel)
             lr.save()
+    clear_desk_pending(lr, session)
     ev = evaluate(trace, find_spec(lr, session))
     out = {"ok": True, "saved": dest, "evaluation": ev}
     if step == "diagnose" and first and lr.exists:
         out["diagnosisApplied"] = apply_diagnosis_from(lr, ev)
     return out
+
+
+def clear_desk_pending(lr, session):
+    """这套练习做完了：学习台不再弹它（学习台的待做练习记在 学习档案/.xg-desk.json，mcp_server.py 写）。"""
+    path = os.path.join(lr.dir, ".xg-desk.json")
+    st = X.load_json(path)
+    if not st or (st.get("pending") or {}).get("session") != session:
+        return
+    st["pending"] = None
+    st["done"] = (st.get("done") or [])[-49:] + [session]
+    X.save_json(path, st)
 
 
 def apply_diagnosis_from(lr, ev):

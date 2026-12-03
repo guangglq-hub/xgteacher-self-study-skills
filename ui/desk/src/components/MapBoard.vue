@@ -116,7 +116,26 @@ const legend = [
   [C.yellow, C.navy, "已完成"], ["#fff1b8", C.navy, "默认已会"], [C.navy, C.navy, "正在学"],
   [C.white, C.navy, "可以挑战"], [C.paperDeep, C.line, "还没解锁"],
 ];
-defineExpose({ box, inner });
+// 得星动效用：把某一关滑到地图中间；拿第 k 颗星在屏幕上的位置；星星落下时点亮它
+function reveal(id) {
+  const el = inner.value, node = el && el.querySelector('.stage[data-id="' + CSS.escape(id) + '"]');
+  if (!el || !node) return Promise.resolve(false);
+  const r = node.getBoundingClientRect(), b = el.getBoundingClientRect();
+  const left = el.scrollLeft + r.left + r.width / 2 - b.left - el.clientWidth / 2;
+  if (Math.abs(left - el.scrollLeft) > 4) el.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+  return new Promise((ok) => setTimeout(() => ok(true), 420));
+}
+function starEl(id, k) {
+  return inner.value && inner.value.querySelector('.stage[data-id="' + CSS.escape(id) + '"] .st[data-k="' + k + '"]');
+}
+function starRect(id, k) { const e = starEl(id, k); return e ? e.getBoundingClientRect() : null; }
+function lightStar(id, k) {
+  const e = starEl(id, k);
+  if (!e) return;
+  e.setAttribute("fill", C.yellow); e.setAttribute("stroke", C.navy);
+  e.classList.add("lit");
+}
+defineExpose({ box, inner, reveal, starRect, lightStar });
 </script>
 
 <template>
