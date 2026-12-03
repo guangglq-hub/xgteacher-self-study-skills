@@ -1,4 +1,4 @@
-// 单元地图：蛇形棋盘。按先修关系分层排关卡，算出路口和弯路，画成一张 SVG（字符串，页面里 v-html 放进去）。
+// 单元地图：一条从左到右的路。按先修关系分层排关卡，算出路口和弯路，画成一张 SVG（字符串，页面里 v-html 放进去）。
 import { isDone, isDoing, starCount } from "./core.js";
 
 export const SCENES = [
@@ -51,9 +51,9 @@ function splitName(name) {
 
 // COL 是最窄列宽；colW 是实际列宽：屏幕宽时自动拉开，最多到 COL_MAX
 const COL = 190, COL_MAX = 340, FORK = 168, PADL = 170, PADR = 220, TOP = 40, BOTTOM = 70, GAP = 36;
-export const MIN_SCALE = 0.62;   // 再小字就看不清：改成在地图里滚着看
-const NARROW = 620;              // 地图框比这窄（或者竖着）算窄屏：左右滑
-const FOOT = 40;                 // 左右滑时底下留给「小高老师」角标的高度，别盖住关卡名字
+export const MIN_SCALE = 0.62;   // 再小字就看不清：地图框太矮时就按这个比例画，上下也能滚
+const MAX_SCALE = 1.25;          // 关卡少、地图框高时最多放大这么多，免得关卡大得夸张
+const FOOT = 48;                 // 底下留给图例和「小高老师」角标的高度，别盖住关卡名字
 
 function layout(steps, k, colW) {
   const rows = [];
@@ -66,14 +66,6 @@ function layout(steps, k, colW) {
     y += h + GAP;
   });
   return { k, rows, info, W: PADL + k * colW + PADR, H: y - GAP + BOTTOM, colW };
-}
-function bestLayout(steps, boxW, boxH) {
-  let best = null;
-  for (let k = 1; k <= steps.length; k++) {
-    const L = layout(steps, k, COL), s = Math.min(boxW / L.W, boxH / L.H);
-    if (!best || s > best.s + 0.001) { best = L; best.s = s; }
-  }
-  return best;
 }
 function curve(a, da, b, db) {
   const d = Math.max(36, Math.hypot(b.x - a.x, b.y - a.y) * 0.42);
@@ -89,30 +81,20 @@ function bez(a, da, b, db, t) {
 
 /**
  * 画一个单元的地图。
- * @returns {{svg: string, W: number, H: number, scale: number, scroll: boolean, dir: "x"|"y"|null}}
- *   scroll：关卡太多、缩到字看不清，在地图区域里滚着看（页面本身仍是一屏）；dir：窄屏左右滑 x，宽屏上下滚 y
+ * @returns {{svg: string, W: number, H: number, scale: number, scroll: boolean}}
+ *   一行排开；scroll：比地图框宽（或框太矮），在地图区域里左右滑着看（页面本身仍是一屏）
  */
 export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, hasImg }) {
   const sc = scene(sceneIndex);
   const steps = buildSteps(ch);
-  let L = bestLayout(steps, boxW, boxH);
-  if (boxW / L.W > boxH / L.H) {           // 高度先顶满、宽度还有富余：把列拉宽
-    const colW = Math.max(COL, Math.min(COL_MAX, (boxW * L.H / boxH - PADL - PADR) / L.k));
-    L = layout(steps, L.k, colW); L.s = Math.min(boxW / L.W, boxH / L.H);
-  }
-  let dir = null;   // 一屏放不下时往哪个方向滚：x 左右滑（窄屏），y 上下滚（宽屏）
-  if (L.s < MIN_SCALE) {
-    if (boxW < NARROW || boxW < boxH) {
-      // 窄屏（手机、竖着的右侧栏）：所有关卡排成一行，高度撑满地图框，左右滑着看
-      L = layout(steps, steps.length, COL);
-      L.s = Math.max(MIN_SCALE, Math.min(1, (boxH - FOOT) / L.H));
-      dir = "x";
-    } else {
-      // 宽屏：按宽度排满，高度往下长，上下滚
-      const kFit = Math.max(1, Math.min(steps.length, Math.floor((boxW / MIN_SCALE - PADL - PADR) / COL)));
-      L = layout(steps, kFit, COL); L.s = Math.min(1, boxW / L.W);
-      dir = "y";
-    }
+  // 不管屏幕多大：所有关卡从左到右排成一行（不拐弯）。高度撑满地图框，宽了就左右滑；
+  // 屏幕宽、关卡少时把列拉开铺满宽度。
+  const S0 = steps.length;
+  let L = layout(steps, S0, COL);
+  L.s = Math.max(MIN_SCALE, Math.min(MAX_SCALE, (boxH - FOOT) / L.H));
+  if (L.W * L.s < boxW) {
+    const colW = Math.min(COL_MAX, (boxW / L.s - PADL - PADR) / S0);
+    if (colW > COL) { L = layout(steps, S0, colW); L.s = Math.max(MIN_SCALE, Math.min(MAX_SCALE, (boxH - FOOT) / L.H)); }
   }
   const { W, H, colW } = L, rnd = seeded(ch.id);
   const { state, unlocked, tally, P } = core;
@@ -246,8 +228,8 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, h
   }
   out.push("</svg>");
 
-  const scroll = dir === "x" ? W * L.s > boxW + 1 : H * L.s > boxH + 1 || L.s < MIN_SCALE;
-  return { svg: out.join(""), W, H, scale: L.s, scroll, dir: scroll ? dir || "y" : null };
+  const scroll = W * L.s > boxW + 1 || H * L.s > boxH - FOOT + 1;
+  return { svg: out.join(""), W, H, scale: L.s, scroll };
 }
 
 // 单元条上的小缩略图
