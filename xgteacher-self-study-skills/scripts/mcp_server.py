@@ -26,6 +26,7 @@ workspace 是孩子的工作空间文件夹（里面有「学习档案/」），
 import base64
 import contextlib
 import glob
+import hashlib
 import io
 import json
 import os
@@ -45,8 +46,21 @@ NAME = "xgteacher"
 UI_EXT = "io.modelcontextprotocol/ui"
 UI_MIME = "text/html;profile=mcp-app"
 VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-RES_PRACTICE = "ui://xgteacher/practice"
-RES_MAP = "ui://xgteacher/map"
+
+
+def page_uri(name, rel):
+    """页面地址带上版本和页面文件的指纹：WorkBuddy 会把同一个地址的页面留在内存里一直用（更新技能后还显示旧页面），
+    地址变了它才会重新拿。"""
+    try:
+        with open(os.path.join(X.ASSETS_DIR, *rel), "rb") as f:
+            mark = hashlib.sha256(f.read()).hexdigest()[:8]
+    except OSError:
+        mark = "0"
+    return f"ui://xgteacher/{name}/{U.read_version().get('version') or '0'}-{mark}"
+
+
+RES_PRACTICE = page_uri("practice", ("practice", "practice.html"))
+RES_MAP = page_uri("map", ("map", "map.html"))
 SESSION_RE = re.compile(r"p\d{12}[0-9a-f]{4}")
 DESK_FILE = ".xg-desk.json"      # 学习档案里：推给学习台的练习、学习台最近一次来问的时间（不放内存，WorkBuddy 可能起好几个服务进程）
 DESK_ALIVE = 15                  # 学习台这么多秒内来问过，就算开着
@@ -284,6 +298,8 @@ def call_tool(name, args):
 
 
 def resource_html(uri):
+    # 老地址（不带版本）也认：WorkBuddy 可能还拿着之前的工具列表
+    uri = {"ui://xgteacher/practice": RES_PRACTICE, "ui://xgteacher/map": RES_MAP}.get(uri, uri)
     if uri == RES_PRACTICE:
         tpl = X.read_text(os.path.join(X.ASSETS_DIR, "practice", "practice.html"))
         return X.fill_page(tpl)

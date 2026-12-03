@@ -630,12 +630,16 @@ class Panel(unittest.TestCase):
         self.p.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         tools = {t["name"]: t for t in self.rpc("tools/list")["result"]["tools"]}
         # 学习台：只有地图（学习台）开页面；练习推到学习台，不再开新页面
-        self.assertEqual(tools["xg_open_map"]["_meta"]["ui"]["resourceUri"], "ui://xgteacher/map")
+        map_uri = tools["xg_open_map"]["_meta"]["ui"]["resourceUri"]
+        # 地址带版本和页面指纹：WorkBuddy 会一直用同一地址留在内存里的旧页面，更新后地址要变
+        self.assertRegex(map_uri, r"^ui://xgteacher/map/\d+\.\d+\.\d+-[0-9a-f]{8}$")
+        listed = [r["uri"] for r in self.rpc("resources/list")["result"]["resources"]]
+        self.assertIn(map_uri, listed)
         self.assertEqual(tools["xg_open_map"]["_meta"]["workbuddy"]["ui"]["launchSurface"], "panel")
         self.assertNotIn("_meta", tools["xg_open_practice"])
         self.assertEqual(tools["xg_desk_poll"]["_meta"]["ui"]["visibility"], ["app"])
         self.assertEqual(tools["xg_save_practice"]["_meta"]["ui"]["visibility"], ["app"])   # AI 看不到
-        for uri in ("ui://xgteacher/practice", "ui://xgteacher/map"):
+        for uri in listed + ["ui://xgteacher/practice", "ui://xgteacher/map"]:   # 老地址也还能读
             c = self.rpc("resources/read", {"uri": uri})["result"]["contents"][0]
             self.assertEqual(c["mimeType"], "text/html;profile=mcp-app")
             html = c["text"]
