@@ -1,4 +1,4 @@
-"""技能版本与更新：查新版本、一句话更新、退回上一版。所有输出都是 JSON。
+"""技能版本与更新：查新版本、一句话更新、退回上一版。结果是 stdout 上的 JSON；apply 的每一步进度打在 stderr 上（「[更新] …」）。
 
     python3 update.py version                 当前版本、更新说明、上次查到的最新版本
     python3 update.py check                   马上联网查一次最新版本
@@ -37,6 +37,16 @@ RETRY_FAILED = 3600           # 上次没查成：1 小时后再试（不等 20 
 FALLBACK_AFTER = 3 * 86400    # 后台一直没查成时，改成当场查（最多等 1.5 秒）
 REMIND_AGAIN = 7 * 86400
 KEEP_OLD_SKILLS = 2
+CONNECT_TIMEOUT = 8           # 连网站：8 秒没响应就报错（沙箱不让联网时别傻等）
+STALL_TIMEOUT = 20            # 下载中途 20 秒没收到数据就报错
+JUST_INSTALLED = 2 * 3600     # 2 小时内刚换过版本：再说「更新」时，提醒家长重开 WorkBuddy（上一次可能中途被打断，没来得及说）
+NET_HINT = ("如果是在 Agent 的沙箱里运行，多半是沙箱不让联网：请允许这条命令联网（或在沙箱外运行）再试一次。"
+            "实在连不上，就请家长从小高老师网站下载新版 zip，用 update.py apply --zip <zip 路径> 更新。")
+
+
+def progress(msg):
+    """apply 的进度：一步一行打在 stderr 上，家长和 AI 都看得到在做什么，不会以为卡死了。"""
+    print(f"[更新] {msg}", file=sys.stderr, flush=True)
 
 
 def skill_dir():
@@ -74,10 +84,21 @@ def check_url(url, base=None):
     return url
 
 
-def fetch(url, timeout, binary=False):
+def fetch(url, timeout, binary=False, report=None):
+    """下载。timeout 是连接和每次读数据的等待上限（不是总时长）；report(已下, 总数) 用来报下载进度。"""
     req = urllib.request.Request(check_url(url), headers={"User-Agent": f"{NAME}/{read_version()['version']}"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        data = r.read()
+        total = int(r.headers.get("Content-Length") or 0)
+        buf, got = bytearray(), 0
+        while True:
+            chunk = r.read(64 * 1024)
+            if not chunk:
+                break
+            buf += chunk
+            got += len(chunk)
+            if report:
+                report(got, total)
+    data = bytes(buf)
     return data if binary else json.loads(data.decode("utf-8"))
 
 
@@ -260,25 +281,41 @@ RESTART_TELL = ("技能文件已经换好了。还差一步：请完全退出 Wo
 
 def cmd_apply(a, lr):
     cur = read_version()
+    t0 = time.time()
     sd = writable_or_fail()
     tmpd = tempfile.mkdtemp(prefix=".xg-new-", dir=os.path.dirname(sd))
     try:
         if a.zip:
             zpath = os.path.abspath(a.zip)
             notes = None
+            progress(f"用本地的技能包：{zpath}")
         else:
+            progress(f"1/6 查小高老师网站上的最新版本（现在是 {cur['version']}）…")
             try:
-                latest = query_latest(10)
+                latest = query_latest(CONNECT_TIMEOUT)
             except SystemExit:
                 raise
             except Exception as e:  # noqa: BLE001
-                X.fail(f"连不上小高老师网站，暂时没法更新：{e}")
+                X.fail(f"连不上小高老师网站（{CONNECT_TIMEOUT} 秒没响应：{e}），没有更新。" + NET_HINT)
             if not newer(latest["version"], cur["version"]) and not a.force:
-                X.emit({"ok": True, "upToDate": True, "version": cur["version"], "say": f"已经是最新版本 {cur['version']}"})
+                X.emit(up_to_date(lr, cur))
                 return
-            data = fetch(check_url(latest["url"], cur["updateUrl"]), 60, binary=True)
+            size = latest.get("size") or 0
+            progress(f"2/6 下载 {latest['version']}（{size / 1048576:.1f} MB）…")
+            shown = [0]
+
+            def report(got, total):
+                pct = int(got * 100 / (total or size or got or 1))
+                if pct // 20 > shown[0]:   # 每 20% 报一次
+                    shown[0] = pct // 20
+                    progress(f"    已下载 {pct}%")
+            try:
+                data = fetch(check_url(latest["url"], cur["updateUrl"]), STALL_TIMEOUT, binary=True, report=report)
+            except Exception as e:  # noqa: BLE001
+                X.fail(f"下载新版本时断了（{e}），没有更新，技能还是 {cur['version']}。" + NET_HINT)
             if not latest.get("sha256") or hashlib.sha256(data).hexdigest() != latest["sha256"]:
                 X.fail("下载的技能包校验不对（可能没下完整），没有更新，请稍后再试")
+            progress("    下载完成，校验通过")
             zpath = os.path.join(tmpd, "new.zip")
             with open(zpath, "wb") as f:
                 f.write(data)
@@ -286,6 +323,7 @@ def cmd_apply(a, lr):
         new = check_package(zpath)
         if not newer(new["version"], cur["version"]) and not a.force:
             X.fail(f"这个包是 {new['version']}，不比现在的 {cur['version']} 新；确实要换，加 --force")
+        progress(f"3/6 解压并检查新版本 {new['version']}…")
         with zipfile.ZipFile(zpath) as z:
             z.extractall(tmpd)
         staged = os.path.join(tmpd, NAME)
@@ -293,21 +331,38 @@ def cmd_apply(a, lr):
                            capture_output=True, text=True, encoding="utf-8")
         if t.returncode != 0:
             X.fail("新版本自检没通过，没有更新：" + (t.stdout + t.stderr)[-300:])
+        progress("4/6 备份学习档案（进度不会丢）…")
         backup = backup_archive(lr, "v" + cur["version"])
         old_dest = os.path.join(backup_root(lr), f"技能旧版-v{cur['version']}-{time.strftime('%Y%m%d-%H%M%S')}")
         os.makedirs(backup_root(lr), exist_ok=True)
+        progress("5/6 换上新版本的技能文件夹…")
         sd = swap_in(staged, old_dest)
     finally:
         shutil.rmtree(tmpd, ignore_errors=True)
     prune_old_skills(lr)
     st = load_state(lr)
     st["installedAt"] = time.time()
+    st["installedVersion"] = new["version"]
     save_state(lr, st)
+    progress("6/6 用新版本重新生成闯关地图…")
+    maps = refresh_maps_with(sd, lr)
+    progress(f"完成：{cur['version']} → {new['version']}，用时 {time.time() - t0:.0f} 秒")
     X.emit({"ok": True, "from": cur["version"], "to": new["version"], "notes": notes or new.get("notes", []),
-            "archiveBackup": backup, "oldSkill": old_dest, "mapsRefreshed": refresh_maps_with(sd, lr),
+            "archiveBackup": backup, "oldSkill": old_dest, "mapsRefreshed": maps,
             "restartWorkBuddy": True, "tellParent": RESTART_TELL,
             "next": "按 routes/update.md 第 3 步：告诉家长更新好了、新版本有什么变化，然后请家长把 tellParent 照做（完全退出 WorkBuddy 再打开），"
                     "重开后新建一个任务继续学习。有问题说「退回上一版」"})
+
+
+def up_to_date(lr, cur):
+    """已经是最新：如果是刚刚（2 小时内）才换上的，多半是上一次更新中途被打断、其实已经换好了——照样提醒家长重开 WorkBuddy。"""
+    out = {"ok": True, "upToDate": True, "version": cur["version"], "say": f"已经是最新版本 {cur['version']}"}
+    st = load_state(lr)
+    if st.get("installedVersion") == cur["version"] and time.time() - st.get("installedAt", 0) < JUST_INSTALLED:
+        out.update({"justInstalled": True, "restartWorkBuddy": True, "tellParent": RESTART_TELL,
+                    "say": f"已经是最新版本 {cur['version']}（刚才那次更新其实已经换好了）",
+                    "next": "告诉家长技能已经是新版；如果更新以后还没有完全退出过 WorkBuddy，请把 tellParent 照做（routes/update.md 第 3 步）"})
+    return out
 
 
 def cmd_rollback(a, lr):

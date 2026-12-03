@@ -410,6 +410,14 @@ class ItemCheck(unittest.TestCase):
         self.assertEqual(self.errs({"type": "choice", "q": "小明向东走 5 步又向西走 2 步，一共走了几步？", "options": ["7", "3"],
                                     "answer": 0, "hint": "h", "explain": "e"})[0], [])      # 没用正负数，不管
 
+    def test_up_then_down_same_percent_is_not_unchanged(self):
+        # 实测：「股票第一天涨 2%、第二天跌 2%，两天不涨不跌」判成对，孩子答错（正确）反被判错
+        q = "一支股票第一天涨了 2%，第二天跌了 2%，两天合起来不涨不跌，记作 0%。"
+        self.assertTrue(any("0.9996" in e for e in self.errs({"type": "truefalse", "q": q, "answer": True, "hint": "h", "explain": "e"})[0]))
+        self.assertEqual(self.errs({"type": "truefalse", "q": q, "answer": False, "hint": "h",
+                                    "explain": "1.02 × 0.98 = 0.9996，不是不变，是少了"})[0], [])
+        self.assertTrue(self.errs({"type": "fill", "q": "先提价 10%，再降价 10%，现价比原价变化了（ ）%", "answer": "0", "hint": "h", "explain": "e"})[0])
+
     def test_caption_matches_visuals_js(self):
         c = self.ic.caption
         self.assertEqual(c({"type": "groups", "groups": 4, "each": 2, "mode": "add", "showAnswer": False}), "2 + 2 + 2 + 2 = ?")
@@ -549,10 +557,28 @@ class Update(unittest.TestCase):
         self.assertEqual(st["skillVersion"], "9.9.9")
         self.assertEqual(st["profile"]["subjects"]["math"]["counts"].get("讲过"), 1)
         self.assertTrue("\"update\":null" in X.read_text(os.path.join(self.ws, "学习档案", "闯关地图-数学.html")))
-        self.assertEqual(self.run_s("update.py", "apply")["upToDate"], True)
+        again = self.run_s("update.py", "apply")
+        self.assertTrue(again["upToDate"] and again["justInstalled"] and "⌘Q" in again["tellParent"])   # 第一遍被打断也不漏「重开」
         r = self.run_s("update.py", "rollback")
         self.assertEqual(r["to"], self.cur)
         self.assertTrue(r["restartWorkBuddy"])
+        self.assertEqual(self.version_installed(), self.cur)
+
+    def test_apply_prints_each_step(self):
+        # 实测：apply 全程不出声，家长以为卡死、中途打断。现在每一步都在 stderr 上打一行进度
+        e = dict(os.environ, XG_MCP_CONFIG=os.path.join(tempfile.gettempdir(), "xg-test-no-such-mcp.json"), XG_LOG_DIR=TEST_LOG_DIR, **self.env)
+        p = subprocess.run([sys.executable, os.path.join(self.scripts, "update.py"), "apply", "--home", self.ws],
+                           capture_output=True, text=True, encoding="utf-8", cwd=self.ws, env=e)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for mark in ("1/6", "2/6", "已下载 100%", "校验通过", "3/6", "4/6", "5/6", "6/6", "完成："):
+            self.assertIn(mark, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["to"], "9.9.9")     # 结果 JSON 还是干净的
+
+    def test_unreachable_site_fails_fast_with_a_hint(self):
+        self.env["XG_UPDATE_URL"] = "file://" + os.path.join(self.site, "nope.json")
+        code, out = self.run_s("update.py", "apply", ok=False)
+        self.assertNotEqual(code, 0)
+        self.assertIn("沙箱", json.dumps(out, ensure_ascii=False))
         self.assertEqual(self.version_installed(), self.cur)
 
     def test_failed_check_is_recorded_and_retried_within_an_hour(self):

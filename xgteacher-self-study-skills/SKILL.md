@@ -49,7 +49,7 @@ python3 <skill>/scripts/learner.py status
 | 说"看地图""地图在哪""刷新地图" | 有 `xg_open_map` 工具：学习台已经开着就告诉孩子看右边（地图会自己刷新），没开着才用它打开；没有就 `learner.py map`，把输出的地图路径告诉孩子 |
 | 家长说"开右侧面板""不想复制粘贴了""接互动面板" | 先说明"会在 WorkBuddy 的设置里加一项小高老师的服务，以后地图和练习页在右边打开，做完自动交给我"，家长同意后 `connect.py workbuddy`，把 `tellParent` 告诉家长。说"关掉右侧面板"就 `connect.py remove`；问"右侧面板接好了吗"就 `connect.py status`。说"诊断右侧面板""怎么没自动发过来"就 `connect.py diag`，把输出的整段报告原样给家长（让他发给技术支持） |
 | 说"加一科""我还想学物理" | 问清这一科学到第几单元，`learner.py add-subject`，再按 [routes/plan.md](routes/plan.md) B 节对这一科摸底 |
-| 家长说"更新技能""升级技能""退回上一版""新版本有问题" | 走 [routes/update.md](routes/update.md)：换好文件后**一定**请家长完全退出 WorkBuddy（⌘Q）再打开、新建任务——WorkBuddy 会把旧的右侧页面留在内存里，不重开就一直是老样子 |
+| 家长说"更新技能""升级技能""退回上一版""新版本有问题" | 走 [routes/update.md](routes/update.md)：`update.py apply` 要联网，一开始就申请联网权限运行（别先在沙箱里白等）；换好文件后**一定**请家长完全退出 WorkBuddy（⌘Q）再打开、新建任务——WorkBuddy 会把旧的右侧页面留在内存里，不重开就一直是老样子 |
 | 问"现在是什么版本""有没有新版本" | `update.py check`（连不上就用 `update.py version`） |
 | 家长说"重新建档""重新摸底" | 先确认"之前的进度会被清掉，确定吗？"，确定后 `learner.py init … --force`，再走 [routes/plan.md](routes/plan.md) |
 | 都不是 | 问一句："今天想接着闯关、补一道错题，还是攻一道难题？" |

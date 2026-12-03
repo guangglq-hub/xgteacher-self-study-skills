@@ -194,6 +194,30 @@ def convention_missing(it):
     return None
 
 
+# 经典错题：先涨（增加）百分之几、再跌（减少）同样的百分之几，结果不是不变（1.02 × 0.98 = 0.9996）
+UP = r"(?:涨|上涨|增加|增长|提高|提价|升高|多了)"
+DOWN = r"(?:跌|下跌|减少|下降|降低|降价|少了)"
+SAME_PCT = re.compile(rf"{UP}了?\s*(\d+(?:\.\d+)?)\s*[%％].*?{DOWN}了?\s*\1\s*[%％]|{DOWN}了?\s*(\d+(?:\.\d+)?)\s*[%％].*?{UP}了?\s*\2\s*[%％]")
+UNCHANGED = re.compile(r"不涨不跌|不变|没变|没有变|回到原|和原来一样|保持不变|相互抵消|抵消了|0\s*[%％]")
+
+
+def same_percent_trap(it):
+    """题目把「先涨 a% 再跌 a%」当成不变：是对的那一边说成了不变。返回出错的说法（没问题返回 None）。"""
+    q = str(it.get("q", ""))
+    if not SAME_PCT.search(q):
+        return None
+    t, ans, opts = it.get("type"), it.get("answer"), [str(o) for o in it.get("options") or []]
+    if t == "truefalse" and ans is True and UNCHANGED.search(q):
+        return "判断题把「不变」判成了对"
+    if t == "fill" and any(str(a).strip() in ("0", "0%", "0％", "不变") for a in (ans if isinstance(ans, list) else [ans])):
+        return "填空题答案写成了不变 / 0"
+    if t == "choice" and isinstance(ans, int) and 0 <= ans < len(opts) and UNCHANGED.search(opts[ans]):
+        return "选择题把「不变」当成了正确选项"
+    if t == "multi" and isinstance(ans, list) and any(isinstance(a, int) and 0 <= a < len(opts) and UNCHANGED.search(opts[a]) for a in ans):
+        return "多选题把「不变」当成了正确选项"
+    return None
+
+
 def check_items(spec):
     errors, warnings = [], []
     for k, it in enumerate(spec.get("items") or [], 1):
@@ -239,6 +263,10 @@ def check_items(spec):
                 bad = "".join(sorted({c for a in answers for c in a if not typeable(c)}))
                 errors.append(f"{where}：答案里的「{bad}」孩子在键盘和算式键盘上都打不出来。改成选择题，或者再给一种能打出来的写法"
                               "（平方写 ² 或 ^2 都行，练习页有算式键盘）")
+        trap = same_percent_trap(it)
+        if trap:
+            errors.append(f"{where}：先涨（增加）百分之几再跌（减少）同样的百分之几，结果不是不变——比如 1.02 × 0.98 = 0.9996，"
+                          f"是少了。{trap}，答案错了。改答案和讲解，或者换一道题")
         pair = convention_missing(it)
         if pair:
             fix = ("连线题也可以加 \"swap\": [[\"" + "\", \"".join(str(p[0]) for p in (it.get("pairs") or []) if pair[0] in str(p[0]) or pair[1] in str(p[0])) + "\"]]，"

@@ -1,7 +1,7 @@
 <script setup>
 // 学习台：顶栏（品牌 + 这一册进度）+ 册和章（连成一块）+ 单元地图；点关卡，详情浮在地图上；AI 推来的练习盖在地图上做
 import { computed, nextTick, reactive, ref, shallowRef, watch } from "vue";
-import { bookOf, makeCore, starCount } from "./core.js";
+import { bookOf, isDone, makeCore, starCount } from "./core.js";
 import StarFly from "./components/StarFly.vue";
 import DetailPop from "./components/DetailPop.vue";
 import MapBoard from "./components/MapBoard.vue";
@@ -15,6 +15,7 @@ const core = computed(() => makeCore(shown.value, props.boot.inPanel));
 
 const view = reactive({ book: null, chapter: null, sel: null });
 const mainEl = ref(null), detail = ref(null), board = ref(null), fly = ref(null);
+const grow = shallowRef(null);   // 刚点亮的关卡：路上的黄色慢慢铺过去
 const toast = ref("");
 
 function openBook(id) {
@@ -100,6 +101,9 @@ async function celebrate(next) {
       }
     }
   } catch (e) { /* 动效出错也不能卡住：直接换上新进度 */ }
+  // 星星都落下了：这次刚点亮（变成「完成」）的关卡，路上的黄色从路口慢慢铺过去
+  const lit = Object.keys(nc.P.items || {}).filter((id) => !isDone(old.state(id)) && isDone(nc.state(id)) && nc.state(id) !== "default");
+  if (lit.length) { grow.value = new Set(lit); setTimeout(() => { grow.value = null; }, 2600); }
   shown.value = next;
   await nextTick();
   gains.forEach((g) => {
@@ -121,7 +125,7 @@ function onKey(e) { if (e.key === "Escape" && view.sel) view.sel = null; }
     <TopBar :core="core" :view="view" />
     <BookNav :core="core" :view="view" @pick-book="openBook" @pick-chapter="pickChapter" />
     <div ref="mainEl" class="main">
-      <MapBoard ref="board" :core="core" :view="view" :waiting="waitingId" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
+      <MapBoard ref="board" :core="core" :view="view" :waiting="waitingId" :grow="grow" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
       <DetailPop ref="detail" :core="core" :view="view" :main-el="mainEl" @jump="jumpTo" @close="view.sel = null" />
       <button v-if="boot.desk && boot.desk.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">{{ boot.desk.state.chip }}</button>
       <div v-if="toast" class="map-toast">{{ toast }}</div>

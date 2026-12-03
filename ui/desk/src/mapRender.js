@@ -85,7 +85,7 @@ function bez(a, da, b, db, t) {
  * @returns {{svg: string, W: number, H: number, scale: number, scroll: boolean}}
  *   一行排开；scroll：比地图框宽（或框太矮），在地图区域里左右滑着看（页面本身仍是一屏）
  */
-export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, bg, waiting }) {
+export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, bg, waiting, grow }) {
   const sc = scene(sceneIndex);
   const steps = buildSteps(ch);
   // 不管屏幕多大：所有关卡从左到右排成一行（不拐弯）。高度撑满地图框，宽了就左右滑；
@@ -129,8 +129,8 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
   steps.forEach((step, i) => {
     step.forEach((s) => {
       const p = pos[s.id], nd = [stepDir[i], 0], lit = isDone(state(s.id));
-      segs.push({ a: J[i], da: J[i].d, b: p, db: nd, lit });
-      segs.push({ a: p, da: nd, b: J[i + 1], db: J[i + 1].d, lit });
+      segs.push({ a: J[i], da: J[i].d, b: p, db: nd, lit, id: s.id, part: "in" });
+      segs.push({ a: p, da: nd, b: J[i + 1], db: J[i + 1].d, lit, id: s.id, part: "out" });
     });
   });
 
@@ -176,10 +176,16 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
   }
   if (!(bg && bg.src)) out.push(deco.join("") + "</g>");
 
-  // 路：米白路面 + 深蓝细边；走过的路段铺成黄色
+  // 路：米白路面 + 深蓝细边；走过的路段铺成黄色。刚点亮的那一关（grow）：黄色从路口往关卡、再往下一个路口慢慢铺过去
   out.push('<g filter="url(#sketch)">');
   segs.forEach((sg) => out.push('<path d="' + curve(sg.a, sg.da, sg.b, sg.db) + '" fill="none" stroke="' + C.navy + '" stroke-width="23" stroke-linecap="round" stroke-opacity="' + (bg && bg.src ? ".5" : ".8") + '"/>'));
-  segs.forEach((sg) => out.push('<path d="' + curve(sg.a, sg.da, sg.b, sg.db) + '" fill="none" stroke="' + (sg.lit ? C.yellow : C.white) + '" stroke-width="20" stroke-linecap="round"/>'));
+  segs.forEach((sg) => out.push('<path d="' + curve(sg.a, sg.da, sg.b, sg.db) + '" fill="none" stroke="' + C.white + '" stroke-width="20" stroke-linecap="round"/>'));
+  segs.forEach((sg) => {
+    if (!sg.lit) return;
+    const growing = grow && grow.has(sg.id);
+    out.push('<path d="' + curve(sg.a, sg.da, sg.b, sg.db) + '" fill="none" stroke="' + C.yellow + '" stroke-width="20" stroke-linecap="round"' +
+      (growing ? ' pathLength="1" class="road-grow ' + (sg.part === "out" ? "g-out" : "g-in") + '"' : "") + "/>");
+  });
   out.push("</g>");
 
   // 起点小旗
