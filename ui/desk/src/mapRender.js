@@ -85,7 +85,7 @@ function bez(a, da, b, db, t) {
  * @returns {{svg: string, W: number, H: number, scale: number, scroll: boolean}}
  *   一行排开；scroll：比地图框宽（或框太矮），在地图区域里左右滑着看（页面本身仍是一屏）
  */
-export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, bg, waiting, grow }) {
+export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, bg, waiting, waitPhase, grow }) {
   const sc = scene(sceneIndex);
   const steps = buildSteps(ch);
   // 不管屏幕多大：所有关卡从左到右排成一行（不拐弯）。高度撑满地图框，宽了就左右滑；
@@ -203,10 +203,10 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
       else if (isDoing(st)) { fill = C.navy; ring = C.navy; icon = kindIcon; iconColor = C.yellow; }
       else if (open) { fill = C.white; ring = C.navy; icon = kindIcon; iconColor = C.navy; }
       else { fill = C.paperDeep; ring = C.line; icon = "i-lock"; iconColor = "#8a94a3"; }
-      let g = '<g class="stage' + (sel === s.id ? " sel" : "") + '" tabindex="0" role="button" data-id="' + esc(s.id) + '" aria-label="' + esc(s.name) + '">';
-      const waitHere = waiting === s.id;
+      const waitHere = waiting === s.id, phase = waitHere ? waitPhase || "grading" : "";
+      let g = '<g class="stage' + (sel === s.id ? " sel" : "") + (phase === "failed" ? " wait-failed" : "") + '" tabindex="0" role="button" data-id="' + esc(s.id) + '" aria-label="' + esc(s.name) + '">';
       if (st === "none" && open && !waitHere) g += '<circle class="pulse" cx="' + p.x + '" cy="' + p.y + '" r="43" fill="none" stroke="' + C.navy + '" stroke-width="1.6" stroke-dasharray="4 5"/>';
-      if (waitHere) {
+      if (phase === "grading") {
         // 批改中：一圈黄色弧线绕着转 + 外圈深蓝虚线反着慢转
         g += '<circle class="wait-spin" cx="' + p.x + '" cy="' + p.y + '" r="41" fill="none" stroke="' + C.yellow + '" stroke-width="6" stroke-linecap="round" stroke-dasharray="70 188"/>' +
              '<circle class="wait-spin2" cx="' + p.x + '" cy="' + p.y + '" r="48" fill="none" stroke="' + C.navy + '" stroke-width="1.4" stroke-dasharray="3 6"/>';
@@ -223,13 +223,16 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
         g += '<text x="' + p.x + '" y="' + (by + 18.5 + li * 19) + '" font-size="14" font-weight="600" text-anchor="middle" fill="' + C.navy + '">' + esc(l) + "</text>";
       });
       if (waitHere) {
-        // 头顶的小牌子：「批改中」+ 三个依次亮的点
-        // 放在关卡右边（上下方向挨着别的关卡和名字牌），小尖角指着这一关
+        // 关卡右边的小牌子（上下方向挨着别的关卡和名字牌），小尖角指着这一关：
+        // 批改中（三个点依次亮）/ 这次没过（砖红，提示听小高老师讲）/ 已批改（过了但这次不加星）
         const tx = p.x + 56, ty = p.y - 12;
-        g += '<g class="wait-tag"><rect x="' + tx + '" y="' + ty + '" width="86" height="24" fill="' + C.navy + '"/>' +
-             '<path d="M' + tx + " " + (ty + 6) + "l-7 6l7 6z" + '" fill="' + C.navy + '"/>' +
-             '<text x="' + (tx + 32) + '" y="' + (ty + 16.5) + '" font-size="12.5" font-weight="700" text-anchor="middle" fill="' + C.yellow + '">批改中</text>' +
-             [0, 1, 2].map((k) => '<circle class="wait-dot" style="animation-delay:' + k * 0.2 + 's" cx="' + (tx + 60 + k * 7) + '" cy="' + (ty + 12) + '" r="2.2" fill="' + C.yellow + '"/>').join("") + "</g>";
+        const tag = phase === "failed" ? { w: 76, bg: "#a53b32", fg: "#fffdf7", text: "这次没过" }
+          : phase === "checked" ? { w: 78, bg: C.navy, fg: C.yellow, text: "已批改 ✓" }
+          : { w: 86, bg: C.navy, fg: C.yellow, text: "批改中" };
+        g += '<g class="wait-tag ' + phase + '"><rect x="' + tx + '" y="' + ty + '" width="' + tag.w + '" height="24" fill="' + tag.bg + '"/>' +
+             '<path d="M' + tx + " " + (ty + 6) + "l-7 6l7 6z" + '" fill="' + tag.bg + '"/>' +
+             '<text x="' + (phase === "grading" ? tx + 32 : tx + tag.w / 2) + '" y="' + (ty + 16.5) + '" font-size="12.5" font-weight="700" text-anchor="middle" fill="' + tag.fg + '">' + tag.text + "</text>" +
+             (phase === "grading" ? [0, 1, 2].map((k) => '<circle class="wait-dot" style="animation-delay:' + k * 0.2 + 's" cx="' + (tx + 60 + k * 7) + '" cy="' + (ty + 12) + '" r="2.2" fill="' + C.yellow + '"/>').join("") : "") + "</g>";
       }
       out.push(g + "</g>");
       if (s.id === P.current && !waitHere) {

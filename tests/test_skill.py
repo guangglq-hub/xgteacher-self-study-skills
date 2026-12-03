@@ -807,6 +807,7 @@ class Panel(unittest.TestCase):
         self.call("xg_save_practice", workspace=self.home, record=trace)
         poll = self.call("xg_desk_poll", workspace=self.home)["structuredContent"]
         self.assertIsNone(poll["pending"])                                      # 做完就不再弹
+        self.assertTrue(poll["results"][self.session]["passed"])                # 批改结果带回学习台：「批改中」据此收尾
         self.assertGreater(poll["progressVersion"], v0)                         # 记录存了：学习台会刷新
 
     def test_message_with_record_clears_the_desk(self):
@@ -818,7 +819,14 @@ class Panel(unittest.TestCase):
         msg = "我做完练习了：「x」（练习编号 " + self.session + "）\n学习记录：XGR0." + base64.urlsafe_b64encode(json.dumps(trace).encode()).decode().rstrip("=")
         out = run("practice.py", "result", msg, home=self.home)[1]
         self.assertTrue(out["evaluation"]["passed"])
-        self.assertIsNone(self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["pending"])
+        poll = self.call("xg_desk_poll", workspace=self.home)["structuredContent"]
+        self.assertIsNone(poll["pending"])
+        self.assertEqual(poll["results"][self.session]["node"], SPEC["node"])
+        # 没过的一套：结果里 passed 是 false（实测：没过时「批改中」一直转，收不了尾）
+        bad = fake_trace(self.session, "practice", SPEC["node"], [(SPEC["node"], False)] * len(SPEC["items"]))
+        msg = "学习记录：XGR0." + base64.urlsafe_b64encode(json.dumps(bad).encode()).decode().rstrip("=")
+        self.assertFalse(run("practice.py", "result", msg, home=self.home)[1]["evaluation"]["passed"])
+        self.assertIs(self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["results"][self.session]["passed"], False)
 
     def test_open_load_save_review(self):
         r = self.call("xg_open_practice", workspace=self.home, session=self.session)

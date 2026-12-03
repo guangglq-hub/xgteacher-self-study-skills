@@ -44,14 +44,33 @@ function jumpTo(chId, stageId, bookName) {
   view.book = b; view.chapter = chId; view.sel = stageId || null;
 }
 // ---------- 「批改中」：练习发出去以后，地图上那一关转圈等小高老师记成绩 ----------
-const WAIT_MAX = 3 * 60 * 1000;   // 小高老师一直没记（比如这次没通过），最多等 3 分钟就不转了
-const waitingId = computed(() => {
-  const w = props.boot.desk && props.boot.desk.state.waiting;
-  return w && core.value.findStage(w.id) ? w.id : null;
+// 收尾：小高老师存好记录时会告诉学习台过没过——
+//   没过：停转，牌子变成「这次没过」，那一关轻轻晃一下，几秒后收起；
+//   过了：接着转，等小高老师记新状态、星星落下；过了却没加星（比如复习已经会的关）就显示「已批改」后收起；
+//   一直没消息（小高老师还没读记录）：最多等 3 分钟。
+const WAIT_MAX = 3 * 60 * 1000, AFTER_PASS = 60 * 1000;
+const waitObj = () => props.boot.desk && props.boot.desk.state.waiting;
+const waitingId = computed(() => { const w = waitObj(); return w && core.value.findStage(w.id) ? w.id : null; });
+const waitPhase = ref("grading");   // grading 批改中 / failed 这次没过 / checked 已批改
+function stopWaiting() { if (props.boot.desk) props.boot.desk.state.waiting = null; waitPhase.value = "grading"; }
+watch(() => { const w = waitObj(); return w ? w.at + ":" + w.passed : ""; }, () => {
+  const w = waitObj();
+  if (!w || w.passed === null) return;
+  const at = w.at, same = () => { const x = waitObj(); return x && x.at === at; };
+  if (w.passed === false) {
+    waitPhase.value = "failed";
+    setTimeout(() => { if (same()) stopWaiting(); }, 5000);
+  } else {
+    setTimeout(() => {   // 过了但一直没加星：显示「已批改」再收起
+      if (!same()) return;
+      waitPhase.value = "checked";
+      setTimeout(() => { if (same()) stopWaiting(); }, 2200);
+    }, AFTER_PASS);
+  }
 });
-function stopWaiting() { if (props.boot.desk) props.boot.desk.state.waiting = null; }
 watch(waitingId, async (id) => {
   if (!id) return;
+  waitPhase.value = "grading";
   const hit = core.value.findStage(id), at = props.boot.desk.state.waiting.at;
   setTimeout(() => { const w = props.boot.desk.state.waiting; if (w && w.at === at) stopWaiting(); }, WAIT_MAX);
   // 回到地图时直接看到那一关：切到它的单元，滑到中间
@@ -125,7 +144,7 @@ function onKey(e) { if (e.key === "Escape" && view.sel) view.sel = null; }
     <TopBar :core="core" :view="view" />
     <BookNav :core="core" :view="view" @pick-book="openBook" @pick-chapter="pickChapter" />
     <div ref="mainEl" class="main">
-      <MapBoard ref="board" :core="core" :view="view" :waiting="waitingId" :grow="grow" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
+      <MapBoard ref="board" :core="core" :view="view" :waiting="waitingId" :wait-phase="waitPhase" :grow="grow" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
       <DetailPop ref="detail" :core="core" :view="view" :main-el="mainEl" @jump="jumpTo" @close="view.sel = null" />
       <button v-if="boot.desk && boot.desk.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">{{ boot.desk.state.chip }}</button>
       <div v-if="toast" class="map-toast">{{ toast }}</div>

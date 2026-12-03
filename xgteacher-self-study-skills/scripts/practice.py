@@ -16,6 +16,7 @@ import random
 import re
 import shutil
 import sys
+import time
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -370,22 +371,27 @@ def save_trace(lr, trace):
         if rel not in ev:
             ev.append(rel)
             lr.save()
-    clear_desk_pending(lr, session)
     ev = evaluate(trace, find_spec(lr, session))
+    note_desk_result(lr, session, trace.get("node"), ev.get("passed"))
     out = {"ok": True, "saved": dest, "evaluation": ev}
     if step == "diagnose" and first and lr.exists:
         out["diagnosisApplied"] = apply_diagnosis_from(lr, ev)
     return out
 
 
-def clear_desk_pending(lr, session):
-    """这套练习做完了：学习台不再弹它（学习台的待做练习记在 学习档案/.xg-desk.json，mcp_server.py 写）。"""
+def note_desk_result(lr, session, node, passed):
+    """这套练习批改完了：学习台不再弹它，并且记下过没过——学习台上那一关的「批改中」据此收尾
+    （没过：停转、提示「这次没过」；过了：等小高老师记新状态、星星落下）。学习台的状态在 学习档案/.xg-desk.json（mcp_server.py 也写）。"""
     path = os.path.join(lr.dir, ".xg-desk.json")
-    st = X.load_json(path)
-    if not st or (st.get("pending") or {}).get("session") != session:
+    if not os.path.isdir(lr.dir):
         return
-    st["pending"] = None
-    st["done"] = (st.get("done") or [])[-49:] + [session]
+    st = X.load_json(path) or {}
+    if (st.get("pending") or {}).get("session") == session:
+        st["pending"] = None
+    st["done"] = [s for s in (st.get("done") or []) if s != session][-49:] + [session]
+    res = st.get("results") or {}
+    res[session] = {"node": node, "passed": passed, "at": time.time()}
+    st["results"] = dict(sorted(res.items(), key=lambda kv: kv[1].get("at", 0))[-20:])   # 只留最近 20 套
     X.save_json(path, st)
 
 

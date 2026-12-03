@@ -277,7 +277,9 @@ def call_tool(name, args):
         save_desk(lr, st)
         pend = st.get("pending")
         return text_result("ok", {"pending": pend if pend and P.find_spec(lr, pend.get("session")) else None,
-                                  "progressVersion": progress_version(lr)})
+                                  "progressVersion": progress_version(lr),
+                                  # 最近批改完的几套：学习台用来给「批改中」收尾（没过就停转提示，过了等星星）
+                                  "results": {k: v for k, v in (st.get("results") or {}).items() if time.time() - v.get("at", 0) < 600}})
     if name == "xg_open_map":
         ws, lr = learner_at(args.get("workspace"))
         subject = pick_subject(lr, args.get("subject"))

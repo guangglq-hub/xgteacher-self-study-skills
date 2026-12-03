@@ -5,7 +5,7 @@ import { CN } from "../core.js";
 import { LOGO, bgInfo, probeImg, sceneImg, sendOrCopy } from "../bridge.js";
 import { C, renderUnitMap } from "../mapRender.js";
 
-const props = defineProps({ core: Object, view: Object, waiting: String, grow: Object });
+const props = defineProps({ core: Object, view: Object, waiting: String, waitPhase: String, grow: Object });
 const emit = defineEmits(["select", "jump", "blank", "drawn"]);
 
 const box = ref(null), inner = ref(null);
@@ -26,7 +26,7 @@ const tu = computed(() => (ch.value ? props.core.tally(ch.value.stages) : { done
 const map = computed(() => {
   if (!ch.value || !ch.value.stages.length) return null;
   return renderUnitMap({
-    core: props.core, ch: ch.value, bookId: props.view.book, sel: props.view.sel, waiting: props.waiting, grow: props.grow,
+    core: props.core, ch: ch.value, bookId: props.view.book, sel: props.view.sel, waiting: props.waiting, waitPhase: props.waitPhase, grow: props.grow,
     boxW: size.value.w, boxH: size.value.h - titleH(), sceneIndex: ci.value, bg: bg.value,
   });
 });

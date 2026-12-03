@@ -45,7 +45,7 @@ export function useDesk(H, a, onProgress) {
       desk.closeLabel = "回到地图"; desk.closeDone = true;
       H.log("学习台：练习做完 " + session);
       // 发出去了：过一会儿自动回到地图，那一关显示「批改中」
-      if (loadedNode) desk.waiting = { id: loadedNode, at: Date.now() };
+      if (loadedNode) desk.waiting = { id: loadedNode, session, at: Date.now(), passed: null };
       clearTimeout(autoBack);
       autoBack = setTimeout(hide, 1600);
     },
@@ -65,6 +65,9 @@ export function useDesk(H, a, onProgress) {
       pending = s.pending || null;
       if (version !== null && s.progressVersion !== version) refreshMap();
       version = s.progressVersion;
+      // 「批改中」的那一套批改完了：记下过没过（地图据此收尾：没过停转提示，过了等星星）
+      const w = desk.waiting, r = w && s.results && s.results[w.session];
+      if (r && w.passed === null) desk.waiting = { ...w, passed: r.passed !== false, gradedAt: Date.now() };
       // 新推来的一套（不是正在做、也没做完的）：直接盖上来
       if (pending && !finished[pending.session] && loaded !== pending.session) open(pending);
       return FAST;
