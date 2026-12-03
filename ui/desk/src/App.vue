@@ -42,6 +42,24 @@ function jumpTo(chId, stageId, bookName) {
   }
   view.book = b; view.chapter = chId; view.sel = stageId || null;
 }
+// ---------- 「批改中」：练习发出去以后，地图上那一关转圈等小高老师记成绩 ----------
+const WAIT_MAX = 3 * 60 * 1000;   // 小高老师一直没记（比如这次没通过），最多等 3 分钟就不转了
+const waitingId = computed(() => {
+  const w = props.boot.desk && props.boot.desk.state.waiting;
+  return w && core.value.findStage(w.id) ? w.id : null;
+});
+function stopWaiting() { if (props.boot.desk) props.boot.desk.state.waiting = null; }
+watch(waitingId, async (id) => {
+  if (!id) return;
+  const hit = core.value.findStage(id), at = props.boot.desk.state.waiting.at;
+  setTimeout(() => { const w = props.boot.desk.state.waiting; if (w && w.at === at) stopWaiting(); }, WAIT_MAX);
+  // 回到地图时直接看到那一关：切到它的单元，滑到中间
+  view.sel = null;
+  if (view.book !== bookOf(hit.ch.id) || view.chapter !== hit.ch.id) { view.book = bookOf(hit.ch.id); view.chapter = hit.ch.id; }
+  await nextTick(); await sleep(300);
+  if (board.value) board.value.reveal(id);
+});
+
 // ---------- 得星动效 ----------
 const STAR_TEXT = ["讲过了 · 第 1 颗星", "练习通过 · 第 2 颗星", "举一反三通过 · 点亮这一关！"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -59,7 +77,12 @@ async function celebrate(next) {
     const a = starCount(old.state(id)), b = starCount(nc.state(id));
     if (b > a && nc.state(id) !== "default" && nc.findStage(id) && old.findStage(id)) gains.push({ id, from: a, to: b });
   }
-  if (!gains.length || calm() || !board.value || !fly.value) { shown.value = next; return; }
+  // 等批改的那一关状态变了（没加星，比如退回重学）：也不用再转了
+  if (waitingId.value && !gains.some((g) => g.id === waitingId.value) && old.state(waitingId.value) !== nc.state(waitingId.value)) stopWaiting();
+  if (!gains.length || calm() || !board.value || !fly.value) {
+    if (gains.some((g) => g.id === waitingId.value)) stopWaiting();
+    shown.value = next; return;
+  }
   playing = true;
   try {
     for (const g of gains.slice(0, 3)) {
@@ -69,8 +92,9 @@ async function celebrate(next) {
         await nextTick(); await sleep(380);
       }
       await board.value.reveal(g.id);                               // 把那一关滑到中间
+      if (g.id === waitingId.value) { stopWaiting(); await nextTick(); }   // 批改完了：停掉转圈，星星落下来
       for (let k = g.from; k < g.to; k++) {
-        await fly.value.play({ to: board.value.starRect(g.id, k), text: STAR_TEXT[k], first: k === g.from });
+        await fly.value.play({ target: () => board.value && board.value.starRect(g.id, k), text: STAR_TEXT[k], first: k === g.from });
         board.value.lightStar(g.id, k);
         await sleep(160);
       }
@@ -97,7 +121,7 @@ function onKey(e) { if (e.key === "Escape" && view.sel) view.sel = null; }
     <TopBar :core="core" :view="view" />
     <BookNav :core="core" :view="view" @pick-book="openBook" @pick-chapter="pickChapter" />
     <div ref="mainEl" class="main">
-      <MapBoard ref="board" :core="core" :view="view" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
+      <MapBoard ref="board" :core="core" :view="view" :waiting="waitingId" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
       <DetailPop ref="detail" :core="core" :view="view" :main-el="mainEl" @jump="jumpTo" @close="view.sel = null" />
       <button v-if="boot.desk && boot.desk.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">{{ boot.desk.state.chip }}</button>
       <div v-if="toast" class="map-toast">{{ toast }}</div>
@@ -109,7 +133,11 @@ function onKey(e) { if (e.key === "Escape" && view.sel) view.sel = null; }
   <!-- 做题遮罩：题目盖在地图上做，不开新页面。没做完先回地图时 iframe 留着，回来接着做 -->
   <div v-if="boot.desk" class="desk-overlay" :hidden="!boot.desk.state.open">
     <div class="sheet">
-      <button class="desk-close" :class="{ done: boot.desk.state.closeDone }" type="button" @click="boot.desk.hide()">{{ boot.desk.state.closeLabel }}</button>
+      <!-- 顶栏单独一条，「回到地图」不压在练习页的按钮上 -->
+      <div class="sheet-bar">
+        <span class="kicker">练习</span><b>{{ boot.desk.state.title }}</b>
+        <button class="desk-close" :class="{ done: boot.desk.state.closeDone }" type="button" @click="boot.desk.hide()">{{ boot.desk.state.closeLabel }}</button>
+      </div>
       <iframe title="练习" :srcdoc="boot.desk.state.html"></iframe>
     </div>
   </div>

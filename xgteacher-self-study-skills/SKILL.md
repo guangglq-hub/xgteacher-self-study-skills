@@ -39,6 +39,7 @@ python3 <skill>/scripts/learner.py status
 | 情况 | 去哪里 |
 |---|---|
 | `hasProfile` 为 false（第一次用） | [routes/plan.md](routes/plan.md) —— 建档、摸底、画地图 |
+| 消息以【xgteacher 自学闯关 · 跳关挑战】开头（孩子在地图上点了「我已经会了」） | [learn/skip.md](learn/skip.md)：不讲解，直接出一组更难的题，过了就点亮这一关 |
 | 消息是从闯关地图复制来的（以【xgteacher 自学闯关】开头，带"知识点编号"和"阶段"） | 直接进学习循环：阶段 explain → [learn/explain.md](learn/explain.md)；practice → [learn/practice.md](learn/practice.md)；transfer → [learn/transfer.md](learn/transfer.md) |
 | 带了做错的题（图片或文字），或说"错题""这题错了""补差" | [routes/remedy.md](routes/remedy.md) |
 | 带了一道题，想弄透、要多种解法、"这题怎么想" | [routes/deep-dive.md](routes/deep-dive.md) |

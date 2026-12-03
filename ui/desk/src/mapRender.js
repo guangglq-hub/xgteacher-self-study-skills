@@ -85,7 +85,7 @@ function bez(a, da, b, db, t) {
  * @returns {{svg: string, W: number, H: number, scale: number, scroll: boolean}}
  *   一行排开；scroll：比地图框宽（或框太矮），在地图区域里左右滑着看（页面本身仍是一屏）
  */
-export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, bg }) {
+export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, bg, waiting }) {
   const sc = scene(sceneIndex);
   const steps = buildSteps(ch);
   // 不管屏幕多大：所有关卡从左到右排成一行（不拐弯）。高度撑满地图框，宽了就左右滑；
@@ -198,7 +198,13 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
       else if (open) { fill = C.white; ring = C.navy; icon = kindIcon; iconColor = C.navy; }
       else { fill = C.paperDeep; ring = C.line; icon = "i-lock"; iconColor = "#8a94a3"; }
       let g = '<g class="stage' + (sel === s.id ? " sel" : "") + '" tabindex="0" role="button" data-id="' + esc(s.id) + '" aria-label="' + esc(s.name) + '">';
-      if (st === "none" && open) g += '<circle class="pulse" cx="' + p.x + '" cy="' + p.y + '" r="43" fill="none" stroke="' + C.navy + '" stroke-width="1.6" stroke-dasharray="4 5"/>';
+      const waitHere = waiting === s.id;
+      if (st === "none" && open && !waitHere) g += '<circle class="pulse" cx="' + p.x + '" cy="' + p.y + '" r="43" fill="none" stroke="' + C.navy + '" stroke-width="1.6" stroke-dasharray="4 5"/>';
+      if (waitHere) {
+        // 批改中：一圈黄色弧线绕着转 + 外圈深蓝虚线反着慢转
+        g += '<circle class="wait-spin" cx="' + p.x + '" cy="' + p.y + '" r="41" fill="none" stroke="' + C.yellow + '" stroke-width="6" stroke-linecap="round" stroke-dasharray="70 188"/>' +
+             '<circle class="wait-spin2" cx="' + p.x + '" cy="' + p.y + '" r="48" fill="none" stroke="' + C.navy + '" stroke-width="1.4" stroke-dasharray="3 6"/>';
+      }
       g += '<circle class="ring" cx="' + p.x + '" cy="' + p.y + '" r="32" fill="' + fill + '" stroke="' + ring + '" stroke-width="3"/>';
       g += '<g style="color:' + iconColor + '" fill="' + iconColor + '">' + use(icon, p.x - 15, p.y - 15, 30, 30) + "</g>";
       if (st === "default") g += '<rect x="' + (p.x + 16) + '" y="' + (p.y - 42) + '" width="36" height="17" fill="' + C.white + '" stroke="' + C.navy + '"/>' +
@@ -210,8 +216,17 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
       lines.forEach((l, li) => {
         g += '<text x="' + p.x + '" y="' + (by + 18.5 + li * 19) + '" font-size="14" font-weight="600" text-anchor="middle" fill="' + C.navy + '">' + esc(l) + "</text>";
       });
+      if (waitHere) {
+        // 头顶的小牌子：「批改中」+ 三个依次亮的点
+        // 放在关卡右边（上下方向挨着别的关卡和名字牌），小尖角指着这一关
+        const tx = p.x + 56, ty = p.y - 12;
+        g += '<g class="wait-tag"><rect x="' + tx + '" y="' + ty + '" width="86" height="24" fill="' + C.navy + '"/>' +
+             '<path d="M' + tx + " " + (ty + 6) + "l-7 6l7 6z" + '" fill="' + C.navy + '"/>' +
+             '<text x="' + (tx + 32) + '" y="' + (ty + 16.5) + '" font-size="12.5" font-weight="700" text-anchor="middle" fill="' + C.yellow + '">批改中</text>' +
+             [0, 1, 2].map((k) => '<circle class="wait-dot" style="animation-delay:' + k * 0.2 + 's" cx="' + (tx + 60 + k * 7) + '" cy="' + (ty + 12) + '" r="2.2" fill="' + C.yellow + '"/>').join("") + "</g>";
+      }
       out.push(g + "</g>");
-      if (s.id === P.current) {
+      if (s.id === P.current && !waitHere) {
         // 「我在这」：深蓝小牌子 + 黄色尖角，指着正在学的那关
         const ax = p.x - 62 * stepDir[si], ay = p.y - 40;
         out.push('<g class="bob"><rect x="' + (ax - 30) + '" y="' + (ay - 14) + '" width="60" height="24" fill="' + C.navy + '"/>' +

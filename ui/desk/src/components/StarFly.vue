@@ -4,18 +4,20 @@ import { ref } from "vue";
 
 const show = ref(false), label = ref(""), star = ref(null), layer = ref(null);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const SIZE = 120;
 
 /**
- * 播一颗星。to：目标星星的屏幕位置（getBoundingClientRect）；first：这一关的第一颗（放大、停留久一点）。
+ * 播一颗星。target()：每次调用都返回目标星星此刻在屏幕上的位置（getBoundingClientRect）——
+ * 飞的过程中每一帧都重新量，地图还在滑也能正好落在那颗星上。first：这一关的第一颗（放大、停留久一点）。
  * 返回的 Promise 在星星落到位置时完成。
  */
-async function play({ to, text, first = true }) {
+async function play({ target, text, first = true }) {
   label.value = text || "";
   show.value = true;
   await new Promise((r) => requestAnimationFrame(r));
-  const el = star.value, vw = window.innerWidth, vh = window.innerHeight, size = 120;
-  const cx = vw / 2, cy = vh * 0.42;
-  el.style.left = cx - size / 2 + "px"; el.style.top = cy - size / 2 + "px";
+  const el = star.value, cx = window.innerWidth / 2, cy = window.innerHeight * 0.42;
+  el.style.left = cx - SIZE / 2 + "px"; el.style.top = cy - SIZE / 2 + "px";
+  el.style.transform = "";
 
   // 1. 冒出来：从小到大，转一下，四周的小星星闪开
   layer.value.classList.add("burst");
@@ -23,20 +25,32 @@ async function play({ to, text, first = true }) {
     { transform: "scale(0) rotate(-120deg)", opacity: 0 },
     { transform: "scale(1.3) rotate(12deg)", opacity: 1, offset: 0.65 },
     { transform: "scale(1) rotate(0deg)", opacity: 1 },
-  ], { duration: first ? 620 : 380, easing: "cubic-bezier(.2,.9,.3,1.2)", fill: "forwards" }).finished;
+  ], { duration: first ? 620 : 380, easing: "cubic-bezier(.2,.9,.3,1.2)" }).finished;
   await wait(first ? 650 : 150);
 
-  // 2. 飞过去：沿弧线缩小，落到那一关的星星上
+  // 2. 飞过去：沿弧线缩小。终点每一帧现量，保证落在那颗星的正中
   layer.value.classList.remove("burst");
   layer.value.classList.add("leave");
-  const tx = to ? to.left + to.width / 2 - cx : 0, ty = to ? to.top + to.height / 2 - cy : -vh;
-  const s = to ? Math.max(0.08, to.width / size) : 0.2;
-  await el.animate([
-    { transform: "translate(0px, 0px) scale(1) rotate(0deg)" },
-    { transform: `translate(${tx * 0.45}px, ${ty * 0.45 - 90}px) scale(${(1 + s) / 2}) rotate(160deg)`, offset: 0.5 },
-    { transform: `translate(${tx}px, ${ty}px) scale(${s}) rotate(360deg)` },
-  ], { duration: 720, easing: "cubic-bezier(.5,0,.3,1)", fill: "forwards" }).finished;
+  const DUR = 760, t0 = performance.now();
+  const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  await new Promise((done) => {
+    function frame(now) {
+      const t = Math.min(1, (now - t0) / DUR), e = ease(t);
+      const r = target && target();
+      const ex = r ? r.left + r.width / 2 : cx, ey = r ? r.top + r.height / 2 : -60;
+      const es = r ? Math.max(0.08, r.width / SIZE) : 0.2;
+      // 二次贝塞尔：起点（屏幕中间）→ 往上拱的控制点 → 终点（目标星星）
+      const mx = (cx + ex) / 2, my = Math.min(cy, ey) - 110;
+      const x = (1 - e) * (1 - e) * cx + 2 * (1 - e) * e * mx + e * e * ex;
+      const y = (1 - e) * (1 - e) * cy + 2 * (1 - e) * e * my + e * e * ey;
+      const s = 1 + (es - 1) * e;
+      el.style.transform = `translate(${x - cx}px, ${y - cy}px) scale(${s}) rotate(${360 * e}deg)`;
+      if (t < 1) requestAnimationFrame(frame); else done();
+    }
+    requestAnimationFrame(frame);
+  });
   show.value = false;
+  el.style.transform = "";
   layer.value.classList.remove("leave");
 }
 defineExpose({ play });

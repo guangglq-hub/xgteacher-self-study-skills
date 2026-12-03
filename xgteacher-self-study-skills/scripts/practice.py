@@ -23,15 +23,18 @@ import xglib as X  # noqa: E402
 import itemcheck  # noqa: E402
 
 TYPES = {"choice", "multi", "truefalse", "fill", "match", "order"}
-STEPS = {"practice": "练习", "transfer": "举一反三", "diagnose": "摸底"}
-# 通过线：练习 最终答对 ≥ 80% 且一次答对 ≥ 60%；举一反三更难，放宽一点；摸底按知识点看一次答对
-PASS = {"practice": (0.8, 0.6), "transfer": (0.7, 0.5)}
+STEPS = {"practice": "练习", "transfer": "举一反三", "diagnose": "摸底", "skip": "跳关挑战"}
+# 通过线：练习 最终答对 ≥ 80% 且一次答对 ≥ 60%；举一反三更难，放宽一点；摸底按知识点看一次答对；
+# 跳关挑战（孩子说「我已经会了」）要更稳：最终 ≥ 90%、一次答对 ≥ 80%，而且一次提示都没看
+PASS = {"practice": (0.8, 0.6), "transfer": (0.7, 0.5), "skip": (0.9, 0.8)}
 
 
 def validate(spec):
     errs = []
     if spec.get("step") not in STEPS:
         errs.append(f"step 只能是 {', '.join(STEPS)}")
+    if spec.get("step") == "skip" and len(spec.get("items") or []) < 5:
+        errs.append("跳关挑战至少 5 道题，覆盖这一关的全部要点，其中要有 1–2 道举一反三")
     if not spec.get("node") and spec.get("step") != "diagnose":
         errs.append("缺少 node（知识点编号）")
     items = spec.get("items") or []
@@ -259,6 +262,11 @@ def evaluate(trace, spec):
         need_final, need_first = PASS[step]
         out["passed"] = final >= need_final and first >= need_first
         out["rule"] = f"最终答对 ≥ {int(need_final * 100)}% 且一次答对 ≥ {int(need_first * 100)}%"
+        if step == "skip":
+            out["passed"] = out["passed"] and not s.get("hints", 0)
+            out["rule"] += "，而且没看提示"
+            out["next"] = ("跳关成功：learner.py set 这一关 mastered（举一反三通过，点亮三颗星），告诉孩子可以去下一关" if out["passed"] else
+                           "这次没跳过：先别记状态，告诉孩子哪几道不会（看 wrongOrSlow），从讲解开始学这一关（learn/explain.md）")
     elif step == "diagnose":
         by = s.get("byNode") or {}
         known = [n for n, b in by.items() if b["firstTry"] / max(1, b["total"]) >= 0.5]

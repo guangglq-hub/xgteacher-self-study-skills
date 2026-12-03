@@ -858,5 +858,47 @@ class Panel(unittest.TestCase):
         self.assertIn('<script type="module">', m)   # 学习台是 Vue 构建出来的单文件页面（ui/），JS、CSS 都内联
 
 
+class SkipChallenge(unittest.TestCase):
+    """「我已经会了」跳关挑战：至少 5 道，过线更严（不能看提示），过了提示 AI 直接记成举一反三通过。"""
+
+    def setUp(self):
+        sys.path.insert(0, SCRIPTS)
+        import practice
+        self.P = practice
+
+    def test_skip_needs_five_items_and_a_strict_pass(self):
+        self.assertTrue(any("跳关挑战至少 5 道" in e for e in self.P.validate(dict(SPEC, step="skip", items=SPEC["items"][:4]))))
+        self.assertFalse(any("跳关挑战" in e for e in self.P.validate(dict(SPEC, step="skip"))))
+        node = SPEC["node"]
+        ok = self.P.evaluate(fake_trace("p1", "skip", node, [(node, True)] * 5), None)
+        self.assertTrue(ok["passed"] and "mastered" in ok["next"])
+        hinted = fake_trace("p1", "skip", node, [(node, True)] * 5)
+        hinted["summary"]["hints"] = 1
+        self.assertFalse(self.P.evaluate(hinted, None)["passed"])          # 看了提示不算会
+        one_wrong = self.P.evaluate(fake_trace("p1", "skip", node, [(node, True)] * 4 + [(node, False)]), None)
+        self.assertFalse(one_wrong["passed"])                              # 5 道错 1 道：一次答对 80%、最终 80% < 90%
+        self.assertIn("讲解", one_wrong["next"])
+
+
+class PageScripts(unittest.TestCase):
+    """页面模板里的脚本不能有语法错误（实测：改按钮时少了个引号，练习页整页空白）。没装 Node 的机器跳过。"""
+
+    def test_template_scripts_parse(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("没有 node")
+        for rel in ("assets/practice/practice.html", "assets/map/map.html"):
+            html = X.read_text(os.path.join(SKILL, rel))
+            for k, m in enumerate(re.finditer(r"<script([^>]*)>([\s\S]*?)</script>", html)):
+                code = re.sub(r"/\*__XG_\w+__\*/", "", m.group(2))
+                if not code.strip():
+                    continue
+                with tempfile.NamedTemporaryFile("w", suffix=".mjs" if "module" in m.group(1) else ".js", delete=False, encoding="utf-8") as f:
+                    f.write(code)
+                r = subprocess.run([node, "--check", f.name], capture_output=True, text=True)
+                os.unlink(f.name)
+                self.assertEqual(r.returncode, 0, f"{rel} 第 {k + 1} 段脚本：{r.stderr[:400]}")
+
+
 if __name__ == "__main__":
     unittest.main()

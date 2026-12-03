@@ -13,7 +13,7 @@
 }
 ```
 
-- `step`：`practice` 练习 / `transfer` 举一反三 / `diagnose` 摸底。
+- `step`：`practice` 练习 / `transfer` 举一反三 / `diagnose` 摸底 / `skip` 跳关挑战（孩子说「我已经会了」，至少 5 道，见 [../learn/skip.md](../learn/skip.md)）。
 - `node`：这一关的知识点编号。摸底时可以不写，但**每道题必须写自己的 `node`**。
 - `title`：可省略，默认"知识点名 · 阶段"。
 

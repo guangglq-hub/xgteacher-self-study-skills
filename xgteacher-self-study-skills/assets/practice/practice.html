@@ -59,6 +59,11 @@
   .hearts { margin-left: auto; display: flex; gap: 3px; }
   .hearts svg { width: 20px; height: 20px; transition: transform .3s, opacity .3s; }
   .hearts svg.lost { opacity: .2; transform: scale(.8); }
+  /* 答完这道题：「下一题」出现在题目卡片右上角（离题目近，比右下角好点） */
+  .next-top { margin-left: auto; padding: 8px 14px 8px 18px; font-size: 16px; display: inline-flex; align-items: center; gap: 6px; animation: nextIn .35s cubic-bezier(.16, 1, .3, 1); }
+  .next-top svg { width: 18px; height: 18px; margin: 0; vertical-align: 0; }
+  .card.answered .hearts { display: none; }
+  @keyframes nextIn { from { opacity: 0; transform: translateX(12px); } }
   .q { font-size: 22px; line-height: 1.65; white-space: pre-wrap; margin: 4px 0 12px; font-weight: 600; }
   .fig { margin: 2px 0 14px; display: flex; justify-content: center; }
   .fig svg { max-width: 100%; max-height: 250px; }
@@ -288,6 +293,7 @@
     <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M16 9.5l5 5m0-5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2.2"/></symbol>
     <symbol id="i-plane" viewBox="0 0 24 24"><path d="M2.5 11.2L21 3.5l-4.6 17-5.1-5.6-4 3.4.6-5.3z" fill="#fffdf7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M11.3 14.9L21 3.5 7.9 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
   </defs>
 </svg>
@@ -571,10 +577,12 @@ function XGPractice(D, PANEL) {
               ops: [], keys: 0, dels: 0, prevLen: 0, lastDraft: "", awayMs: 0 };
       shownAt = Date.now();
       el("stage").innerHTML = '<section class="card slide-in" id="card"><div class="qhead"><span class="qno">第 ' + (i + 1) + " 题</span>" +
-        '<span class="qtype">' + TYPE_NAME[it.type] + '</span><span class="hearts"></span></div><p class="q">' + esc(it.q) + "</p>" + figure(it) +
+        '<span class="qtype">' + TYPE_NAME[it.type] + '</span><span class="hearts"></span>' +
+        '<button class="btn next-top" id="nextBtn" style="display:none">' + (i === D.items.length - 1 ? "看结果" : "下一题") + icon("i-arrow") + "</button></div>" +
+        '<p class="q">' + esc(it.q) + "</p>" + figure(it) +
         '<div id="area"></div><div class="coach"><img src="' + LOGO + '" alt=""><div class="bubble" id="bubble"></div>' +
         '<div class="actions">' + (it.hint ? '<button class="btn ghost" id="hintBtn">' + icon("i-bulb") + "提示</button>" : "") +
-        '<button class="btn" id="okBtn">确定</button><button class="btn" id="nextBtn" style="display:none">' + (i === D.items.length - 1 ? "看结果" : "下一题") + "</button></div></div></section>";
+        '<button class="btn" id="okBtn">确定</button></div></div></section>';
       renderArea(); hearts(); renderDots();
       say("", pick(SAY.start));
     };
@@ -741,6 +749,7 @@ function XGPractice(D, PANEL) {
     else say("", pick(SAY.reveal) + "<br>正确答案是：<b>" + esc(answerText(it)) + "</b>" + expl);
     el("okBtn").style.display = "none";
     var hb = el("hintBtn"); if (hb) hb.style.display = "none";
+    el("card").classList.add("answered");   // 三颗心收起来，右上角换成「下一题」
     el("nextBtn").style.display = ""; el("nextBtn").focus();
     renderDots();
   }
@@ -844,11 +853,13 @@ function XGPractice(D, PANEL) {
       HOST.log && HOST.log("已经发到对话（" + (Date.now() - t0) + "ms）");
       return atLeast(900);   // 太快的话动画一闪而过，孩子看不清
     }).then(function () {
-      if (PANEL && PANEL.desk) { try { PANEL.desk.finished(D.session); } catch (e) { /* 学习台不在了 */ } }
       if (btn) btn.innerHTML = icon("i-check") + "已发给小高老师";
+      // 学习台里：马上自动回到地图，那一关显示「批改中」，小高老师记好成绩后星星落上去
+      var desk = PANEL && PANEL.desk;
       modal("done", "小高老师收到了！",
-        PANEL && PANEL.desk ? "小高老师正在看你每道题是怎么做的，回到对话听听怎么说。地图会自己更新。" : "回到对话里，听听小高老师怎么说。",
-        '<button class="btn" id="mOk">好的</button>');
+        desk ? "马上回到地图，看小高老师批改" : "回到对话里，听听小高老师怎么说。",
+        desk ? '<button class="btn" id="mBack">回到地图</button>' : '<button class="btn" id="mOk">好的</button>');
+      if (desk) { try { desk.finished(D.session); } catch (e) { /* 学习台不在了 */ } }
       tone([784, 1046], .12);
     }, function (e) {
       HOST.log && HOST.log("没发出去：" + (e && e.message));
@@ -867,6 +878,7 @@ function XGPractice(D, PANEL) {
     if (e.target.closest("#dlBtn")) { download(); return; }
     if (e.target.closest("#sendRec") || e.target.closest("#mRetry")) { sendToTeacher(); return; }
     if (e.target.closest("#mOk") || e.target.closest("#mClose")) { closeModal(); return; }
+    if (e.target.closest("#mBack")) { try { PANEL.desk.close(); } catch (err) { closeModal(); } return; }
     if (e.target.closest("#copyDiag")) {
       var db = e.target.closest("#copyDiag"), text = HOST && HOST.diagnostics ? HOST.diagnostics() : "（没有诊断信息）";
       copyText(text).then(function (ok) {

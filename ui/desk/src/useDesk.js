@@ -10,12 +10,15 @@ export function useDesk(H, a, onProgress) {
     closeLabel: "先回地图",
     closeDone: false,
     chip: "",             // 没做完先回地图时，地图上「接着做」的按钮
+    title: "",            // 遮罩顶栏上的练习名
+    waiting: null,        // 做完发出去了、等小高老师批改的那一关（地图上显示「批改中」，星星落下或超时后清掉）
   });
-  let pending = null, loaded = null, version = null;
+  let pending = null, loaded = null, loadedNode = null, version = null, autoBack = 0;
   const finished = {};
 
   function show() { desk.open = true; desk.chip = ""; }
   function hide() {
+    clearTimeout(autoBack);
     desk.open = false;
     if (loaded && finished[loaded]) { desk.html = ""; loaded = null; }
     // 没做完就先回地图：题目留着（不重新加载），地图上一个按钮可以接着做
@@ -24,7 +27,9 @@ export function useDesk(H, a, onProgress) {
   function open(p) {
     if (loaded === p.session) { show(); return; }
     H.log("学习台：打开推过来的练习 " + p.session);
-    loaded = p.session;
+    loaded = p.session; loadedNode = p.node || null;
+    desk.title = p.title || "练习";
+    desk.waiting = null;   // 新的一套来了，上一套的「批改中」就不等了
     H.callTool("xg_page_data", { kind: "practice_page", workspace: a.workspace, session: p.session }).then((res) => {
       desk.closeLabel = "先回地图"; desk.closeDone = false;
       desk.html = res.structuredContent.html;
@@ -39,6 +44,10 @@ export function useDesk(H, a, onProgress) {
       finished[session] = true;
       desk.closeLabel = "回到地图"; desk.closeDone = true;
       H.log("学习台：练习做完 " + session);
+      // 发出去了：过一会儿自动回到地图，那一关显示「批改中」
+      if (loadedNode) desk.waiting = { id: loadedNode, at: Date.now() };
+      clearTimeout(autoBack);
+      autoBack = setTimeout(hide, 1600);
     },
     close: hide,
   };

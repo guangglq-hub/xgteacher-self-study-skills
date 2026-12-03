@@ -133,6 +133,17 @@ export function makeCore(XG, inPanel) {
     return null;
   }
 
+  // 「我已经会了」：不讲解，直接出一组更难的题，过了就点亮（learn/skip.md）
+  function skipPrompt(hit) {
+    const s = hit.s;
+    return "【xgteacher 自学闯关 · 跳关挑战】\n请用 xgteacher-self-study-skills 技能给我做这一关的跳关挑战。\n阶段：跳关（skip）\n" +
+      "知识点编号：" + s.id + "（" + s.name + "）\n位置：" + where(hit) + "\n学习者：" + who() + "\n" +
+      "我现在：我觉得这一关我已经会了，不想从头学\n这一步请你：\n" +
+      "1. 不用讲解，直接出一组比练习难一点的题（至少 5 道，覆盖这些要点：" + pointsOf(s) + "；其中 1–2 道举一反三）。\n" +
+      "2. " + backLine() + "\n" +
+      "3. 过了就把这一关直接点亮成三颗星；没过就告诉我哪里不会，再从讲解开始学这一关。";
+  }
+
   // 这一关已经点亮时，推荐接着去哪一关
   function nextAfter(hit) {
     const ch = hit.ch, id = hit.s.id;
@@ -156,6 +167,6 @@ export function makeCore(XG, inPanel) {
   return {
     XG, BOOKS, DATA, P, learner, inPanel: !!inPanel,
     state, uniqueStages, tally, bookRank, prereqsOf, unlocked, findStage,
-    where, pointsOf, unitPrompt, promptFor, nextAfter, startChapter,
+    where, pointsOf, unitPrompt, promptFor, skipPrompt, nextAfter, startChapter,
   };
 }

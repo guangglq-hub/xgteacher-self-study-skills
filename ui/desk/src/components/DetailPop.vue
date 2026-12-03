@@ -49,7 +49,7 @@ const d = computed(() => {
   };
   const here = core.bookRank(bookOf(c.id));
   return {
-    stage, label, steps, note, prompt,
+    stage, label, steps, note, prompt, canSkip: !isDone(st),
     jumpTarget: target && target.s.id !== stage.id ? { ch: target.ch.id, id: target.s.id } : null,
     needs: core.prereqsOf(c, stage.id).map((x) => chip(x, bookOf(x) !== props.view.book)),
     unlocksIn: c.roads.filter((r) => r[0] === stage.id).map((r) => chip(r[1], false)),
@@ -69,6 +69,17 @@ async function send() {
     failCopied: "没发出去，已经复制好了，去对话里粘贴", failManual: "没发出去，请手动选中上面的文字复制",
   });
   btn.value = { label: r.label, done: r.done, busy: false };
+}
+// 「我已经会了」：发一段跳关挑战的话给小高老师
+const skip = ref({ label: "", done: false, busy: false });
+watch(() => props.view.sel, () => { skip.value = { label: "", done: false, busy: false }; });
+async function sendSkip() {
+  skip.value.busy = true;
+  const r = await sendOrCopy(props.core.inPanel, props.core.skipPrompt({ s: s.value, ch: ch.value, book: book.value }), {
+    what: "我已经会了", sent: "已发给小高老师，马上出挑战题", copied: "已复制，去 WorkBuddy 粘贴",
+    copyFailed: "没复制成功，请手动复制", failCopied: "没发出去，已经复制好了，去对话里粘贴", failManual: "没发出去，请稍后再试",
+  });
+  skip.value = { label: r.label, done: r.done, busy: false };
 }
 async function copyDiag() {
   const H = host();
@@ -123,6 +134,13 @@ defineExpose({ place });
           </button>
           <div class="hint">{{ core.inPanel ? "点一下，这段话就发到对话里了" : "复制后，粘贴到 WorkBuddy 里发送" }}</div>
         </template>
+      </div>
+
+      <div v-if="d.canSkip" class="skip">
+        <button class="skip-btn" :class="{ done: skip.done }" type="button" :disabled="skip.busy" @click="sendSkip">
+          {{ skip.label || "我已经会了 · 直接挑战" }}
+        </button>
+        <div class="hint">不用讲解，做一组更难的题，过了直接点亮三颗星</div>
       </div>
 
       <h4>先要会</h4>

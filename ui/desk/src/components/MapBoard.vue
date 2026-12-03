@@ -5,7 +5,7 @@ import { CN } from "../core.js";
 import { LOGO, bgInfo, probeImg, sceneImg, sendOrCopy } from "../bridge.js";
 import { C, renderUnitMap } from "../mapRender.js";
 
-const props = defineProps({ core: Object, view: Object });
+const props = defineProps({ core: Object, view: Object, waiting: String });
 const emit = defineEmits(["select", "jump", "blank", "drawn"]);
 
 const box = ref(null), inner = ref(null);
@@ -26,7 +26,7 @@ const tu = computed(() => (ch.value ? props.core.tally(ch.value.stages) : { done
 const map = computed(() => {
   if (!ch.value || !ch.value.stages.length) return null;
   return renderUnitMap({
-    core: props.core, ch: ch.value, bookId: props.view.book, sel: props.view.sel,
+    core: props.core, ch: ch.value, bookId: props.view.book, sel: props.view.sel, waiting: props.waiting,
     boxW: size.value.w, boxH: size.value.h - titleH(), sceneIndex: ci.value, bg: bg.value,
   });
 });
@@ -123,7 +123,17 @@ function reveal(id) {
   const r = node.getBoundingClientRect(), b = el.getBoundingClientRect();
   const left = el.scrollLeft + r.left + r.width / 2 - b.left - el.clientWidth / 2;
   if (Math.abs(left - el.scrollLeft) > 4) el.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
-  return new Promise((ok) => setTimeout(() => ok(true), 420));
+  // 等滑动真的停下来（连续几帧位置不变，最多等 1.5 秒），星星再起飞
+  return new Promise((ok) => {
+    let last = -1, still = 0;
+    const t0 = performance.now();
+    (function check() {
+      const pos = node.isConnected ? node.getBoundingClientRect().left : -2;
+      still = Math.abs(pos - last) < 0.5 ? still + 1 : 0;
+      last = pos;
+      if (still >= 4 || performance.now() - t0 > 1500) ok(true); else requestAnimationFrame(check);
+    })();
+  });
 }
 function starEl(id, k) {
   return inner.value && inner.value.querySelector('.stage[data-id="' + CSS.escape(id) + '"] .st[data-k="' + k + '"]');

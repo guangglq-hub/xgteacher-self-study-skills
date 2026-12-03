@@ -250,7 +250,7 @@ def call_tool(name, args):
         spec = practice_spec(lr, args.get("session"))
         n = len(spec.get("items", []))
         st = desk_state(lr)
-        st["pending"] = {"session": spec["session"], "title": spec.get("title"), "at": time.time()}
+        st["pending"] = {"session": spec["session"], "title": spec.get("title"), "node": spec.get("node"), "at": time.time()}
         save_desk(lr, st)
         alive = time.time() - st.get("seenAt", 0) < DESK_ALIVE
         stale = page_stale(st)
