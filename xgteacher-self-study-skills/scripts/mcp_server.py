@@ -64,6 +64,10 @@ RES_MAP = page_uri("map", ("map", "map.html"))
 SESSION_RE = re.compile(r"p\d{12}[0-9a-f]{4}")
 DESK_FILE = ".xg-desk.json"      # 学习档案里：推给学习台的练习、学习台最近一次来问的时间（不放内存，WorkBuddy 可能起好几个服务进程）
 DESK_ALIVE = 15                  # 学习台这么多秒内来问过，就算开着
+# WorkBuddy 会把第一次拿到的页面一直留在内存里用（技能更新了也不换），直到家长完全退出 WorkBuddy 再打开。
+# 页面每次取数据都报上自己的版本（fill_page 填的 __XG_VERSION__）；1.3.2 以前的页面不报，也算旧页面。
+STALE_TELL = ("右边的学习台还是更新前的旧页面：WorkBuddy 把旧页面留在了内存里，技能更新了它也不换。"
+              "请家长完全退出 WorkBuddy（菜单栏 WorkBuddy → 退出，或按 ⌘Q；只关窗口不行），再打开、新建任务。")
 
 INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧学习台：一个任务里用 xg_open_map 打开一次（闯关地图、关卡详情、做题都在这一个页面里）。"
                 "练习用 practice.py build 生成后，用 xg_open_practice 推到学习台，题目以遮罩盖在地图上弹出，不开新页面。"
@@ -92,12 +96,13 @@ TOOLS = [
     {"name": "xg_page_data", "title": "页面数据（页面自己用）",
      "description": "右侧页面打开后取数据用，AI 不用调。",
      "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["practice", "map"]}, "workspace": WS,
-                                                      "session": {"type": "string"}, "subject": {"type": "string"}},
+                                                      "session": {"type": "string"}, "subject": {"type": "string"},
+                                                      "page": {"type": "string", "description": "页面自己的版本"}},
                      "required": ["kind", "workspace"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_desk_poll", "title": "学习台轮询（页面自己用）",
      "description": "学习台每隔几秒问一次有没有新练习、进度变了没有，AI 不用调。",
-     "inputSchema": {"type": "object", "properties": {"workspace": WS}, "required": ["workspace"]},
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "page": {"type": "string"}}, "required": ["workspace"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_log", "title": "诊断日志（页面自己用）",
      "description": "右侧页面把握手、发消息的结果写进诊断日志，AI 不用调。",
@@ -210,6 +215,25 @@ def save_desk(lr, st):
     X.save_json(os.path.join(lr.dir, DESK_FILE), st)
 
 
+def current_page_version():
+    return "v" + (U.read_version().get("version") or "")
+
+
+def note_page(lr, st, version):
+    """记下右侧现在显示的页面是哪一版；是旧页面就写进诊断日志。返回是不是旧页面。"""
+    stale = version != current_page_version()
+    if stale and not (st.get("page") or {}).get("stale"):
+        log(f"右侧显示的是旧页面（{version or '1.3.1 或更早'}，技能是 {current_page_version()}）：WorkBuddy 内存里的旧页面，要完全退出 WorkBuddy 再打开")
+    st["page"] = {"version": version or None, "stale": stale, "at": time.time()}
+    return stale
+
+
+def page_stale(st):
+    """最近一次打开的页面是旧的（上次记下的版本和现在的技能不一样）。"""
+    pg = st.get("page") or {}
+    return bool(pg) and (pg.get("version") or None) != current_page_version()
+
+
 def progress_version(lr):
     """进度有没有变：progress.json 和 records/ 的修改时间。学习台看到变了就重画地图。"""
     v = 0
@@ -231,6 +255,13 @@ def call_tool(name, args):
         st["pending"] = {"session": spec["session"], "title": spec.get("title"), "at": time.time()}
         save_desk(lr, st)
         alive = time.time() - st.get("seenAt", 0) < DESK_ALIVE
+        stale = page_stale(st)
+        if stale and not alive:
+            # 旧页面不会来取推过去的题：别再让 AI 反复打开学习台，先用网页文件
+            msg = (f"练习「{spec.get('title')}」已经准备好，但{STALE_TELL}这一次先把 practice.py build 输出的练习网页文件给孩子做"
+                   f"（做完点「复制学习记录」粘贴回来，用 practice.py result 读取）。不要再调用 xg_open_map。")
+            return text_result(msg, {"kind": "practice", "workspace": ws, "session": spec["session"], "title": spec.get("title"),
+                                     "items": n, "deskOpen": False, "stalePage": True, "tellParent": STALE_TELL})
         if alive:
             msg = (f"练习「{spec.get('title')}」（{n} 道题）已经推到学习台，题目会盖在地图上弹出。孩子做完，学习台会自动存好记录并在对话里说"
                    f"「我做完练习了」，那时运行 practice.py review {spec['session']} 看评价。孩子做题时别催，等消息。")
@@ -243,6 +274,8 @@ def call_tool(name, args):
         ws, lr = learner_at(args.get("workspace"))
         st = desk_state(lr)
         st["seenAt"] = time.time()
+        if args.get("page"):
+            note_page(lr, st, args.get("page"))
         save_desk(lr, st)
         pend = st.get("pending")
         return text_result("ok", {"pending": pend if pend and P.find_spec(lr, pend.get("session")) else None,
@@ -250,9 +283,14 @@ def call_tool(name, args):
     if name == "xg_open_map":
         ws, lr = learner_at(args.get("workspace"))
         subject = pick_subject(lr, args.get("subject"))
-        return text_result(f"{X.SUBJECTS[subject]}学习台已经在右侧打开（闯关地图）。孩子点一关会浮出详情，点「发给小高老师」，选好的学习内容会直接发到对话里。"
-                           "之后出题用 xg_open_practice 推到这里，不用再开新页面；进度变了地图会自己刷新。",
-                           {"kind": "map", "workspace": ws, "subject": subject})
+        msg = (f"{X.SUBJECTS[subject]}学习台已经在右侧打开（闯关地图）。孩子点一关会浮出详情，点「发给小高老师」，选好的学习内容会直接发到对话里。"
+               "之后出题用 xg_open_practice 推到这里，不用再开新页面；进度变了地图会自己刷新。")
+        out = {"kind": "map", "workspace": ws, "subject": subject}
+        if page_stale(desk_state(lr)):
+            # 上一次打开时右边是旧页面：这次多半还是（WorkBuddy 没完全退出过）
+            msg += "注意：上一次打开时" + STALE_TELL + "家长重开以前，地图用 learner.py map 生成的网页文件看，练习用网页文件做。"
+            out.update({"stalePage": True, "tellParent": STALE_TELL})
+        return text_result(msg, out)
     if name == "xg_page_data":
         ws, lr = learner_at(args.get("workspace"))
         if args.get("kind") == "practice":
@@ -267,6 +305,9 @@ def call_tool(name, args):
             with captured():
                 data = L.map_data(lr, pick_subject(lr, args.get("subject")))
             data.pop("bg", None)   # 背景图随页面模板给（window.XG_BG），不重复传
+            st = desk_state(lr)
+            note_page(lr, st, args.get("page"))
+            save_desk(lr, st)
         else:
             raise ToolError("kind 只能是 practice、practice_page 或 map")
         return text_result("ok", {"data": data})

@@ -3,6 +3,8 @@ import { reactive } from "vue";
 
 // fill_page 会把这个占位符换成小高老师头像（data URI）；整页只出现这一次
 export const LOGO = "__XG_LOGO__";
+// fill_page 填成这一版的版本号（例如 v1.3.2）。页面每次向技能取数据都带上，技能据此发现 WorkBuddy 还在用内存里的旧页面
+export const PAGE_VERSION = "__XG_VERSION__";
 
 export const host = () => window.XGHost || null;
 export function log(msg) {

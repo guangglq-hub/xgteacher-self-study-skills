@@ -527,6 +527,8 @@ class Update(unittest.TestCase):
         self.assertTrue("\"update\":\"9.9.9\"" in X.read_text(os.path.join(self.ws, "学习档案", "闯关地图-数学.html")))
         r = self.run_s("update.py", "apply")
         self.assertEqual((r["from"], r["to"]), (self.cur, "9.9.9"))
+        self.assertTrue(r["restartWorkBuddy"] and "⌘Q" in r["tellParent"])   # WorkBuddy 内存里的旧页面要完全退出才换
+        self.assertIn("routes/update.md", r["next"])
         self.assertEqual(self.version_installed(), "9.9.9")
         self.assertTrue(os.path.exists(r["archiveBackup"]))
         self.assertTrue(r["mapsRefreshed"])
@@ -537,6 +539,7 @@ class Update(unittest.TestCase):
         self.assertEqual(self.run_s("update.py", "apply")["upToDate"], True)
         r = self.run_s("update.py", "rollback")
         self.assertEqual(r["to"], self.cur)
+        self.assertTrue(r["restartWorkBuddy"])
         self.assertEqual(self.version_installed(), self.cur)
 
     def test_failed_check_is_recorded_and_retried_within_an_hour(self):
@@ -648,6 +651,25 @@ class Panel(unittest.TestCase):
             self.assertFalse("/*__XG_HOST__*/" in html or "https://" in html.split("<script>")[0])
         self.assertIn("error", self.rpc("resources/read", {"uri": "ui://xgteacher/nope"}))
         self.assertEqual(self.rpc("no/such")["error"]["code"], -32601)
+
+    def test_old_page_left_in_workbuddy_memory_is_detected(self):
+        ver = "v" + X.load_json(os.path.join(SKILL, "version.json"))["version"]
+        uri = [r["uri"] for r in self.rpc("resources/list")["result"]["resources"] if "/map/" in r["uri"]][0]
+        html = self.rpc("resources/read", {"uri": uri})["result"]["contents"][0]["text"]
+        self.assertIn(f'"{ver}"', html)   # 页面知道自己是哪一版，取数据时报上来
+        # WorkBuddy 内存里的旧页面（1.3.1 以前）取数据不报版本：算旧页面，推题不会弹，别让 AI 反复开学习台
+        self.call("xg_page_data", kind="map", workspace=self.home)
+        r = self.call("xg_open_practice", workspace=self.home, session=self.session)
+        sc = r["structuredContent"]
+        self.assertTrue(sc["stalePage"] and not sc["deskOpen"] and "⌘Q" in sc["tellParent"])
+        self.assertIn("不要再调用 xg_open_map", r["content"][0]["text"])
+        self.assertTrue(self.call("xg_open_map", workspace=self.home)["structuredContent"]["stalePage"])
+        # 家长完全退出重开以后：新页面报上这一版，一切照常
+        self.call("xg_page_data", kind="map", workspace=self.home, page=ver)
+        self.assertNotIn("stalePage", self.call("xg_open_map", workspace=self.home)["structuredContent"])
+        self.call("xg_desk_poll", workspace=self.home, page=ver)
+        sc = self.call("xg_open_practice", workspace=self.home, session=self.session)["structuredContent"]
+        self.assertTrue(sc["deskOpen"] and "stalePage" not in sc)
 
     def test_diagnostic_log_records_calls_and_page_lines_without_answers(self):
         self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "WorkBuddy", "version": "5.11"}})

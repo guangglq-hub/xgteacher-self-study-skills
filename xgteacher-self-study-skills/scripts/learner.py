@@ -73,6 +73,13 @@ def summary(lr):
     if not lr.exists:
         out["next"] = "没有学习档案：走规划路线，先建档（routes/plan.md）"
         return out
+    page = (X.load_json(os.path.join(lr.dir, ".xg-desk.json")) or {}).get("page") or {}
+    if page and out["panel"].get("state") == "ready" and (page.get("version") or None) != "v" + out["skillVersion"]:
+        # 右侧上次显示的页面不是这一版：WorkBuddy 把更新前的页面留在内存里了（routes/update.md 第 3 步）
+        out["panel"].update({"state": "old_page", "pageVersion": page.get("version"),
+                             "tellParent": "上一次打开时，右边的学习台还是更新前的旧页面（WorkBuddy 把旧页面留在了内存里）。"
+                                           "请家长完全退出 WorkBuddy（菜单栏 WorkBuddy → 退出，或按 ⌘Q；只关窗口不行），再打开、新建任务。"
+                                           "已经重开过的话，打开学习台就会换成新的。"})
     p = lr.profile
     out["profile"] = {"nickname": p["nickname"], "age": lr.age(), "grade": grade_text(p["grade"]),
                       "input": p.get("input", "voice"), "subjects": {}}

@@ -51,7 +51,9 @@ function splitName(name) {
 
 // COL 是最窄列宽；colW 是实际列宽：屏幕宽时自动拉开，最多到 COL_MAX
 const COL = 190, COL_MAX = 340, FORK = 168, PADL = 170, PADR = 220, TOP = 40, BOTTOM = 70, GAP = 36;
-export const MIN_SCALE = 0.62;   // 再小字就看不清：改成按宽度排满、在地图里上下滚
+export const MIN_SCALE = 0.62;   // 再小字就看不清：改成在地图里滚着看
+const NARROW = 620;              // 地图框比这窄（或者竖着）算窄屏：左右滑
+const FOOT = 40;                 // 左右滑时底下留给「小高老师」角标的高度，别盖住关卡名字
 
 function layout(steps, k, colW) {
   const rows = [];
@@ -87,8 +89,8 @@ function bez(a, da, b, db, t) {
 
 /**
  * 画一个单元的地图。
- * @returns {{svg: string, W: number, H: number, scale: number, scroll: boolean}}
- *   scroll：关卡太多、缩到字看不清，地图区域内上下滚（页面本身仍是一屏）
+ * @returns {{svg: string, W: number, H: number, scale: number, scroll: boolean, dir: "x"|"y"|null}}
+ *   scroll：关卡太多、缩到字看不清，在地图区域里滚着看（页面本身仍是一屏）；dir：窄屏左右滑 x，宽屏上下滚 y
  */
 export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, hasImg }) {
   const sc = scene(sceneIndex);
@@ -98,9 +100,19 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, h
     const colW = Math.max(COL, Math.min(COL_MAX, (boxW * L.H / boxH - PADL - PADR) / L.k));
     L = layout(steps, L.k, colW); L.s = Math.min(boxW / L.W, boxH / L.H);
   }
-  if (L.s < MIN_SCALE) {   // 关卡太多、一屏放不下：按宽度排满，高度往下长，在地图里滚
-    const kFit = Math.max(1, Math.min(steps.length, Math.floor((boxW / MIN_SCALE - PADL - PADR) / COL)));
-    L = layout(steps, kFit, COL); L.s = Math.min(1, boxW / L.W);
+  let dir = null;   // 一屏放不下时往哪个方向滚：x 左右滑（窄屏），y 上下滚（宽屏）
+  if (L.s < MIN_SCALE) {
+    if (boxW < NARROW || boxW < boxH) {
+      // 窄屏（手机、竖着的右侧栏）：所有关卡排成一行，高度撑满地图框，左右滑着看
+      L = layout(steps, steps.length, COL);
+      L.s = Math.max(MIN_SCALE, Math.min(1, (boxH - FOOT) / L.H));
+      dir = "x";
+    } else {
+      // 宽屏：按宽度排满，高度往下长，上下滚
+      const kFit = Math.max(1, Math.min(steps.length, Math.floor((boxW / MIN_SCALE - PADL - PADR) / COL)));
+      L = layout(steps, kFit, COL); L.s = Math.min(1, boxW / L.W);
+      dir = "y";
+    }
   }
   const { W, H, colW } = L, rnd = seeded(ch.id);
   const { state, unlocked, tally, P } = core;
@@ -234,8 +246,8 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, h
   }
   out.push("</svg>");
 
-  const scroll = H * L.s > boxH + 1 || L.s < MIN_SCALE;
-  return { svg: out.join(""), W, H, scale: L.s, scroll };
+  const scroll = dir === "x" ? W * L.s > boxW + 1 : H * L.s > boxH + 1 || L.s < MIN_SCALE;
+  return { svg: out.join(""), W, H, scale: L.s, scroll, dir: scroll ? dir || "y" : null };
 }
 
 // 单元条上的小缩略图

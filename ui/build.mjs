@@ -16,7 +16,7 @@ for (const page of PAGES) {
   if (!m) throw new Error(`${page.name}: 找不到打包好的脚本`);
   html = html.replace(m[0], () => "").replace("</body>", () => m[0].trim() + "\n</body>");   // 函数形式：JS 里的 $& 不被当成替换符
   // 运行时要填的占位符，构建后必须还在；品牌文字必须是原样的中文（fill_page 会检查）
-  for (const mark of ["__XG_LOGO__", "/*__XG_HOST__*/", "/*__XG_BOOT__*/", "小高老师", "AI 自学 skill"]) {
+  for (const mark of ["__XG_LOGO__", "__XG_VERSION__", "/*__XG_HOST__*/", "/*__XG_BOOT__*/", "小高老师", "AI 自学 skill"]) {
     if (!html.includes(mark)) throw new Error(`${page.name}: 构建结果里找不到「${mark}」`);
   }
   // 挪完再解析一遍（只解析不运行），确认脚本没被弄坏

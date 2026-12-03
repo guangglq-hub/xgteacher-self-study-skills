@@ -1,6 +1,7 @@
 // 学习台：AI 推过来的练习以遮罩盖在地图上做（不开新页面）；进度变了地图自己刷新。只在右侧面板里运行。
 // 练习页（practice.html，window.XG_DESK = true）在遮罩的 iframe 里，通过 parent.XGDesk 告诉这里做完了、要关掉。
 import { reactive } from "vue";
+import { PAGE_VERSION } from "./bridge.js";
 
 export function useDesk(H, a, onProgress) {
   const desk = reactive({
@@ -43,13 +44,13 @@ export function useDesk(H, a, onProgress) {
   };
 
   function refreshMap() {
-    H.callTool("xg_page_data", { kind: "map", workspace: a.workspace, subject: a.subject }, 30000, true)
+    H.callTool("xg_page_data", { kind: "map", workspace: a.workspace, subject: a.subject, page: PAGE_VERSION }, 30000, true)
       .then((res) => onProgress(res.structuredContent.data), () => { /* 下次轮询再试 */ });
   }
   function poll() {
     if (busy) return;
     busy = true;
-    H.callTool("xg_desk_poll", { workspace: a.workspace }, 10000, true).then((res) => {
+    H.callTool("xg_desk_poll", { workspace: a.workspace, page: PAGE_VERSION }, 10000, true).then((res) => {
       const s = res.structuredContent || {};
       pending = s.pending || null;
       if (version !== null && s.progressVersion !== version) refreshMap();

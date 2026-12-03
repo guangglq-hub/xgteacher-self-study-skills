@@ -253,6 +253,11 @@ def refresh_maps_with(sd, lr):
     return p.returncode == 0
 
 
+# WorkBuddy 把右侧页面留在内存里，技能文件换了它也接着用旧页面，只有完全退出再打开才换（routes/update.md）
+RESTART_TELL = ("技能文件已经换好了。还差一步：请完全退出 WorkBuddy（菜单栏 WorkBuddy → 退出，或按 ⌘Q；只关窗口、新建对话都不行），"
+                "再打开 WorkBuddy、新建一个任务。不然右边的学习台还会显示更新前的旧页面。")
+
+
 def cmd_apply(a, lr):
     cur = read_version()
     sd = writable_or_fail()
@@ -300,7 +305,9 @@ def cmd_apply(a, lr):
     save_state(lr, st)
     X.emit({"ok": True, "from": cur["version"], "to": new["version"], "notes": notes or new.get("notes", []),
             "archiveBackup": backup, "oldSkill": old_dest, "mapsRefreshed": refresh_maps_with(sd, lr),
-            "next": "告诉家长更新好了、新版本有什么变化；请新建一个任务继续学习（新规则在新对话里生效）。有问题说「退回上一版」"})
+            "restartWorkBuddy": True, "tellParent": RESTART_TELL,
+            "next": "按 routes/update.md 第 3 步：告诉家长更新好了、新版本有什么变化，然后请家长把 tellParent 照做（完全退出 WorkBuddy 再打开），"
+                    "重开后新建一个任务继续学习。有问题说「退回上一版」"})
 
 
 def cmd_rollback(a, lr):
@@ -315,7 +322,8 @@ def cmd_rollback(a, lr):
     keep = os.path.join(backup_root(lr), f"技能旧版-v{cur['version']}-{time.strftime('%Y%m%d-%H%M%S')}-退回前")
     sd = swap_in(target, keep)
     X.emit({"ok": True, "from": cur["version"], "to": old_v, "archiveBackup": backup, "mapsRefreshed": refresh_maps_with(sd, lr),
-            "next": "已退回上一版；请新建一个任务继续学习。想再升级就说「更新技能」"})
+            "restartWorkBuddy": True, "tellParent": RESTART_TELL,
+            "next": "已退回上一版；请家长把 tellParent 照做（完全退出 WorkBuddy 再打开），再新建一个任务继续学习。想再升级就说「更新技能」"})
 
 
 def cmd_check(a, lr):

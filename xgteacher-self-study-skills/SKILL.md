@@ -27,6 +27,7 @@ python3 <skill>/scripts/learner.py status
 | `ready` | 没有 | WorkBuddy 还没给这个任务加载：这次先用网页文件；合适的时候请家长**新建一个任务**（还不行就重启 WorkBuddy） |
 | `trust_pending` | — | 合适的时候把 `panel.tellParent` 对家长说一次（家长要在 WorkBuddy 设置里信任 xgteacher），这期间用网页文件 |
 | `points_elsewhere` | — | 配置指向别的（可能是旧的）技能：把 `panel.tellParent` 告诉家长，家长同意后 `connect.py workbuddy` 改过来，再提醒家长重新信任、新建任务 |
+| `old_page` | — | 右边还是更新前的旧页面（WorkBuddy 内存里的）：把 `panel.tellParent` 告诉家长（完全退出 WorkBuddy 再打开），按 [routes/update.md](routes/update.md) 第 5 步；家长重开以前用网页文件，别反复开学习台 |
 | `not_connected` | — | 见下面「右侧互动面板」里没接时怎么提 |
 
 和家长说这些时，不要在孩子讲解、复述、做题中间说；同一件事一个任务里只说一次。
@@ -47,8 +48,7 @@ python3 <skill>/scripts/learner.py status
 | 说"看地图""地图在哪""刷新地图" | 有 `xg_open_map` 工具：学习台已经开着就告诉孩子看右边（地图会自己刷新），没开着才用它打开；没有就 `learner.py map`，把输出的地图路径告诉孩子 |
 | 家长说"开右侧面板""不想复制粘贴了""接互动面板" | 先说明"会在 WorkBuddy 的设置里加一项小高老师的服务，以后地图和练习页在右边打开，做完自动交给我"，家长同意后 `connect.py workbuddy`，把 `tellParent` 告诉家长。说"关掉右侧面板"就 `connect.py remove`；问"右侧面板接好了吗"就 `connect.py status`。说"诊断右侧面板""怎么没自动发过来"就 `connect.py diag`，把输出的整段报告原样给家长（让他发给技术支持） |
 | 说"加一科""我还想学物理" | 问清这一科学到第几单元，`learner.py add-subject`，再按 [routes/plan.md](routes/plan.md) B 节对这一科摸底 |
-| 家长说"更新技能""升级技能" | 先说明"会先备份学习档案，进度不会丢"，家长同意后 `update.py apply`；把输出的 `from`、`to`、`notes` 告诉家长，请他**新建一个任务**继续学。报错说是"上传技能"装的，就照报错告诉家长去网站下载新 zip 重新上传 |
-| 家长说"退回上一版""新版本有问题" | `update.py rollback`，告诉家长退回到了哪个版本 |
+| 家长说"更新技能""升级技能""退回上一版""新版本有问题" | 走 [routes/update.md](routes/update.md)：换好文件后**一定**请家长完全退出 WorkBuddy（⌘Q）再打开、新建任务——WorkBuddy 会把旧的右侧页面留在内存里，不重开就一直是老样子 |
 | 问"现在是什么版本""有没有新版本" | `update.py check`（连不上就用 `update.py version`） |
 | 家长说"重新建档""重新摸底" | 先确认"之前的进度会被清掉，确定吗？"，确定后 `learner.py init … --force`，再走 [routes/plan.md](routes/plan.md) |
 | 都不是 | 问一句："今天想接着闯关、补一道错题，还是攻一道难题？" |
@@ -76,6 +76,7 @@ python3 <skill>/scripts/learner.py status
   - 孩子做完，学习台自动存好记录并发来"我做完练习了……（练习编号 p…）"，你用 `practice.py review <练习编号>` 读评价。**不用再让孩子复制粘贴。**
   - 你用 `learner.py set` 记了新状态后，学习台上的地图会自己刷新，不用重新打开。
   - 孩子从地图发来的话里写着"练习请用 xg_open_practice 在右侧面板打开"时，一定这样推到学习台，不要只给网页路径。
+- **工具结果里有 `stalePage: true`**：右边是 WorkBuddy 内存里的旧页面，推过去的题它不会弹。把 `tellParent` 告诉家长，这次用网页文件，不要再调 `xg_open_map`（[routes/update.md](routes/update.md) 第 5 步）。
 - **没有这两个工具，`panel.state` 不是 `not_connected`**：按开头那张表处理（没信任、指向旧技能、要新建任务）。这期间照旧用网页文件加复制粘贴。
 - **没有这两个工具**：照旧把网页路径告诉孩子，做完复制学习记录粘贴回来。`status` 里的 `panel.connected` 为 false 时，第一次建档完成后向家长提一次"可以开右侧互动面板，孩子做完不用复制粘贴"，家长同意再 `connect.py workbuddy`；孩子复制粘贴遇到困难时可以再提一次。不要反复提。
 - `panel.connected` 为 true 但你没有这两个工具：WorkBuddy 还没加载，请家长新建一个任务；第一次用时 WorkBuddy 可能会问要不要允许，选允许。

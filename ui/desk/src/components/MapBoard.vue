@@ -26,14 +26,27 @@ const map = computed(() => {
   });
 });
 
-// 关卡太多、在地图里滚的时候：按地图框的实际宽度（扣掉滚动条）排满，只上下滚，不出现左右滚动
+// 关卡太多、在地图里滚的时候：宽屏按地图框的实际宽度（扣掉滚动条）排满、只上下滚；窄屏排成一行、只左右滑
+let scrolledTo = "";
 function fit() {
   const m = map.value, el = inner.value;
   if (!m || !el) return;
   const svg = el.querySelector("svg.map");
   if (!svg) return;
   svg.style.width = ""; svg.style.height = "";
-  if (m.scroll) {
+  if (m.dir === "x") {
+    // 窄屏左右滑：按算好的比例定大小，第一次打开这个单元时滑到「我在这」（没有就滑到第一个能挑战的关）
+    svg.style.width = m.W * m.scale + "px"; svg.style.height = m.H * m.scale + "px";
+    const key = props.view.book + "/" + props.view.chapter;
+    if (key !== scrolledTo) {
+      scrolledTo = key;
+      const target = el.querySelector(".stage.sel") || el.querySelector(".bob") || (el.querySelector(".stage .pulse") || {}).parentNode;
+      if (target && target.getBoundingClientRect) {
+        const r = target.getBoundingClientRect(), box = el.getBoundingClientRect();
+        el.scrollLeft = Math.max(0, el.scrollLeft + r.left + r.width / 2 - box.left - el.clientWidth / 2);
+      } else el.scrollLeft = 0;
+    }
+  } else if (m.scroll) {
     const fitW = el.clientWidth / m.W;
     if (fitW >= MIN_SCALE && fitW <= 1) { svg.style.width = "100%"; svg.style.height = "auto"; }
     else {
@@ -108,7 +121,7 @@ defineExpose({ box, inner });
 </script>
 
 <template>
-  <div ref="box" class="mapbox" :class="{ scroll: map && map.scroll }"
+  <div ref="box" class="mapbox" :class="{ scroll: map && map.scroll, 'scroll-x': map && map.dir === 'x' }"
        :style="{ backgroundColor: scene(Math.max(0, ci)).bg, backgroundImage: hasImg ? `url(&quot;${bg}&quot;)` : 'none' }"
        @click="onClick" @keydown="onKey">
     <div v-if="!map" class="empty">这个单元还没有关卡</div>

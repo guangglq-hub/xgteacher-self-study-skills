@@ -4,6 +4,7 @@
 //    之后轮询学习台：AI 推来的练习盖在地图上做，进度变了地图自己刷新。
 import { createApp, markRaw, shallowReactive } from "vue";
 import App from "./App.vue";
+import { PAGE_VERSION } from "./bridge.js";
 import { useDesk } from "./useDesk.js";
 import "./desk.css";
 
@@ -23,7 +24,7 @@ if (!window.XG) {
     return H.waitToolResult().then((r) => {
       const a = (r && r.structuredContent) || H.toolInput || {};
       if (H.setLogWorkspace) H.setLogWorkspace(a.workspace);
-      return H.callTool("xg_page_data", { kind: "map", workspace: a.workspace, subject: a.subject }).then((res) => {
+      return H.callTool("xg_page_data", { kind: "map", workspace: a.workspace, subject: a.subject, page: PAGE_VERSION }).then((res) => {
         boot.inPanel = true;
         boot.xg = markRaw(res.structuredContent.data);
         if (H.flushLog) H.flushLog();
