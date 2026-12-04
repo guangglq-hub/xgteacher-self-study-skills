@@ -2,6 +2,7 @@
 
     python3 kg.py books    --subject math                     各册书和单元
     python3 kg.py find     --subject math "分数"               按名字/别名/定义找知识点
+    python3 kg.py locate   --subject math "除法"               孩子说「我要学除法了」→ 地图上的单元（按孩子年级排，任何版本的课本都行）
     python3 kg.py match    --subject math "题目原文…"           题目（错题、难题）→ 候选知识点
     python3 kg.py node     math_3a_rjb_cpt26                   一个知识点的全部信息（定义、先修、解锁、相关、习题）
     python3 kg.py next     --subject math                      下一关推荐（需要学习档案）
@@ -41,7 +42,7 @@ def book_scope(g, lr, upto_next=True):
 def main():
     X.utf8_stdout()
     p = argparse.ArgumentParser(description="查 K12-KGraph 图谱")
-    p.add_argument("cmd", choices=["books", "find", "match", "node", "next", "backfill", "diagnose", "unit"])
+    p.add_argument("cmd", choices=["books", "find", "locate", "match", "node", "next", "backfill", "diagnose", "unit"])
     p.add_argument("arg", nargs="?", help="搜索文字 / 题目原文 / 知识点编号 / 单元编号")
     p.add_argument("--subject")
     p.add_argument("--book")
@@ -77,6 +78,8 @@ def main():
     elif a.cmd == "find":
         scope = None if a.all_books else book_scope(g, lr)
         X.emit({"results": g.find(a.arg or "", scope, a.limit), "scope": "孩子学过的书" if scope else "全部"})
+    elif a.cmd == "locate":
+        X.emit(g.locate_units(a.arg or "", lr, a.limit if a.limit != 6 else 3))
     elif a.cmd == "match":
         scope = None if a.all_books else book_scope(g, lr)
         r = g.match_problem(a.arg or sys.stdin.read(), scope, a.limit)

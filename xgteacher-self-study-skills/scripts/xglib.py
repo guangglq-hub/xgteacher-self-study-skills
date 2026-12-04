@@ -171,6 +171,24 @@ class Graph:
         return d
 
     # 搜索：按名字、别名、定义找知识点
+    def node_score(self, i, text, tb=None):
+        """一个知识点和一句话有多像：名字、别名、定义都比。text 要先 norm。"""
+        tb = tb if tb is not None else bigrams(text)
+        n = self.nodes[i]
+        names = [norm(n["name"])] + [norm(a) for a in aliases(n)]
+        score = 0.0
+        for k, nm in enumerate(names):
+            if not nm:
+                continue
+            if nm == text:
+                score = max(score, 100 - k * 5)
+            elif len(nm) >= 2 and (nm in text or text in nm):
+                score = max(score, 60 + 20 * min(len(nm), len(text)) / max(len(nm), len(text)))
+            elif len(text) >= 3 and set(text) <= set(nm):   # 字都在、顺序不同：「乘法笔算」对「笔算乘法」，和同名差不多
+                score = max(score, 60 + 30 * len(text) / len(nm))
+            score = max(score, 50 * jaccard(tb, bigrams(nm)))
+        return score + 15 * jaccard(tb, bigrams(norm(n.get("definition", "") + n.get("description", ""))))
+
     def find(self, text, books=None, limit=8):
         text = norm(text)
         tb = bigrams(text)
@@ -178,22 +196,72 @@ class Graph:
         for i in self.stage_nodes():
             if books and book_of(i) not in books:
                 continue
-            n = self.nodes[i]
-            names = [norm(n["name"])] + [norm(a) for a in aliases(n)]
-            score = 0.0
-            for k, nm in enumerate(names):
-                if not nm:
-                    continue
-                if nm == text:
-                    score = max(score, 100 - k * 5)
-                elif len(nm) >= 2 and (nm in text or text in nm):
-                    score = max(score, 60 + 20 * min(len(nm), len(text)) / max(len(nm), len(text)))
-                score = max(score, 50 * jaccard(tb, bigrams(nm)))
-            score += 15 * jaccard(tb, bigrams(norm(n.get("definition", "") + n.get("description", ""))))
+            score = self.node_score(i, text, tb)
             if score >= 12:
                 res.append((score, i))
         res.sort(key=lambda x: (-x[0], self.order(book_of(x[1]))))
         return [dict(self.brief(i), score=round(s, 1)) for s, i in res[:limit]]
+
+    # 孩子说「我要学除法了」→ 地图上的单元。按单元比（单元名 + 单元里各关的名字），按离孩子当前这一册的远近排：
+    # 7 岁说「除法」就落到二下《表内除法》，不会落到「排除法」（只有一关字面带「除法」的推理单元）或高中的复数除法。
+    # 课本不是人教版也一样：知识点相同，只是在哪一册、第几单元不同，所以只认内容不认单元号。
+    def locate_units(self, text, prog=None, limit=3):
+        q = norm(re.sub(r"^(我要|我想|想要|今天|我们|老师|开始|准备|要)?(学|讲|上|复习)?(到)?(了)?", "", str(text)).strip("了。！!？? "))
+        if not q:
+            return {"query": text, "units": [], "note": "没听出要学什么"}
+        for said, book_word in sorted(SPOKEN.items(), key=lambda x: -len(x[0])):   # 孩子的说法 → 课本里的叫法（长的先换）
+            q = q.replace(said, book_word)
+        qb = bigrams(q)
+        cur = prog.current_book(self.subject) if prog and prog.exists else None
+        books = sorted(self.books, key=lambda b: b["order"])
+        idx = {b["id"]: k for k, b in enumerate(books)}
+        ci = idx.get(cur)
+        out = []
+        for b in books:
+            m = self.book_map(b["id"])
+            for ch in (m or {}).get("chapters", []):
+                un = norm(re.sub(r"^第.+?[章单元]\s*", "", ch["name"]))
+                if q == un:
+                    su = 100
+                elif q in un or (len(un) >= 2 and un in q):
+                    su = 70 + 20 * min(len(q), len(un)) / max(len(q), len(un))
+                else:
+                    su = 60 * jaccard(qb, bigrams(un))
+                # 单元里各关：名字、别名、定义都比（「认识分数」对得上《分数的初步认识》，「乘法竖式」对得上「笔算乘法」）
+                hits = sorted((self.node_score(st["id"], q, qb) for st in ch["stages"]), reverse=True)
+                good = [h for h in hits if h >= 30]
+                sn = (0.4 * hits[0] + 4 * min(len(good) - 1, 4)) if good else 0.2 * (hits[0] if hits else 0)
+                score = su + sn
+                if score < 18:
+                    continue
+                # 离孩子当前这一册越远越不像：这一册 ×1，下一册 ×0.95（别的版本可能早一学期），上一册 ×0.9，再远就明显降
+                if ci is not None:
+                    d = idx[b["id"]] - ci
+                    score *= {0: 1.0, 1: 0.95, -1: 0.9, 2: 0.7, -2: 0.75}.get(d, max(0.15, 0.6 - 0.1 * abs(d)))
+                order = sorted(ch["stages"], key=lambda x: (x["layer"], x["order"]))
+                done = [x for x in order if prog and prog.exists and prog.done(x["id"])]
+                start = next((x for x in order if not (prog and prog.exists and prog.done(x["id"]))), None)
+                if start is None:
+                    score *= 0.6   # 这个单元已经全会了：多半说的是后面那个还没学的
+                ahead = idx[b["id"]] - ci if ci is not None else 0
+                out.append({"score": round(score, 1), "book": b["id"], "bookName": b["name"], "bookShort": b["short"],
+                            **({"aheadTerms": ahead} if ahead >= 4 else {}),
+                            "chapter": ch["id"], "unit": ch["order"], "unitName": ch["name"],
+                            "start": {"id": start["id"], "name": start["name"]} if start else None,
+                            "done": len(done), "total": len(order),
+                            "matched": [x["name"] for x in sorted(order, key=lambda x: -self.node_score(x["id"], q, qb))][:4]})
+        out.sort(key=lambda u: (-u["score"], self.order(u["book"]), u["unit"]))
+        top = out[:limit]
+        # 有把握：只有一个，或第一名明显领先，或前几名是同一册连着的几个单元（从前面那个开始学）
+        sure = bool(top) and (len(top) == 1 or top[0]["score"] - top[1]["score"] >= 12 or top[1]["book"] == top[0]["book"])
+        if top:   # 同一册里的几个候选按课本顺序排：从前面那个（还有没学会的关）开始
+            same = sorted([u for u in top if u["book"] == top[0]["book"]], key=lambda u: (u["start"] is None, u["unit"]))
+            top = same + [u for u in top if u["book"] != top[0]["book"]]
+        return {"query": q, "units": top, "sure": sure,
+                "note": "先反问一句确认是不是第一个单元（不问第几单元，拿这个单元的一道代表题问「你说的是像这样的吗？」）；"
+                        "孩子说是，就用 xg_focus 把学习台带过去、从 start 开始学；说不是，再拿下一个单元问。"
+                        "带 aheadTerms 的单元比孩子现在超前好几个学期，先跟家长确认要不要提前学" +
+                        ("" if sure else "。前几个分数接近，第一个不一定对，问的时候别带倾向")}
 
     # 题目 → 候选知识点：比对相似习题、题目里直接出现的知识点名、定义相似度
     def match_problem(self, text, books=None, limit=5):
@@ -286,6 +354,11 @@ class Graph:
             refs[i] = {"name": self.name_of(i), "book": w["book"], "bookName": w["bookName"],
                        "ch": w.get("chapter", ""), "chName": w.get("unitName", "")}
         return {"id": book_id, "name": b["name"], "short": b["short"], "chapters": chapters, "refs": refs}
+
+
+# 孩子、家长嘴里的说法 → 课本里的叫法（检索单元时先换掉）
+SPOKEN = {"竖式": "笔算", "列竖式": "笔算", "列竖式算": "笔算", "用竖式算": "笔算", "竖式计算": "笔算", "怎么算": "", "九九表": "乘法口诀", "背口诀": "乘法口诀", "小数点": "小数", "百分比": "百分数",
+          "x": "方程", "未知数": "方程", "加减乘除": "四则运算", "应用题": "解决问题", "几何": "图形"}
 
 
 def aliases(n):

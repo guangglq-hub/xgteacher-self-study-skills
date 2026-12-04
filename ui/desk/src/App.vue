@@ -16,6 +16,8 @@ const core = computed(() => makeCore(shown.value, props.boot.inPanel));
 const view = reactive({ book: null, chapter: null, sel: null });
 const mainEl = ref(null), detail = ref(null), board = ref(null), fly = ref(null);
 const grow = shallowRef(null);   // 刚点亮的关卡：路上的黄色慢慢铺过去
+const guide = shallowRef(null);  // 引导：{ id, at } 从「出发」沿路亮到这一关，标「从这里开始」
+const flashCh = ref(null);       // 单元卡片闪一下
 const toast = ref("");
 
 function openBook(id) {
@@ -80,6 +82,32 @@ watch(waitingId, async (id) => {
   if (board.value) board.value.reveal(id);
 });
 
+// ---------- 引导：孩子说「我要学 XX」，小高老师确认后用 xg_focus 指了一关 ----------
+// 切到那一册那个单元（单元卡片闪一下）→ 地图从「出发」开始，路一段一段亮过去、镜头跟着走 → 那一关标「从这里开始」
+const GUIDE_SHOW = 7000;
+watch(() => props.boot.desk && props.boot.desk.state.focus, async (f) => {
+  if (!f || !f.node) return;
+  const at = f.at, alive = () => { const x = props.boot.desk.state.focus; return x && x.at === at; };
+  if (props.boot.desk.state.open) props.boot.desk.hide();
+  // 「我在这」挪了以后地图数据会刷新：等那一关出现在地图数据里（最多 6 秒；那一册不在地图里就算了）
+  for (let t = 0; t < 30 && !(core.value.findStage(f.node) && core.value.P.current === f.node); t++) await sleep(200);
+  const hit = core.value.findStage(f.node);
+  if (!hit || !alive()) return;
+  while (playing) await sleep(200);   // 得星动效先放完
+  view.sel = null;
+  view.book = bookOf(hit.ch.id); view.chapter = hit.ch.id;
+  flashCh.value = { id: hit.ch.id, at };
+  await nextTick(); await sleep(420);
+  if (!board.value || !alive()) return;
+  if (calm()) { await board.value.reveal(f.node); guide.value = { id: f.node, at, calm: true }; }
+  else {
+    guide.value = { id: f.node, at };
+    await nextTick();
+    await board.value.follow(f.node);   // 镜头从出发跟着路走到那一关
+  }
+  setTimeout(() => { if (guide.value && guide.value.at === at) guide.value = null; if (flashCh.value && flashCh.value.at === at) flashCh.value = null; }, GUIDE_SHOW);
+});
+
 // ---------- 得星动效 ----------
 const STAR_TEXT = ["讲过了 · 第 1 颗星", "练习通过 · 第 2 颗星", "举一反三通过 · 点亮这一关！"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -142,9 +170,9 @@ function onKey(e) { if (e.key === "Escape" && view.sel) view.sel = null; }
   </div>
   <div v-else class="app" @keydown="onKey">
     <TopBar :core="core" :view="view" />
-    <BookNav :core="core" :view="view" @pick-book="openBook" @pick-chapter="pickChapter" />
+    <BookNav :core="core" :view="view" :flash="flashCh && flashCh.id" @pick-book="openBook" @pick-chapter="pickChapter" />
     <div ref="mainEl" class="main">
-      <MapBoard ref="board" :core="core" :view="view" :waiting="waitingId" :wait-phase="waitPhase" :grow="grow" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
+      <MapBoard ref="board" :core="core" :view="view" :waiting="waitingId" :wait-phase="waitPhase" :grow="grow" :guide="guide" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
       <DetailPop ref="detail" :core="core" :view="view" :main-el="mainEl" @jump="jumpTo" @close="view.sel = null" />
       <button v-if="boot.desk && boot.desk.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">{{ boot.desk.state.chip }}</button>
       <div v-if="toast" class="map-toast">{{ toast }}</div>

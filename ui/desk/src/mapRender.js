@@ -85,7 +85,7 @@ function bez(a, da, b, db, t) {
  * @returns {{svg: string, W: number, H: number, scale: number, scroll: boolean}}
  *   一行排开；scroll：比地图框宽（或框太矮），在地图区域里左右滑着看（页面本身仍是一屏）
  */
-export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, bg, waiting, waitPhase, grow }) {
+export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, bg, waiting, waitPhase, grow, guide }) {
   const sc = scene(sceneIndex);
   const steps = buildSteps(ch);
   // 不管屏幕多大：所有关卡从左到右排成一行（不拐弯）。高度撑满地图框，宽了就左右滑；
@@ -188,6 +188,26 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
   });
   out.push("</g>");
 
+  // 引导（xg_focus）：从「出发」沿路一段一段画一条深蓝的线到那一关，经过的关卡依次亮一下
+  let guideMs = 0, guideStep = -1, guidePath = null, guidePer = 0;
+  const guideId = guide && guide.id && pos[guide.id] ? guide.id : null;
+  if (guideId) {
+    guideStep = steps.findIndex((st) => st.some((x) => x.id === guideId));
+    const path = [];
+    for (let i = 0; i < guideStep; i++) {
+      const pick = steps[i].find((x) => isDone(state(x.id))) || steps[i][0];   // 岔路：走已经走过的那条，没有就走第一条
+      path.push(...segs.filter((sg) => sg.id === pick.id));
+    }
+    path.push(segs.find((sg) => sg.id === guideId && sg.part === "in"));
+    const per = guide.calm ? 0 : Math.min(0.3, 2.4 / path.length);
+    guidePath = path; guidePer = per;
+    guideMs = Math.round((path.length * per + 0.25) * 1000);
+    out.push('<g class="guide-line">');
+    path.forEach((sg, k) => out.push('<path d="' + curve(sg.a, sg.da, sg.b, sg.db) + '" fill="none" stroke="' + C.navy + '" stroke-width="5" stroke-linecap="round"' +
+      (guide.calm ? "" : ' pathLength="1" class="guide-road" style="animation-delay:' + (k * per).toFixed(2) + "s;animation-duration:" + (per * 1.15).toFixed(2) + 's"') + "/>"));
+    out.push("</g>");
+  }
+
   // 起点小旗
   out.push(use("i-flag", J[0].x - 46, J[0].y - 56, 40, 56));
   out.push('<text class="mono" x="' + (J[0].x - 26) + '" y="' + (J[0].y + 22) + '" font-size="12" font-weight="700" letter-spacing="1" text-anchor="middle" fill="' + C.navy + '">出发</text>');
@@ -204,8 +224,15 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
       else if (open) { fill = C.white; ring = C.navy; icon = kindIcon; iconColor = C.navy; }
       else { fill = C.paperDeep; ring = C.line; icon = "i-lock"; iconColor = "#8a94a3"; }
       const waitHere = waiting === s.id, phase = waitHere ? waitPhase || "grading" : "";
-      let g = '<g class="stage' + (sel === s.id ? " sel" : "") + (phase === "failed" ? " wait-failed" : "") + '" tabindex="0" role="button" data-id="' + esc(s.id) + '" aria-label="' + esc(s.name) + '">';
+      // 引导经过的关卡：线走到它时亮一下；终点那关外面一圈黄光
+      const passK = guidePath ? guidePath.findIndex((sg) => sg.id === s.id && sg.part === "in") : -1, animG = passK >= 0 && !guide.calm;
+      let g = '<g class="stage' + (sel === s.id ? " sel" : "") + (animG && s.id !== guideId ? " guide-pass" : "") + (phase === "failed" ? " wait-failed" : "") + '"' +
+        (animG ? ' style="--gd:' + ((passK + 1) * guidePer).toFixed(2) + 's"' : "") + ' tabindex="0" role="button" data-id="' + esc(s.id) + '" aria-label="' + esc(s.name) + '">';
       if (st === "none" && open && !waitHere) g += '<circle class="pulse" cx="' + p.x + '" cy="' + p.y + '" r="43" fill="none" stroke="' + C.navy + '" stroke-width="1.6" stroke-dasharray="4 5"/>';
+      if (s.id === guideId) {
+        // 引导的终点：外面一圈黄光（线走到了才出现，一直轻轻呼吸）
+        g += '<circle class="guide-halo" style="animation-delay:' + (guideMs / 1000).toFixed(2) + 's" cx="' + p.x + '" cy="' + p.y + '" r="44" fill="none" stroke="' + C.yellow + '" stroke-width="9"/>';
+      }
       if (phase === "grading") {
         // 批改中：一圈黄色弧线绕着转 + 外圈深蓝虚线反着慢转
         g += '<circle class="wait-spin" cx="' + p.x + '" cy="' + p.y + '" r="41" fill="none" stroke="' + C.yellow + '" stroke-width="6" stroke-linecap="round" stroke-dasharray="70 188"/>' +
@@ -235,7 +262,14 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
              (phase === "grading" ? [0, 1, 2].map((k) => '<circle class="wait-dot" style="animation-delay:' + k * 0.2 + 's" cx="' + (tx + 60 + k * 7) + '" cy="' + (ty + 12) + '" r="2.2" fill="' + C.yellow + '"/>').join("") : "") + "</g>";
       }
       out.push(g + "</g>");
-      if (s.id === P.current && !waitHere) {
+      if (s.id === guideId && !waitHere) {
+        // 「从这里开始」：黄底深蓝字的大牌子，线走到了弹出来（这时不显示「我在这」）
+        const ax = p.x - 74 * stepDir[si], ay = p.y - 44;
+        out.push('<g class="guide-tag" style="animation-delay:' + (guideMs / 1000).toFixed(2) + 's"><g class="bob">' +
+          '<rect x="' + (ax - 46) + '" y="' + (ay - 15) + '" width="92" height="28" fill="' + C.yellow + '" stroke="' + C.navy + '" stroke-width="2"/>' +
+          '<path d="M' + (ax - 7) + " " + (ay + 13) + "h14l-7 9z" + '" fill="' + C.navy + '"/>' +
+          '<text x="' + ax + '" y="' + (ay + 4) + '" font-size="13" font-weight="800" fill="' + C.navy + '" text-anchor="middle">从这里开始</text></g></g>');
+      } else if (s.id === P.current && !waitHere) {
         // 「我在这」：深蓝小牌子 + 黄色尖角，指着正在学的那关
         const ax = p.x - 62 * stepDir[si], ay = p.y - 40;
         out.push('<g class="bob"><rect x="' + (ax - 30) + '" y="' + (ay - 14) + '" width="60" height="24" fill="' + C.navy + '"/>' +
@@ -268,7 +302,7 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
   out.push("</svg>");
 
   const scroll = W * L.s > boxW + 1 || H * L.s > boxH - FOOT + 1;
-  return { svg: out.join(""), W, H, scale: L.s, scroll };
+  return { svg: out.join(""), W, H, scale: L.s, scroll, guideMs };
 }
 
 // 章节卡片上的小图：有背景图用背景图（CSS 里裁出下边一角），没有就用这一章场景的线稿

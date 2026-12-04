@@ -113,7 +113,10 @@ def map_data(lr, subject):
     info = lr.profile["subjects"][subject]
     cur = g.order(info["book"])
     # 这一科以前的全部学期（孩子能回看已经点亮的）+ 当前册 + 往后两册（看到前面的路）
-    books = [b for b in g.books if b["order"] <= cur or b["order"] in sorted(x["order"] for x in g.books if x["order"] > cur)[:2]]
+    ahead = sorted(x["order"] for x in g.books if x["order"] > cur)[:2]
+    now = lr.progress.get("current") or ""   # 正在学的那关在更后面的册（家长同意提前学）：那一册也放进来
+    now_book = X.book_of(now) if X.subject_of(now) == subject else None
+    books = [b for b in g.books if b["order"] <= cur or b["order"] in ahead or b["id"] == now_book]
     maps = {b["id"]: g.book_map(b["id"]) for b in books}
     p = lr.profile
     progress = {

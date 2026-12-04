@@ -12,6 +12,7 @@
 给 AI 用的工具（visibility 含 model）：
     xg_open_map       {workspace, subject?}  在右侧打开学习台（闯关地图）。一个任务里打开一次就行
     xg_open_practice  {workspace, session}   把一套练习推到学习台（不开新页面；学习台没开着会提示先 xg_open_map）
+    xg_focus          {workspace, node}      孩子说「我要学 XX」、确认过以后：把「我在这」挪到那一关，学习台切到那个单元并播引导动效
 只给页面用的工具（visibility 只有 app，AI 看不到）：
     xg_page_data      {kind, workspace, …}   页面要的数据（地图 / 题目 / 学习台里做题用的整页）
     xg_desk_poll      {workspace}            学习台每隔几秒问一次：有没有新推来的练习、进度变了没有
@@ -62,6 +63,7 @@ RES_MAP = page_uri("map", ("map", "map.html"))
 SESSION_RE = re.compile(r"p\d{12}[0-9a-f]{4}")
 DESK_FILE = ".xg-desk.json"      # 学习档案里：推给学习台的练习、学习台最近一次来问的时间（不放内存，WorkBuddy 可能起好几个服务进程）
 DESK_ALIVE = 15                  # 学习台这么多秒内来问过，就算开着
+FOCUS_KEEP = 180                 # xg_focus 之后这么多秒内打开的学习台，一打开就带过去
 # WorkBuddy 会把第一次拿到的页面一直留在内存里用（技能更新了也不换），直到家长完全退出 WorkBuddy 再打开。
 # 页面每次取数据都报上自己的版本（fill_page 填的 __XG_VERSION__）；1.3.2 以前的页面不报，也算旧页面。
 STALE_TELL = ("右边的学习台还是更新前的旧页面：WorkBuddy 把旧页面留在了内存里，技能更新了它也不换。"
@@ -69,7 +71,8 @@ STALE_TELL = ("右边的学习台还是更新前的旧页面：WorkBuddy 把旧�
 
 INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧学习台：一个任务里用 xg_open_map 打开一次（闯关地图、关卡详情、做题都在这一个页面里）。"
                 "练习用 practice.py build 生成后，用 xg_open_practice 推到学习台，题目以遮罩盖在地图上弹出，不开新页面。"
-                "孩子做完，学习台会自动存好学习记录并发来「我做完练习了……（练习编号 p…）」，这时运行 practice.py review <练习编号> 拿评价。")
+                "孩子做完，学习台会自动存好学习记录并发来「我做完练习了……（练习编号 p…）」，这时运行 practice.py review <练习编号> 拿评价。"
+                "孩子说「我要学 XX」：kg.py locate 找单元，反问一句确认，确认了再用 xg_focus 把学习台带过去。")
 
 
 def ui_meta(resource, model=True):
@@ -85,6 +88,11 @@ TOOLS = [
                     "学习台没开着时结果会说，先用 xg_open_map 打开，题目会自动弹出。孩子做完会自动发回结果。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": {"type": "string", "description": "练习编号，比如 p202612021030ab12"}},
                      "required": ["workspace", "session"]}},
+    {"name": "xg_focus", "title": "把学习台带到要学的那一关",
+     "description": "孩子说「我要学 XX」，用 kg.py locate 找到单元、反问一句确认是这个以后调用：把「我在这」挪到那一关（同 learner.py current），"
+                    "右侧学习台切到那一册那个单元，从「出发」沿路亮到那一关，标上「从这里开始」。没确认不要调。",
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "node": {"type": "string", "description": "关卡编号：kg.py locate 结果里 start.id"}},
+                     "required": ["workspace", "node"]}},
     {"name": "xg_open_map", "title": "在右侧打开学习台",
      "description": "在右侧面板打开孩子的学习台：闯关地图（点亮的关卡、下一关，点一关浮出详情，可以直接把要学的内容发给小高老师），"
                     "推过来的练习也在这里做。一个任务里打开一次就行，之后出题用 xg_open_practice 推过去。",
@@ -268,6 +276,40 @@ def call_tool(name, args):
                    f"题目会自动弹出（不用再调 xg_open_practice）。孩子做完会自动发回，那时运行 practice.py review {spec['session']}。")
         return text_result(msg, {"kind": "practice", "workspace": ws, "session": spec["session"], "title": spec.get("title"),
                                  "items": n, "deskOpen": alive})
+    if name == "xg_focus":
+        ws, lr = learner_at(args.get("workspace"))
+        node = args.get("node")
+        if not isinstance(node, str) or not node:
+            raise ToolError("node 要给关卡编号（kg.py locate 结果里的 start.id）")
+        subject = X.subject_of(node)
+        if subject not in lr.profile.get("subjects", {}):
+            raise ToolError(f"档案里还没有这一科：{node}")
+        g = X.Graph(subject)
+        hit = next(((b, ch) for b in g.books for ch in (g.book_map(b["id"]) or {}).get("chapters", [])
+                    if any(st["id"] == node for st in ch["stages"])), None)
+        if not hit:
+            raise ToolError(f"地图上没有这一关：{node}（用 kg.py locate 结果里的 start.id）")
+        b, ch = hit
+        lr.progress["current"] = node
+        lr.save()
+        with captured():
+            L.refresh_maps(lr, [subject])
+        name_ = g.nodes[node]["name"]
+        st = desk_state(lr)
+        st["focus"] = {"node": node, "chapter": ch["id"], "book": b["id"], "at": time.time()}
+        save_desk(lr, st)
+        alive = time.time() - st.get("seenAt", 0) < DESK_ALIVE
+        out = {"kind": "focus", "workspace": ws, "node": node, "name": name_, "book": b["id"], "bookName": b["name"],
+               "chapter": ch["id"], "unitName": ch["name"], "deskOpen": alive}
+        where = f"{b['name']}《{ch['name']}》的「{name_}」"
+        if page_stale(st):
+            out.update({"stalePage": True, "tellParent": STALE_TELL})
+            return text_result(f"已经把「我在这」挪到{where}。但{STALE_TELL}这一次地图用 learner.py map 生成的网页文件看。", out)
+        if alive:
+            msg = f"学习台正切到{where}：从「出发」沿路亮到这一关，标着「从这里开始」。接着就从这一关开始讲。"
+        else:
+            msg = f"已经把「我在这」挪到{where}。右侧学习台没开着：调用 xg_open_map 打开，一打开就会带到这一关。"
+        return text_result(msg, out)
     if name == "xg_desk_poll":
         ws, lr = learner_at(args.get("workspace"))
         st = desk_state(lr)
@@ -278,6 +320,8 @@ def call_tool(name, args):
         pend = st.get("pending")
         return text_result("ok", {"pending": pend if pend and P.find_spec(lr, pend.get("session")) else None,
                                   "progressVersion": progress_version(lr),
+                                  # AI 刚用 xg_focus 指的那一关：学习台切过去、播引导动效（同一个 at 只播一次）
+                                  "focus": st.get("focus") if time.time() - (st.get("focus") or {}).get("at", 0) < FOCUS_KEEP else None,
                                   # 最近批改完的几套：学习台用来给「批改中」收尾（没过就停转提示，过了等星星）
                                   "results": {k: v for k, v in (st.get("results") or {}).items() if time.time() - v.get("at", 0) < 600}})
     if name == "xg_open_map":

@@ -5,7 +5,7 @@ import { CN } from "../core.js";
 import { LOGO, bgInfo, probeImg, sceneImg, sendOrCopy } from "../bridge.js";
 import { C, renderUnitMap } from "../mapRender.js";
 
-const props = defineProps({ core: Object, view: Object, waiting: String, waitPhase: String, grow: Object });
+const props = defineProps({ core: Object, view: Object, waiting: String, waitPhase: String, grow: Object, guide: Object });
 const emit = defineEmits(["select", "jump", "blank", "drawn"]);
 
 const box = ref(null), inner = ref(null);
@@ -26,7 +26,7 @@ const tu = computed(() => (ch.value ? props.core.tally(ch.value.stages) : { done
 const map = computed(() => {
   if (!ch.value || !ch.value.stages.length) return null;
   return renderUnitMap({
-    core: props.core, ch: ch.value, bookId: props.view.book, sel: props.view.sel, waiting: props.waiting, waitPhase: props.waitPhase, grow: props.grow,
+    core: props.core, ch: ch.value, bookId: props.view.book, sel: props.view.sel, waiting: props.waiting, waitPhase: props.waitPhase, grow: props.grow, guide: props.guide,
     boxW: size.value.w, boxH: size.value.h - titleH(), sceneIndex: ci.value, bg: bg.value,
   });
 });
@@ -135,6 +135,25 @@ function reveal(id) {
     })();
   });
 }
+// 引导：镜头从「出发」跟着画线走到那一关（和线画的时间一样长），不能滑就只等线画完
+function follow(id) {
+  const el = inner.value, node = el && el.querySelector('.stage[data-id="' + CSS.escape(id) + '"]');
+  const ms = (map.value && map.value.guideMs) || 0;
+  if (!el || !node) return Promise.resolve(false);
+  fit();   // 刚换上带引导线的新地图，宽度还没定：先定好再量，不然量出来的位置不对
+  const r = node.getBoundingClientRect(), b = el.getBoundingClientRect();
+  const to = Math.max(0, el.scrollLeft + r.left + r.width / 2 - b.left - el.clientWidth / 2);
+  const max = el.scrollWidth - el.clientWidth;
+  el.scrollLeft = 0;
+  const end = Math.min(max, to), t0 = performance.now(), dur = Math.max(400, ms);
+  return new Promise((ok) => {
+    (function step(now) {
+      const k = Math.min(1, (now - t0) / dur), e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      if (end > 0) el.scrollLeft = end * e;
+      if (k < 1) requestAnimationFrame(step); else ok(true);
+    })(t0);
+  });
+}
 function starEl(id, k) {
   return inner.value && inner.value.querySelector('.stage[data-id="' + CSS.escape(id) + '"] .st[data-k="' + k + '"]');
 }
@@ -145,7 +164,7 @@ function lightStar(id, k) {
   e.setAttribute("fill", C.yellow); e.setAttribute("stroke", C.navy);
   e.classList.add("lit");
 }
-defineExpose({ box, inner, reveal, starRect, lightStar });
+defineExpose({ box, inner, reveal, follow, starRect, lightStar });
 </script>
 
 <template>

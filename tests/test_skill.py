@@ -92,6 +92,48 @@ class GraphData(unittest.TestCase):
         self.assertEqual(r["candidates"][0]["name"], "平均分")
 
 
+class Locate(unittest.TestCase):
+    """孩子说「我要学 XX」→ 地图上的单元：按年级排，哪个版本的课本都行；结果要求先反问确认。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.homes = {}
+        for key, birth, grade, term in (("2上", "2019-03", "2", "上"), ("3上", "2018-03", "3", "上"), ("4上", "2017-03", "4", "上")):
+            h = tempfile.mkdtemp(prefix="xg-test-")
+            run("learner.py", "init", "--nickname", "小禾", "--birth", birth, "--grade", grade, "--term", term,
+                "--unit", "1", "--subject", "math", home=h)
+            cls.homes[key] = h
+
+    @classmethod
+    def tearDownClass(cls):
+        for h in cls.homes.values():
+            shutil.rmtree(h, ignore_errors=True)
+
+    def loc(self, who, text):
+        return run("kg.py", "locate", text, "--subject", "math", home=self.homes[who])[1]
+
+    def test_division_by_grade(self):
+        d = self.loc("2上", "我要学除法了")
+        top = d["units"][0]
+        self.assertEqual((top["bookShort"], top["unitName"]), ("二下", "表内除法（一）"))   # 同一册几个除法单元，从前面那个开始
+        self.assertTrue(d["sure"])
+        self.assertIn("反问", d["note"])
+        self.assertTrue(top["start"]["id"].startswith("math_2b"))
+        self.assertFalse(any("推理" in u["unitName"] for u in d["units"]))   # 7 岁说的除法不是「排除法」
+        self.assertEqual(self.loc("4上", "除法")["units"][0]["unitName"], "除数是两位数的除法")
+
+    def test_spoken_words_and_word_order(self):
+        self.assertEqual(self.loc("3上", "乘法竖式")["units"][0]["unitName"], "多位数乘一位数")   # 竖式 → 笔算，「乘法笔算」对「笔算乘法」
+        self.assertEqual(self.loc("4上", "乘法竖式")["units"][0]["unitName"], "三位数乘两位数")
+        self.assertEqual(self.loc("3上", "列竖式算除法")["units"][0]["unitName"], "除数是一位数的除法")
+        self.assertEqual(self.loc("3上", "认识分数")["units"][0]["unitName"], "分数的初步认识")
+
+    def test_far_ahead_is_flagged(self):
+        top = self.loc("2上", "有理数")["units"][0]
+        self.assertGreaterEqual(top.get("aheadTerms", 0), 4)
+        self.assertEqual(self.loc("2上", "我要学了")["units"], [])
+
+
 class LearnerFlow(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="xg-test-")
@@ -679,6 +721,7 @@ class Panel(unittest.TestCase):
         self.assertIn(map_uri, listed)
         self.assertEqual(tools["xg_open_map"]["_meta"]["workbuddy"]["ui"]["launchSurface"], "panel")
         self.assertNotIn("_meta", tools["xg_open_practice"])
+        self.assertNotIn("_meta", tools["xg_focus"])   # AI 用的工具
         self.assertEqual(tools["xg_desk_poll"]["_meta"]["ui"]["visibility"], ["app"])
         self.assertEqual(tools["xg_save_practice"]["_meta"]["ui"]["visibility"], ["app"])   # AI 看不到
         for uri in listed + ["ui://xgteacher/practice", "ui://xgteacher/map"]:   # 老地址也还能读
@@ -690,6 +733,22 @@ class Panel(unittest.TestCase):
             self.assertFalse("/*__XG_HOST__*/" in html or "https://" in html.split("<script>")[0])
         self.assertIn("error", self.rpc("resources/read", {"uri": "ui://xgteacher/nope"}))
         self.assertEqual(self.rpc("no/such")["error"]["code"], -32601)
+
+    def test_focus_moves_desk_to_the_unit(self):
+        self.call("xg_desk_poll", workspace=self.home)
+        r = self.call("xg_focus", workspace=self.home, node="math_2b_rjb_cpt5")
+        sc = r["structuredContent"]
+        self.assertEqual((sc["book"], sc["chapter"], sc["name"]), ("math_2b_rjb", "math_2b_rjb_ch2", "平均分"))
+        self.assertTrue(sc["deskOpen"])
+        self.assertIn("从这里开始", r["content"][0]["text"])
+        self.assertEqual(X.load_json(os.path.join(self.home, "学习档案", "progress.json"))["current"], "math_2b_rjb_cpt5")
+        f = self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["focus"]
+        self.assertEqual((f["node"], f["chapter"]), ("math_2b_rjb_cpt5", "math_2b_rjb_ch2"))
+        self.assertTrue(self.call("xg_focus", workspace=self.home, node="math_9z_nope").get("isError"))
+        # 正在学的那关在很后面的册（家长同意提前学）：那一册也放进地图数据
+        self.call("xg_focus", workspace=self.home, node="math_7a_rjb_cpt3")
+        data = self.call("xg_page_data", kind="map", workspace=self.home)["structuredContent"]["data"]
+        self.assertIn("math_7a_rjb", data["maps"])
 
     def test_old_page_left_in_workbuddy_memory_is_detected(self):
         ver = "v" + X.load_json(os.path.join(SKILL, "version.json"))["version"]

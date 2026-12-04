@@ -12,8 +12,9 @@ export function useDesk(H, a, onProgress) {
     chip: "",             // 没做完先回地图时，地图上「接着做」的按钮
     title: "",            // 遮罩顶栏上的练习名
     waiting: null,        // 做完发出去了、等小高老师批改的那一关（地图上显示「批改中」，星星落下或超时后清掉）
+    focus: null,          // 小高老师用 xg_focus 指的那一关 {node, chapter, book, at}：地图切过去、播引导动效
   });
-  let pending = null, loaded = null, loadedNode = null, version = null, autoBack = 0;
+  let pending = null, loaded = null, loadedNode = null, version = null, autoBack = 0, focusAt = null;
   const finished = {};
 
   function show() { desk.open = true; desk.chip = ""; }
@@ -68,6 +69,8 @@ export function useDesk(H, a, onProgress) {
       // 「批改中」的那一套批改完了：记下过没过（地图据此收尾：没过停转提示，过了等星星）
       const w = desk.waiting, r = w && s.results && s.results[w.session];
       if (r && w.passed === null) desk.waiting = { ...w, passed: r.passed !== false, gradedAt: Date.now() };
+      // 小高老师刚指了一关（孩子说「我要学 XX」、确认过）：同一次只播一次引导
+      if (s.focus && s.focus.at !== focusAt) { focusAt = s.focus.at; desk.focus = { ...s.focus }; }
       // 新推来的一套（不是正在做、也没做完的）：直接盖上来
       if (pending && !finished[pending.session] && loaded !== pending.session) open(pending);
       return FAST;

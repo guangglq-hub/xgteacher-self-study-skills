@@ -193,6 +193,18 @@ button:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 .road-grow.g-out { animation-delay: .85s; }
 @keyframes roadGrow { to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .road-grow { animation: none; stroke-dashoffset: 0; } }
+/* 引导（xg_focus）：深蓝线一段一段画到那一关；经过的关卡依次亮一下；终点一圈黄光 +「从这里开始」 */
+.guide-road { stroke-dasharray: 1 1; stroke-dashoffset: 1; animation: roadGrow .3s linear forwards; }
+.guide-line { pointer-events: none; }
+.stage.guide-pass .ring { animation: earned 1s ease-out var(--gd, 0s); }
+.guide-halo { opacity: 0; transform-box: fill-box; transform-origin: center; animation: haloIn .5s cubic-bezier(.16,1,.3,1) forwards, haloBreath 1.6s ease-in-out infinite; }
+@keyframes haloIn { from { opacity: 0; transform: scale(.6); } to { opacity: .9; transform: scale(1); } }
+@keyframes haloBreath { 50% { stroke-width: 4; } }
+.guide-tag { opacity: 0; animation: tagPop .45s cubic-bezier(.16,1,.3,1) forwards; }
+@keyframes tagPop { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.chapter.flash { animation: chFlash .7s ease-in-out 3; }
+@keyframes chFlash { 50% { background: var(--yellow); } }
+@media (prefers-reduced-motion: reduce) { .guide-road, .guide-halo, .guide-tag, .chapter.flash, .stage.guide-pass .ring { animation: none; opacity: 1; stroke-dashoffset: 0; } }
 
 /* 批改中：练习发出去以后，那一关转圈等小高老师记成绩 */
 .wait-spin { transform-box: fill-box; transform-origin: center; animation: waitSpin 1.1s linear infinite; }

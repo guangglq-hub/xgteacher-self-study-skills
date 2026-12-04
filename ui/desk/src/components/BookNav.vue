@@ -1,13 +1,21 @@
 <script setup>
 // 册和章连成一块：上面一排册（上一册、这一册、后面两册，其余收进「全部册」），下面紧接着是选中这一册的各章
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { CN } from "../core.js";
 import { sceneThumbSvg } from "../mapRender.js";
 import { bgInfo, probeImg, sceneImg } from "../bridge.js";
 
-const props = defineProps({ core: Object, view: Object });
+const props = defineProps({ core: Object, view: Object, flash: String });
 const emit = defineEmits(["pick-book", "pick-chapter"]);
 const allOpen = ref(false);
+// 引导到别的单元：那张单元卡片滑到看得见的地方再闪
+watch(() => props.flash, (id) => {
+  if (!id) return;
+  nextTick(() => {
+    const el = document.querySelector('.chapter[data-ch="' + CSS.escape(id) + '"]');
+    if (el && el.scrollIntoView) el.scrollIntoView({ inline: "center", block: "nearest", behavior: "smooth" });
+  });
+});
 
 const learner = computed(() => props.core.learner);
 const list = computed(() => props.core.BOOKS.filter((b) => props.core.DATA[b[0]]));
@@ -62,7 +70,7 @@ onBeforeUnmount(() => document.removeEventListener("click", outside));
       </button>
     </div>
     <div class="chapters">
-      <button v-for="c in chapters" :key="c.id" class="chapter" :class="{ on: c.id === view.chapter }" :title="c.cn + ' ' + c.name" type="button" @click="emit('pick-chapter', c.id)">
+      <button v-for="c in chapters" :key="c.id" class="chapter" :class="{ on: c.id === view.chapter, flash: c.id === flash }" :data-ch="c.id" :title="c.cn + ' ' + c.name" type="button" @click="emit('pick-chapter', c.id)">
         <span v-if="c.allDone" class="flag done">通关</span>
         <span v-else-if="c.here" class="flag here">在学</span>
         <span v-if="c.img" class="thumb img" :style="{ backgroundImage: `url(&quot;${c.img}&quot;)` }"></span>
