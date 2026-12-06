@@ -13,6 +13,8 @@
                                                                 存一条学习记录（复述、错题、攻题…）
     python3 learner.py map [--subject math]                     重新生成闯关地图页面
     python3 learner.py current math_3a_rjb_cpt26                标记"正在学"的关卡
+    python3 learner.py unit math_3a_rjb_ch8 explored --evidence records/xg-…json
+                                                                单元小结：单元复习过了（reviewed）/ 深入探究过了（explored，得探究徽章）
 
 状态：none 没学 / explained 讲过 / practiced 练习通过 / mastered 举一反三通过 / default 默认已会
 学习档案默认在当前目录的「学习档案/」，也可以用 --home 指定。
@@ -124,6 +126,8 @@ def map_data(lr, subject):
         "defaultBooks": lr.progress.get("defaultBooks", []),
         "current": lr.progress.get("current") if X.subject_of(lr.progress.get("current") or "") == subject else None,
         "items": {k: {"state": v["state"]} for k, v in lr.progress["items"].items() if X.subject_of(k) == subject},
+        # 单元小结：复习过、深入探究过（探究徽章）的单元。不算星，只在地图终点那一站显示
+        "units": {k: {m: v[m] for m in UNIT_MARKS if v.get(m)} for k, v in (lr.progress.get("units") or {}).items() if X.subject_of(k) == subject},
     }
     return {"subject": subject, "subjectName": g.name,
             "books": [[b["id"], b["short"]] for b in books], "maps": maps, "progress": progress, "bg": X.map_backgrounds(),
@@ -306,6 +310,30 @@ def cmd_current(a, lr):
     X.emit({"ok": True, "current": a.node, "maps": refresh_maps(lr, [X.subject_of(a.node)])})
 
 
+UNIT_MARKS = ("reviewed", "explored")
+
+
+def cmd_unit(a, lr):
+    """单元小结：单元复习（reviewed）、深入探究（explored）过了就记一笔。不改关卡的星星。"""
+    if not lr.exists:
+        X.fail("还没有学习档案")
+    if a.mark not in UNIT_MARKS:
+        X.fail("只能记 reviewed（单元复习过了）或 explored（深入探究过了）")
+    g = X.Graph(X.subject_of(a.chapter))
+    if g.nodes.get(a.chapter, {}).get("kind") != "chapter":
+        X.fail(f"这不是单元编号：{a.chapter}（单元编号像 math_3a_rjb_ch8）")
+    units = lr.progress.setdefault("units", {})
+    u = units.setdefault(a.chapter, {})
+    u[a.mark] = X.today()
+    u.setdefault("history", []).append({"mark": a.mark, "date": X.today(), **({"note": a.note} if a.note else {})})
+    u["history"] = u["history"][-10:]
+    if a.evidence:
+        u.setdefault("evidence", []).append(a.evidence)
+    lr.save()
+    X.emit({"ok": True, "unit": a.chapter, "name": g.name_of(a.chapter), "marks": {m: u[m] for m in UNIT_MARKS if u.get(m)},
+            "maps": refresh_maps(lr, [g.subject])})
+
+
 def cmd_record(a, lr):
     if not lr.exists:
         X.fail("还没有学习档案")
@@ -327,7 +355,7 @@ def main():
     X.utf8_stdout()
     p = argparse.ArgumentParser(description="孩子的学习档案")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("status", "init", "add-subject", "set", "mark", "apply-diagnosis", "record", "map", "current"):
+    for name in ("status", "init", "add-subject", "set", "mark", "apply-diagnosis", "record", "map", "current", "unit"):
         sp = sub.add_parser(name)
         sp.add_argument("--home")
     s = sub.choices
@@ -358,6 +386,10 @@ def main():
     s["apply-diagnosis"].add_argument("--asked", type=int, default=0, help="一共考了几个知识点（用来算错误率）")
     s["map"].add_argument("--subject")
     s["current"].add_argument("node")
+    s["unit"].add_argument("chapter", help="单元编号，例如 math_3a_rjb_ch8")
+    s["unit"].add_argument("mark", help="reviewed 单元复习过了 / explored 深入探究过了")
+    s["unit"].add_argument("--evidence")
+    s["unit"].add_argument("--note")
     a = p.parse_args()
     lr = X.Learner(a.home)
     if a.cmd == "status":
@@ -376,6 +408,8 @@ def main():
         cmd_apply_diagnosis(a, lr)
     elif a.cmd == "current":
         cmd_current(a, lr)
+    elif a.cmd == "unit":
+        cmd_unit(a, lr)
     elif a.cmd == "map":
         if not lr.exists:
             X.fail("还没有学习档案")

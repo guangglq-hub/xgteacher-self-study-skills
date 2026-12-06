@@ -37,7 +37,9 @@
 ```
 
 - `attempts[].t`：从题目出现到这次作答的毫秒数；`answer` 是孩子作答的可读形式（选项字母、填的内容、连线结果、排序结果）。
-- 每题最多 3 次；3 次都错 `finalCorrect` 为 false，页面会给出正确答案和讲解。
+- 机会：判断题 1 次，其他 2 次（题目里写了 `tries` 就按它）；用完都错 `finalCorrect` 为 false，页面会给出正确答案和讲解。
+- 分问题（apply）拆成几道连着的题，`qid` 是 `q3a`、`q3b`，记录里带 `no`（第几大题）、`part`（第几问）。
+- 解答题（solve）多 `work`（孩子写 / 说的过程，每行一步）、`workMath`（页面转成的算式），每次提交的 `attempts[].work` 是当时的过程；没有标准答案、交给老师批改的题 `pending: true`，不算进 `summary.total`，`summary.teacher` 是这种题有几道。
 
 ## 操作流水 `ops`（提交之前的过程）
 
@@ -51,6 +53,8 @@
 | `link` / `unlink` | 连线：连上 / 擦掉一根线（包括连到别处时自动拆掉的旧线） | "左 → 右" |
 | `add` / `remove` / `move` | 排序：放入 / 退回 / 拖动换位置（`from`、`to` 是第几个） | 卡片文字 |
 | `hint` | 点了提示 | — |
+| `read` | 点了「听题」小喇叭 | — |
+| `work` | 解答题：过程停住超过 1.5 秒的内容 | 当时框里的全部过程 |
 | `away` | 离开页面（切窗口、回到 WorkBuddy 对话）超过 2 秒，`ms` 是离开多久 | — |
 | `submit` | 提交，`ok` 是对错 | 提交的答案 |
 
@@ -72,6 +76,8 @@
 | `wrongOrSlow` | 错过或用时超过 90 秒的题：题干、每次作答、提示次数、用时 |
 | `process` | 提交前的过程有特点的题：`flags`（自己改对 / 犹豫 / 先看提示再答 / 答得太快 / 中途离开页面）、`timeline` 一行时间线、`drafts`（填空停住过的内容）、`revisionsBeforeFirstSubmit`、`firstActionSec`（多久才开始动手）、`longestPauseSec`（最长停顿） |
 | `processSummary` | 上面几类各有几道题 |
+| `solve` / `solveHow` | 解答题：题目、得分点 `steps`、孩子的过程 `work` / `workMath`、最后结果、`needsTeacher`（要你判的）；`solveHow` 是怎么批改 |
+| `unit` / `next` | 单元复习、深入探究：单元编号，过了下一步记什么 |
 
 过程分析只用来讲评，**不影响是否通过**。怎么跟孩子说见 [../learn/practice.md](../learn/practice.md) 第 5 步。
 
@@ -81,6 +87,9 @@
 |---|---|
 | 练习 practice | 最终答对 ≥ 80% 且一次答对 ≥ 60% |
 | 举一反三 transfer | 最终答对 ≥ 70% 且一次答对 ≥ 50% |
+| 跳关挑战 skip | 最终答对 ≥ 90% 且一次答对 ≥ 80%，没看提示 |
+| 单元复习 review | 最终答对 ≥ 80% 且一次答对 ≥ 60%（不加星，`learner.py unit … reviewed`） |
+| 深入探究 explore | 自动判分的题最终答对 ≥ 60%，再看 `solve` 里的过程（不加星，`learner.py unit … explored` 得徽章） |
 | 摸底 diagnose | 按知识点：一次答对 ≥ 一半算会 |
 
 记录文件存进 `学习档案/records/`，并挂在对应知识点的 `evidence` 下，作为"学完留下的证据"。

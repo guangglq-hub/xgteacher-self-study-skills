@@ -221,7 +221,7 @@ def same_percent_trap(it):
 def check_items(spec):
     errors, warnings = [], []
     for k, it in enumerate(spec.get("items") or [], 1):
-        where = f"第 {k} 题"
+        where = it.get("_where") or f"第 {k} 题"
         v = it.get("visual") if isinstance(it.get("visual"), dict) else None
         q = str(it.get("q", ""))
         words = " ".join([q, str(it.get("hint", ""))] + [str(o) for o in it.get("options") or []])

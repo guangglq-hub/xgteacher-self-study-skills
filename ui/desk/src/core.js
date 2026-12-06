@@ -99,6 +99,28 @@ export function makeCore(XG, inPanel) {
       "2. " + backLine() + "\n3. 每过一关就更新我的闯关地图，告诉我下一关是什么；一次不要学太多，我说累了就停。";
   }
 
+  // ---------- 单元小结：单元复习（随时，点亮过几关就能复习）、深入探究（这个单元全部点亮以后）
+  const unitMarks = (chId) => ((P.units || {})[chId]) || {};
+  function unitHead(ch, kind, step) {
+    const lit = ch.stages.filter((s) => isDone(state(s.id))), tu = tally(ch.stages);
+    const hit = ch.stages[0] ? findStage(ch.stages[0].id) : null;
+    return "【xgteacher 自学闯关 · " + kind + "】\n请用 xgteacher-self-study-skills 技能给我做这个单元的" + kind + "。\n阶段：" + kind + "（" + step + "）\n" +
+      "单元编号：" + ch.id + "\n单元：" + (hit ? where({ ...hit, ch }) : "第" + CN[ch.order - 1] + "单元《" + ch.name + "》") + "（共 " + tu.total + " 关，已点亮 " + tu.done + " 关）\n" +
+      "学习者：" + who() + "\n" +
+      "已经点亮的关卡：" + (lit.map((s) => s.id + "（" + s.name + "）").join("、") || "还没有") + "\n";
+  }
+  function unitReviewPrompt(ch) {
+    return unitHead(ch, "单元复习", "review") + "这一步请你：\n" +
+      "1. 按 learn/unit.md 出一组单元复习题：把上面已经点亮的知识点混在一起考，基础和中等都有，至少一道生活里的应用题。\n" +
+      "2. " + backLine() + "\n3. 告诉我这个单元哪几个知识点最稳、哪几个要再练一练。复习不加星，过了在单元小结上记一笔。";
+  }
+  function unitExplorePrompt(ch) {
+    return unitHead(ch, "深入探究", "explore") + "这一步请你：\n" +
+      "1. 按 learn/unit.md 出 3–5 道深入探究题：综合用到这个单元和以前学过的知识，放在生活里的真实问题里，要想好几步。\n" +
+      "2. 解答题我会把解题过程说出来或写下来，你看我的过程，告诉我哪一步想得好、哪一步缺了。\n" +
+      "3. " + backLine() + "探究不加星，过了给我这个单元的探究徽章。";
+  }
+
   // 根据孩子在这一关走到哪一步，生成下一步要发给 AI 的话
   function promptFor(hit) {
     const s = hit.s, st = state(s.id);
@@ -167,6 +189,6 @@ export function makeCore(XG, inPanel) {
   return {
     XG, BOOKS, DATA, P, learner, inPanel: !!inPanel,
     state, uniqueStages, tally, bookRank, prereqsOf, unlocked, findStage,
-    where, pointsOf, unitPrompt, promptFor, skipPrompt, nextAfter, startChapter,
+    where, pointsOf, unitPrompt, promptFor, skipPrompt, nextAfter, startChapter, unitMarks, unitReviewPrompt, unitExplorePrompt,
   };
 }

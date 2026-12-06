@@ -40,6 +40,7 @@ python3 <skill>/scripts/learner.py status
 |---|---|
 | `hasProfile` 为 false（第一次用） | [routes/plan.md](routes/plan.md) —— 建档、摸底、画地图 |
 | 消息以【xgteacher 自学闯关 · 跳关挑战】开头（孩子在地图上点了「我已经会了」） | [learn/skip.md](learn/skip.md)：不讲解，直接出一组更难的题，过了就点亮这一关 |
+| 消息以【xgteacher 自学闯关 · 单元复习】或【xgteacher 自学闯关 · 深入探究】开头（孩子点了地图上单元终点的「单元小结」） | [learn/unit.md](learn/unit.md)：不加星的复习 / 拓展，单元编号在消息里 |
 | 消息是从闯关地图复制来的（以【xgteacher 自学闯关】开头，带"知识点编号"和"阶段"） | 直接进学习循环：阶段 explain → [learn/explain.md](learn/explain.md)；practice → [learn/practice.md](learn/practice.md)；transfer → [learn/transfer.md](learn/transfer.md) |
 | 带了做错的题（图片或文字），或说"错题""这题错了""补差" | [routes/remedy.md](routes/remedy.md) |
 | 带了一道题，想弄透、要多种解法、"这题怎么想" | [routes/deep-dive.md](routes/deep-dive.md) |
@@ -64,7 +65,11 @@ python3 <skill>/scripts/learner.py status
 1. **听讲解** [learn/explain.md](learn/explain.md)：按孩子的年龄讲；**用 WorkBuddy 自己的能力在对话里配示意图或演示动画**；说听不懂就换更通俗的讲法。
 2. **自己讲** [learn/retell.md](learn/retell.md)：费曼复述，对照图谱要点检查；关键定义背一遍。→ 记成 `explained`（讲过）
 3. **练习** [learn/practice.md](learn/practice.md)：用练习网页模板出题，读孩子的操作记录评价。→ 通过记成 `practiced`（练习通过）
-4. **举一反三** [learn/transfer.md](learn/transfer.md)：换情境、稍难一点。→ 通过记成 `mastered`（举一反三通过，只有这一档才算会）
+4. **举一反三** [learn/transfer.md](learn/transfer.md)：中等难度，要想两步以上。→ 通过记成 `mastered`（举一反三通过，只有这一档才算会）
+
+一个单元的关卡学完后，地图终点的「单元小结」里还有**单元复习**和**深入探究**（拓展，不算学习阶段、不加星），见 [learn/unit.md](learn/unit.md)。
+
+出题统一要求（细则在各步骤的文件和 [build/practice-templates.md](build/practice-templates.md)）：选择题一律 4 个选项；判断题 1 次机会、其他 2 次；题型要杂；生活例子要自然、别硬编，初中高中以直接的数学题为主，几何题配图；一二年级的题页面自带「听题」。
 
 练习没过：换一种讲法再来；还不过就转补差，沿先修往回补（`kg.py backfill`）。
 
@@ -93,6 +98,7 @@ python3 <skill>/scripts/learner.py status
 | 改一关的状态（自动刷新地图） | `learner.py set <编号> explained\|practiced\|mastered\|none` |
 | 应用摸底结果 | `learner.py apply-diagnosis --book … --unit … --failed … --asked …` |
 | 存一条学习记录 | `learner.py record --kind retell\|remedy\|deepdive --node <编号> --json '{…}'` |
+| 单元小结：复习过 / 深入探究过（徽章） | `learner.py unit <单元编号> reviewed\|explored --evidence records/…` |
 | 重新生成地图 | `learner.py map` |
 | 查知识点、先修、相关、课本习题 | `kg.py node <编号>` |
 | 按名字找知识点 | `kg.py find --subject math "分数"` |

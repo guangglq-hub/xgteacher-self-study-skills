@@ -258,3 +258,24 @@ html[data-shape="tall"] .legend { display: none; }
 html[data-shape="tall"] .panel { padding: 12px 14px; }
 html[data-shape="tall"] .panel h3 { font-size: 18px; }
 html[data-shape="tall"] .upd-pop { width: min(270px, calc(100vw - 30px)); }
+
+/* 单元小结：地图终点那一站（单元复习 + 深入探究），点开浮出 */
+.unit-end:hover .label, .unit-end:focus .label, .unit-end.sel .label { stroke-opacity: 1; stroke-width: 2; }
+.unit-glow { animation: unitGlow 2.4s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes unitGlow { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+.unit-list { list-style: none; margin: 10px 0 4px; padding: 0; max-height: 180px; overflow: auto; border: 1px solid var(--line); }
+.unit-list li { display: flex; align-items: center; gap: 8px; font-size: 13px; padding: 5px 9px; border-bottom: 1px solid var(--paper-deep, #e9e5da); color: var(--muted); }
+.unit-list li:last-child { border-bottom: 0; }
+.unit-list li.done { color: var(--navy); }
+.u-stars { display: inline-flex; gap: 1px; flex: 0 0 auto; }
+.u-stars svg { width: 12px; height: 12px; fill: #e9e5da; stroke: #bdc5ce; stroke-width: 1.5; }
+.u-stars svg.on { fill: var(--yellow); stroke: var(--navy); }
+.unit-part { margin-top: 12px; border: 1px solid var(--navy); padding: 11px 12px; background: var(--white); }
+.unit-part .p-head { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+.unit-part .hint { text-align: left; font-size: 12.5px; line-height: 1.6; }
+.unit-part.explore { border-width: 2px; box-shadow: 4px 4px 0 var(--yellow); }
+.unit-part.locked { box-shadow: none; border-color: var(--line); }
+.u-mark { font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border: 1px solid var(--navy); }
+.u-mark.gold { background: var(--yellow); }
+.copy[disabled] { background: var(--paper); color: var(--muted); border-color: var(--line); cursor: default; }
+@media (prefers-reduced-motion: reduce) { .unit-glow { animation: none; } }

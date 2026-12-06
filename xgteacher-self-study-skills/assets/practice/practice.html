@@ -252,6 +252,48 @@
   html[data-shape="tall"] .title h1 { font-size: 16px; margin-bottom: 4px; }
   html[data-shape="tall"] .tools { margin-left: auto; }
   html[data-shape="tall"] .dot { width: 22px; height: 22px; font-size: 11px; }
+  /* 听题（一二年级）：小喇叭，读到哪一段哪一段亮一下 */
+  .read-btn { display: inline-flex; align-items: center; gap: 5px; border: 1.5px solid var(--ink); background: var(--yellow); color: var(--ink);
+              font-size: 15px; font-weight: 700; padding: 5px 11px 5px 8px; }
+  .read-btn svg { width: 20px; height: 20px; }
+  .read-btn.on { background: var(--ink); color: var(--yellow); }
+  .read-btn.on svg { animation: knob .8s ease-in-out infinite; }
+  .reading { box-shadow: 0 0 0 3px var(--yellow) !important; transition: box-shadow .15s; }
+  .q.reading { background: var(--gold-soft); }
+  .qtype .lv { font-style: normal; margin-left: 8px; background: var(--ink); color: var(--yellow); padding: 1px 6px; }
+
+  /* 几问共用的题干：和这一问写在一起，题干正常字重、这一问加粗 */
+  .q .stem { font-weight: 400; }
+  .dot.part { margin-left: -5px; border-left-style: dashed; }
+  .dot.wait { background: var(--gold-soft); border-color: var(--ink); color: var(--ink); }
+
+  /* 解答题：说或写过程 → 马上转成算式核对 → 填最后结果 */
+  .solve { display: flex; flex-direction: column; gap: 8px; }
+  .solve-h { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .solve-h b { font-size: 16px; }
+  .mic-tip { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--soft); }
+  .mic-tip svg { width: 16px; height: 16px; color: var(--ink); }
+  .solve textarea { font: inherit; font-size: 18px; line-height: 1.6; padding: 10px 12px; border: 1px solid var(--line); border-bottom: 3px solid var(--ink);
+                    background: var(--card); color: var(--ink); resize: vertical; min-height: 110px; width: 100%; }
+  .solve textarea:focus { outline: none; border-color: var(--ink); border-bottom-color: var(--yellow); }
+  .symbar { display: flex; flex-wrap: wrap; gap: 5px; }
+  .symbar button { min-width: 38px; height: 34px; padding: 0 8px; border: 1px solid var(--line); background: var(--card); font: 600 17px "Times New Roman", "PingFang SC", serif; }
+  .symbar button:hover { border-color: var(--ink); }
+  .work-view { background: var(--paper); border: 1px dashed var(--line); padding: 8px 12px; font: 17px/1.7 "Times New Roman", "PingFang SC", serif; min-height: 40px; }
+  .wv-h { display: block; font: 12px var(--mono); color: var(--soft); letter-spacing: .06em; }
+  .wv-l i { font: 700 11px var(--mono); font-style: normal; color: var(--soft); margin-right: 8px; }
+  .solve-final { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .solve-final b { font-size: 16px; }
+  .solve-final.note { font-size: 14px; color: var(--soft); }
+  .solve-final input { font: inherit; font-size: 22px; font-weight: 700; padding: 8px 14px; border: 1px solid var(--line); border-bottom: 3px solid var(--ink);
+                       width: 220px; text-align: center; background: var(--card); color: var(--ink); }
+  .solve-final input:focus { outline: none; border-color: var(--ink); border-bottom-color: var(--yellow); }
+  .solve-final .unit { font-size: 20px; color: var(--soft); }
+  @media (prefers-reduced-motion: reduce) { .read-btn.on svg { animation: none; } }
+
+  html[data-shape="tall"] .solve textarea { font-size: 16px; }
+  html[data-shape="tall"] .solve-final input { width: 100%; flex: 1 1 100%; }
+  html[data-shape="tall"] .read-btn { font-size: 14px; padding: 4px 9px 4px 6px; }
   html[data-shape="tall"] .stage { margin: 10px 0 6px; }
   html[data-shape="tall"] .card { padding: 16px 14px 12px; }
   html[data-shape="tall"] .q { font-size: 18px; line-height: 1.6; margin-bottom: 10px; }
@@ -303,6 +345,7 @@
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2.2"/></symbol>
     <symbol id="i-plane" viewBox="0 0 24 24"><path d="M2.5 11.2L21 3.5l-4.6 17-5.1-5.6-4 3.4.6-5.3z" fill="#fffdf7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M11.3 14.9L21 3.5 7.9 13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></symbol>
   </defs>
 </svg>
@@ -342,9 +385,11 @@ function XGPractice(D, PANEL) {
   "use strict";
   // 学习台里做题时：借用学习台（外面那一层）和 WorkBuddy 的连接来存记录、发消息
   var LOGO = document.querySelector(".brand img").getAttribute("src"), HOST = (PANEL && PANEL.host) || window.XGHost, STORE = window.XGHost.store;
-  var MAX_TRY = 3, LETTERS = "ABCDEF", COLORS = ["var(--c0)", "var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)", "var(--c5)"];
+  var LETTERS = "ABCDEF", COLORS = ["var(--c0)", "var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)", "var(--c5)"];
   var PAIR = ["#071a3a", "#1f7a6d", "#b7791f", "#a53b32", "#3d6d9e", "#6b4c8a"];   // 连线配对色：官网深蓝打头的沉稳色
-  var TYPE_NAME = { choice: "单选题", multi: "多选题", truefalse: "判断题", fill: "填空题", match: "连线题", order: "排序题" };
+  var TYPE_NAME = { choice: "单选题", multi: "多选题", truefalse: "判断题", fill: "填空题", match: "连线题", order: "排序题", solve: "解答题" };
+  // 每题几次机会：按能不能蒙对给——判断题只有对错两种，1 次；其余（选择题都是 4 个选项）2 次。题目里写了 tries 就用它
+  function triesOf(it) { var t = it && it.tries; return t >= 1 && t <= 3 ? t : (it && it.type === "truefalse" ? 1 : 2); }
   var SAY = {
     start: ["读一读题目，想好再选哦。", "慢慢来，看清楚再作答。", "这题你一定行！"],
     first: ["一次就对，太棒了！", "思路很清楚！", "答得漂亮！", "真厉害，继续保持！"],
@@ -376,7 +421,7 @@ function XGPractice(D, PANEL) {
     clearTimeout(cur.settle); cur.settle = setTimeout(flushFill, SETTLE_MS);
   }
   function flushFill() {
-    if (!cur || !D.items[idx] || D.items[idx].type !== "fill") return;
+    if (!cur || !D.items[idx] || (D.items[idx].type !== "fill" && D.items[idx].type !== "solve")) return;
     clearTimeout(cur.settle);
     var f = el("fillIn"); if (!f || f.value === cur.lastDraft) return;
     cur.lastDraft = f.value; op("type", f.value, { t: cur.changeT });
@@ -394,7 +439,23 @@ function XGPractice(D, PANEL) {
   window.addEventListener("blur", goAway);
   window.addEventListener("focus", comeBack);
   document.addEventListener("pointerdown", comeBack, true);
-  document.addEventListener("input", function (e) { if (e.target.id === "fillIn" && !e.isComposing) fillChanged(); });
+  document.addEventListener("input", function (e) {
+    if (e.target.id === "fillIn" && !e.isComposing) fillChanged();
+    if (e.target.id === "workIn") workChanged();
+  });
+  // 解答题的过程：每次改动都刷新「小高老师读到的」；停下来 1.5 秒的内容记一条（语音输入一次进来一大段）
+  function workChanged() {
+    renderWork();
+    if (!cur) return;
+    clearTimeout(cur.workSettle);
+    cur.workSettle = setTimeout(flushWork, 1500);
+  }
+  function flushWork() {
+    var w = el("workIn"); if (!w || !cur || cur.done) return;
+    clearTimeout(cur.workSettle);
+    if (w.value === cur.lastWork) return;
+    cur.lastWork = w.value; op("work", w.value);
+  }
   document.addEventListener("compositionend", function (e) { if (e.target.id === "fillIn") fillChanged(); });
 
   if (window.XGVisual) window.XGVisual.injectCss();
@@ -516,7 +577,7 @@ function XGPractice(D, PANEL) {
   function check(it, ans) {
     if (it.type === "choice" || it.type === "truefalse") return ans === it.answer;
     if (it.type === "multi") return JSON.stringify(ans) === JSON.stringify([].concat(it.answer).slice().sort());
-    if (it.type === "fill") return fillCorrect(it, ans);
+    if (it.type === "fill" || it.type === "solve") return fillCorrect(it, ans);
     if (it.type === "match") return Object.keys(ans).length === it.pairs.length && !matchBad(it, ans).length;
     if (it.type === "order") return ans.length === it.items.length && ans.every(function (v, k) { return v === k; });
     return false;
@@ -525,7 +586,7 @@ function XGPractice(D, PANEL) {
     if (it.type === "choice") return LETTERS[it.answer] + "．" + it.options[it.answer];
     if (it.type === "multi") return [].concat(it.answer).map(function (k) { return LETTERS[k]; }).join("、");
     if (it.type === "truefalse") return it.answer ? "对" : "错";
-    if (it.type === "fill") return [].concat(it.answer)[0] + (it.unit || "");
+    if (it.type === "fill" || it.type === "solve") return it.answer == null ? "" : [].concat(it.answer)[0] + (it.unit || "");
     if (it.type === "match") return it.pairs.map(function (p) { return p[0] + " — " + p[1]; }).join("；") +
       (swapGroups(it).length ? "（" + swapGroups(it).map(function (g) { return g.map(function (k) { return it.pairs[k][0]; }).join("、"); }).join("；") + " 整组反过来约定也对）" : "");
     if (it.type === "order") return it.items.join(" → ");
@@ -542,8 +603,10 @@ function XGPractice(D, PANEL) {
   // ---------- 进度点
   function renderDots() {
     el("dots").innerHTML = D.items.map(function (_, i) {
-      var t = trace.items[i], c = i === idx ? "now" : "", inner = i + 1;
-      if (t) { c = t.firstTry ? "ok" : (t.finalCorrect ? "half" : "bad"); inner = icon(t.finalCorrect ? "i-check" : "i-cross", ' style="color:#fff"'); }
+      var t = trace.items[i], it = D.items[i], c = i === idx ? "now" : "", inner = it.no || i + 1;
+      if (t && t.pending) { c = "wait"; inner = "…"; }
+      else if (t) { c = t.firstTry ? "ok" : (t.finalCorrect ? "half" : "bad"); inner = icon(t.finalCorrect ? "i-check" : "i-cross", ' style="color:#fff"'); }
+      if (it.part > 1) c += " part";   // 应用题的第 2、3 问：和第 1 问连在一起
       return '<span class="dot ' + c + '">' + inner + "</span>";
     }).join("");
     var s = el("streak");
@@ -557,7 +620,7 @@ function XGPractice(D, PANEL) {
   }
   function hearts() {
     var lost = cur ? cur.attempts.filter(function (a) { return !a.correct; }).length : 0;
-    var h = ""; for (var k = 0; k < MAX_TRY; k++) h += icon("i-heart", k >= MAX_TRY - lost ? ' class="lost"' : "");
+    var max = triesOf(D.items[idx]), h = ""; for (var k = 0; k < max; k++) h += icon("i-heart", k >= max - lost ? ' class="lost"' : "");
     var box = document.querySelector(".hearts"); if (box) box.innerHTML = h;
   }
 
@@ -565,11 +628,144 @@ function XGPractice(D, PANEL) {
   function intro() {
     el("title").textContent = D.title; document.title = D.title + " · 小高老师 AI 自学";
     el("stage").innerHTML = '<section class="card center slide-in"><img class="hero" src="' + LOGO + '" alt="小高老师"><h2>' + esc(D.title) + "</h2>" +
-      "<p>一共 <b>" + D.items.length + "</b> 道题，做完点亮星星！</p>" +
-      '<div class="rules"><span class="rule">' + icon("i-heart") + "每题 3 次机会</span><span class=\"rule\">" + icon("i-bulb", ' style="color:#b7791f"') +
+      "<p>一共 <b>" + (D.groups || D.items.length) + "</b> 道题" + (D.items.some(function (x) { return x.part; }) ? "（应用题分几问来做）" : "") +
+      (D.step === "review" || D.step === "explore" ? "，不算星，做完小高老师给你讲评！</p>" : "，做完点亮星星！</p>") +
+      '<div class="rules"><span class="rule">' + icon("i-heart") + triesRule() + "</span>" +
+      (READ_ON ? '<span class="rule">' + icon("i-sound") + "点小喇叭，听小高老师读题</span>" : "") +
+      '<span class="rule">' + icon("i-bulb", ' style="color:#b7791f"') +
       "不会可以看提示</span><span class=\"rule\">" + icon("i-copy", ' style="color:#071a3a"') + (PANEL ? "做完自动告诉小高老师" : "做完把记录发给 AI") + "</span></div>" +
       '<button class="btn big" id="startBtn">' + icon("i-play") + "开始闯关</button></section>";
     renderDots();
+  }
+
+  function triesRule() {
+    var hasTf = D.items.some(function (x) { return triesOf(x) === 1; }), others = D.items.filter(function (x) { return triesOf(x) > 1; });
+    var n = others.length ? triesOf(others[0]) : 1, same = others.every(function (x) { return triesOf(x) === n; });
+    if (!others.length) return "每题 1 次机会";
+    if (!same) return "每题右上角的心就是机会";
+    return hasTf ? "判断题 1 次机会，其他题 " + n + " 次" : "每题 " + n + " 次机会";
+  }
+
+  // ---------- 朗读（一二年级）：用电脑自带的中文语音读题目和选项，不联网、不接任何服务
+  var READ_ON = !!D.read && !!window.speechSynthesis && !!window.SpeechSynthesisUtterance, VOICE = null, reading = false;
+  function pickVoice() {
+    if (!window.speechSynthesis) return;
+    var vs = window.speechSynthesis.getVoices() || [], zh = vs.filter(function (v) { return /^zh/i.test(v.lang) || /^cmn/i.test(v.lang); });
+    var cn = zh.filter(function (v) { return /CN|Hans/i.test(v.lang); });
+    VOICE = cn.filter(function (v) { return /Tingting|婷婷|Huihui|慧慧|Xiaoxiao|晓晓|Yaoyao|Lili/i.test(v.name); })[0] || cn[0] || zh[0] || null;
+    // 系统里一个中文语音都没有（列表不空、却没有中文）：不显示小喇叭
+    if (vs.length && !zh.length && READ_ON) { READ_ON = false; var b = el("readBtn"); if (b) b.remove(); }
+  }
+  if (READ_ON) { pickVoice(); if (window.speechSynthesis.addEventListener) window.speechSynthesis.addEventListener("voiceschanged", pickVoice); }
+  // 题目里的符号念成中文：3/4 → 四分之三（念成「4分之3」），（　）→ 括号，× → 乘
+  function speakable(t) {
+    return String(t == null ? "" : t)
+      .replace(/（[\s　]*）|\([\s　]*\)|_{2,}|□/g, "括号")
+      .replace(/(\d+)\s*\/\s*(\d+)/g, function (_, a, b) { return b + "分之" + a; })
+      .replace(/(\d+(?:\.\d+)?)\s*%/g, "百分之$1")
+      .replace(/(\d)\s*[-−]\s*(?=\d)/g, "$1减").replace(/\+/g, "加").replace(/×/g, "乘").replace(/÷/g, "除以")
+      .replace(/≈/g, "约等于").replace(/=/g, "等于").replace(/>/g, "大于").replace(/</g, "小于")
+      .replace(/(\d)\s*cm\b/g, "$1厘米").replace(/(\d)\s*mm\b/g, "$1毫米").replace(/(\d)\s*dm\b/g, "$1分米").replace(/(\d)\s*km\b/g, "$1千米")
+      .replace(/(\d)\s*kg\b/g, "$1千克").replace(/(\d)\s*m\b/g, "$1米").replace(/(\d)\s*g\b/g, "$1克")
+      .replace(/\n+/g, "。");
+  }
+  // 一次读一段，读到哪段哪段亮一下：题目 → 选项 A、B、C、D（判断题最后问「对，还是错？」）
+  function readSegments(it) {
+    var segs = [], card = el("card");
+    var head = "第" + (it.no || idx + 1) + "题" + (it.part ? "，第" + it.part + "问" : "") + "。";
+    segs.push({ text: head + (it.scene ? it.scene + "。" : "") + it.q + (it.type === "multi" ? "。可以选好几个。" : ""), el: card.querySelector(".q") });
+    if (it.type === "choice" || it.type === "multi") {
+      card.querySelectorAll("#area .opt").forEach(function (b) { segs.push({ text: LETTERS[+b.dataset.k] + "，" + it.options[+b.dataset.k], el: b }); });
+    } else if (it.type === "truefalse") segs.push({ text: "对，还是错？", el: card.querySelector(".tf") });
+    else if (it.type === "match") {
+      var L = [], R = [];
+      card.querySelectorAll('#area .opt[data-side="L"]').forEach(function (b) { L.push(b.textContent); });
+      card.querySelectorAll('#area .opt[data-side="R"]').forEach(function (b) { R.push(b.textContent); });
+      segs.push({ text: "左边有：" + L.join("，"), el: card.querySelector(".match .col") });
+      segs.push({ text: "右边有：" + R.join("，"), el: card.querySelectorAll(".match .col")[1] });
+    } else if (it.type === "order") {
+      var P = []; card.querySelectorAll("#pool .opt").forEach(function (b) { P.push(b.textContent); });
+      if (P.length) segs.push({ text: "要排的卡片有：" + P.join("，"), el: el("pool") });
+    }
+    return segs;
+  }
+  function stopReading() {
+    reading = false;
+    try { window.speechSynthesis.cancel(); } catch (e) { /* 没有语音 */ }
+    document.querySelectorAll(".reading").forEach(function (x) { x.classList.remove("reading"); });
+    var b = el("readBtn"); if (b) b.classList.remove("on");
+  }
+  function readAloud() {
+    var it = D.items[idx]; if (!it || !READ_ON) return;
+    if (reading) { stopReading(); return; }
+    stopReading(); reading = true;
+    var b = el("readBtn"); if (b) b.classList.add("on");
+    op("read");
+    var segs = readSegments(it), n = 0;
+    segs.forEach(function (sg, k) {
+      var u = new SpeechSynthesisUtterance(speakable(sg.text));
+      u.lang = (VOICE && VOICE.lang) || "zh-CN"; if (VOICE) u.voice = VOICE;
+      u.rate = 0.88; u.pitch = 1.05;
+      u.onstart = function () { if (sg.el) sg.el.classList.add("reading"); };
+      u.onend = u.onerror = function () {
+        if (sg.el) sg.el.classList.remove("reading");
+        if (++n >= segs.length) { reading = false; var bb = el("readBtn"); if (bb) bb.classList.remove("on"); }
+      };
+      window.speechSynthesis.speak(u);
+    });
+  }
+
+  // ---------- 解答题：孩子说（语音输入）或写解题过程，页面把口语马上转成算式给他核对；AI 拿过程按得分点批改
+  // 只做常见说法，转不准没关系——孩子能看到、能改，AI 也会按意思读
+  var TOK = "0-9A-Za-zα-ωπ²³°′)）√";
+  function mathify(line) {
+    // 全角字母数字转半角；中文标点（，；：。？！）留着
+    var t = String(line).replace(/[！-～]/g, function (c) { return "，；：？！".indexOf(c) >= 0 ? c : String.fromCharCode(c.charCodeAt(0) - 0xfee0); });
+    var R = function (re, to) { t = t.replace(re, to); };
+    R(/左括号/g, "("); R(/右括号/g, ")");
+    R(/^\s*因为/, "∵ "); R(/^\s*所以/, "∴ ");
+    R(/三角形\s*([A-Z]{3})/g, "△$1");
+    R(/角\s*([A-Z]{1,3}|[1-9]|α|β|θ)(?![A-Za-z])/g, "∠$1");
+    R(/([A-Z]{2})\s*(?:平行于|平行)\s*([A-Z]{2})/g, "$1 ∥ $2"); R(/([A-Z]{2})\s*(?:垂直于|垂直)\s*([A-Z]{2})/g, "$1 ⊥ $2");
+    R(/全等于/g, " ≌ "); R(/相似于/g, " ∽ ");
+    R(/正弦/g, "sin"); R(/余弦/g, "cos"); R(/正切/g, "tan");
+    R(/百分之\s*(\d+(?:\.\d+)?)/g, "$1%");
+    R(/([0-9a-zA-Z]+)\s*分之\s*([0-9a-zA-Z]+)/g, "$2/$1");
+    R(/的平方/g, "²"); R(/的立方/g, "³"); R(/的\s*([0-9n])\s*次方/g, "^$1");
+    R(/([a-z0-9)])方(?![程向形面法案式])/g, "$1²");
+    R(/根号下?\s*/g, "√"); R(/派/g, "π");
+    R(/(\d)\s*度(?![数量])/g, "$1°");
+    R(/不等于/g, " ≠ "); R(/大于或?等于/g, " ≥ "); R(/小于或?等于/g, " ≤ "); R(/约等于/g, " ≈ ");
+    R(/等于/g, " = "); R(/大于/g, " > "); R(/小于/g, " < ");
+    var M = "([" + TOK + "])\\s*", N = "\\s*(?=[" + TOK + "(（√∠△-])";
+    R(new RegExp(M + "(?:加上|加)" + N, "g"), "$1 + "); R(new RegExp(M + "(?:减去|减)" + N, "g"), "$1 − ");
+    R(new RegExp(M + "(?:乘以|乘)" + N, "g"), "$1 × "); R(new RegExp(M + "除以" + N, "g"), "$1 ÷ ");
+    R(/(^|[\s=(（])负\s*(?=[0-9a-zA-Z(])/g, "$1−");
+    return t.replace(/\s{2,}/g, " ").trim();
+  }
+  function workLines() { var w = el("workIn"); return w ? w.value.split(/\n+/).map(function (x) { return x.trim(); }).filter(Boolean) : []; }
+  function renderWork() {
+    var v = el("workView"); if (!v) return;
+    var lines = workLines();
+    v.innerHTML = lines.length ? '<span class="wv-h">小高老师读到的：</span>' + lines.map(function (l, k) { return '<div class="wv-l"><i>' + (k + 1) + "</i>" + esc(mathify(l)) + "</div>"; }).join("")
+      : '<span class="wv-h">你说的、写的会在这里变成算式，看看对不对</span>';
+  }
+  var SOLVE_KEYS = {
+    low: ["+", "−", "×", "÷", "=", "(", ")"], mid: ["+", "−", "×", "÷", "=", "(", ")", "/", "."],
+    high: ["+", "−", "×", "÷", "=", "(", ")", "/", ":", "≈", "%"],
+    junior: ["∵", "∴", "=", "≠", "≥", "≤", "∠", "△", "⊥", "∥", "≌", "∽", "°", "²", "³", "√", "π", "±", "(", ")"],
+    senior: ["∵", "∴", "=", "≠", "≥", "≤", "∠", "△", "⊥", "∥", "°", "²", "³", "√", "π", "±", "sin", "cos", "tan", "log", "∈", "∪", "∩", "→", "∞", "α", "θ", "(", ")"]
+  };
+  var lastField = "workIn";
+  function insertAt(id, text) {
+    var f = el(id); if (!f || f.disabled) return;
+    var a = f.selectionStart != null ? f.selectionStart : f.value.length, b = f.selectionEnd != null ? f.selectionEnd : a;
+    f.value = f.value.slice(0, a) + text + f.value.slice(b);
+    f.focus(); try { f.setSelectionRange(a + text.length, a + text.length); } catch (e) { /* 老浏览器 */ }
+    if (id === "fillIn") fillChanged(); else workChanged();
+  }
+  function micTip() {
+    return "在这里打字；有语音输入法的话，直接说也可以";
   }
 
   // ---------- 出题
@@ -582,16 +778,20 @@ function XGPractice(D, PANEL) {
       idx = i;
       var it = D.items[i];
       if (!trace.startedAt) trace.startedAt = new Date().toISOString();
+      stopReading();
       cur = { qid: it.qid, type: it.type, node: it.node || D.node, attempts: [], hints: 0, done: false, sel: null, pairs: {}, order: [],
-              ops: [], keys: 0, dels: 0, prevLen: 0, lastDraft: "", awayMs: 0 };
+              ops: [], keys: 0, dels: 0, prevLen: 0, lastDraft: "", lastWork: "", awayMs: 0 };
       shownAt = Date.now();
-      el("stage").innerHTML = '<section class="card slide-in" id="card"><div class="qhead"><span class="qno">第 ' + (i + 1) + " 题</span>" +
-        '<span class="qtype">' + TYPE_NAME[it.type] + '</span><span class="hearts"></span>' +
+      var no = it.no || i + 1, kind = TYPE_NAME[it.type] + (it.part ? " · 第 " + it.part + " 问 / 共 " + it.parts + " 问" : "");
+      el("stage").innerHTML = '<section class="card slide-in" id="card"><div class="qhead"><span class="qno">第 ' + no + " 题" + (it.part ? "（" + it.part + "）" : "") + "</span>" +
+        (READ_ON ? '<button class="read-btn" id="readBtn" type="button" aria-label="听题">' + icon("i-sound") + "听题</button>" : "") +
+        '<span class="qtype">' + kind + (it.level === 3 ? '<em class="lv">挑战</em>' : "") + '</span><span class="hearts"></span>' +
         // 按钮都在题目卡片右上角（右下角太远点不到）：提示、确定；答完同一个位置变成「下一题」
         '<span class="qbtns">' + (it.hint ? '<button class="btn ghost" id="hintBtn">' + icon("i-bulb") + "提示</button>" : "") +
         '<button class="btn" id="okBtn">确定</button>' +
         '<button class="btn next-top" id="nextBtn" style="display:none">' + (i === D.items.length - 1 ? "看结果" : "下一题") + icon("i-arrow") + "</button></span></div>" +
-        '<p class="q">' + esc(it.q) + "</p>" + figure(it) +
+        // 几问共用的题干（scene）就是题目的一部分，直接写在题里，后面接这一问
+        '<p class="q">' + (it.scene ? '<span class="stem">' + esc(it.scene) + "</span>\n" : "") + esc(it.q) + "</p>" + figure(it) +
         '<div id="area"></div><div class="coach"><img src="' + LOGO + '" alt=""><div class="bubble" id="bubble"></div></div></section>';
       renderArea(); hearts(); renderDots();
       say("", pick(SAY.start));
@@ -619,6 +819,17 @@ function XGPractice(D, PANEL) {
         (keys ? padHtml(pad) : "") + "</div>";
       ok.style.display = keys ? "none" : "";   // 有键盘时「确定」在键盘左下角，下面那排只留「提示」
       setTimeout(function () { var f = el("fillIn"); if (f) f.focus(); }, 60);
+    } else if (it.type === "solve") {
+      var keysS = SOLVE_KEYS[it.stage || D.stage] || SOLVE_KEYS.junior, hasAns = it.answer != null && it.answer !== "";
+      a.innerHTML = '<div class="solve"><div class="solve-h"><b>解题过程</b><span class="mic-tip">' + icon("i-mic") + esc(micTip()) + "</span></div>" +
+        '<textarea id="workIn" rows="4" placeholder="一行写一步，比如：因为角ABC等于角DEF……"></textarea>' +
+        '<div class="symbar">' + keysS.map(function (k) { return '<button type="button" data-sym="' + esc(k) + '">' + esc(k) + "</button>"; }).join("") + "</div>" +
+        '<div class="work-view" id="workView"></div>' +
+        (hasAns ? '<div class="solve-final"><b>最后结果</b><div class="fill-box"><input id="fillIn" autocomplete="off" placeholder="写最后的答案">' +
+          (it.unit ? '<span class="unit">' + esc(it.unit) + "</span>" : "") + "</div></div>" : '<div class="solve-final note">这道题没有标准答案：写好过程，点「交给小高老师」，他会看你的过程批改。</div>') + "</div>";
+      ok.style.display = ""; ok.textContent = hasAns ? "确定" : "交给小高老师";
+      renderWork(); lastField = "workIn";
+      setTimeout(function () { var w = el("workIn"); if (w) w.focus(); }, 60);
     } else if (it.type === "match") {
       var left = it.pairs.map(function (p, k) { return { k: k, t: p[0] }; }), right = shuffle(it.pairs.map(function (p, k) { return { k: k, t: p[1] }; }), idx + 7);
       a.innerHTML = '<div class="hint-line">从左边卡片的小圆点拉一条线到右边的答案上（也可以先点左边、再点右边）；点左边的卡片可以把线擦掉重连</div><div class="match" id="match"><svg class="lines" id="lines"></svg><div class="col">' +
@@ -693,6 +904,7 @@ function XGPractice(D, PANEL) {
     var it = D.items[idx];
     if (it.type === "multi") return Array.prototype.map.call(document.querySelectorAll("#area .opt.sel"), function (b) { return +b.dataset.k; }).sort();
     if (it.type === "fill") return el("fillIn").value;
+    if (it.type === "solve") return el("fillIn") ? el("fillIn").value : "";
     if (it.type === "match") return cur.pairs;
     if (it.type === "order") return cur.order.slice();
     return null;
@@ -700,21 +912,33 @@ function XGPractice(D, PANEL) {
   function submit(ans) {
     if (cur.done) return;
     var it = D.items[idx];
-    if (it.type === "fill") flushFill();
+    if (it.type === "fill" || it.type === "solve") flushFill();
     if (it.type === "fill" && !normAns(ans)) { say("hint", "先写下你的答案，再点确定。"); return; }
+    if (it.type === "solve") {
+      flushWork();
+      var work = workLines();
+      if (work.join("").replace(/\s/g, "").length < 4) { say("hint", "先把解题过程写下来（也可以直接说出来），一行一步，再点确定。"); return; }
+      if (el("fillIn") && !normAns(ans)) { say("hint", "过程写好了，再把最后结果填在下面。"); return; }
+      if (!el("fillIn")) {   // 没有标准答案（证明、说理）：交给小高老师批改
+        cur.attempts.push({ t: Date.now() - shownAt, answer: "（过程交给小高老师批改）", correct: null, work: work });
+        op("submit", "交给小高老师");
+        return finishItem(null);
+      }
+    }
     if (it.type === "multi" && !ans.length) { say("hint", "先选出你觉得对的选项（可以选好几个）。"); return; }
     if (it.type === "match" && Object.keys(ans).length < it.pairs.length) { say("hint", "还有没连好的，全部连完再点确定。"); return; }
     if (it.type === "order" && ans.length < it.items.length) { say("hint", "把所有卡片都排进去，再点确定。"); return; }
     var ok = check(it, ans);
     cur.attempts.push({ t: Date.now() - shownAt, answer: showAnswer(it, ans), correct: ok });
+    if (it.type === "solve") cur.attempts[cur.attempts.length - 1].work = workLines();
     op("submit", showAnswer(it, ans), { ok: ok });
     if (ok) return finishItem(true);
     tone([220, 196], .18, "triangle");
     hearts();
-    if (cur.attempts.length >= MAX_TRY) return finishItem(false);
+    if (cur.attempts.length >= triesOf(it)) return finishItem(false);
     var card = el("card"); card.classList.remove("shake"); void card.offsetWidth; card.classList.add("shake");
     markWrong(it, ans);
-    say("bad", pick(SAY.wrong) + "（还有 " + (MAX_TRY - cur.attempts.length) + " 次机会）");
+    say("bad", (it.type === "solve" ? "结果不对，对着你的过程一步一步检查一下。" : pick(SAY.wrong)) + "（还有 " + (triesOf(it) - cur.attempts.length) + " 次机会）");
   }
   function markWrong(it, ans) {
     if (it.type === "choice" || it.type === "truefalse") {
@@ -731,21 +955,27 @@ function XGPractice(D, PANEL) {
     } else if (it.type === "order") {
       var keep = 0; while (keep < cur.order.length && cur.order[keep] === keep) keep++;
       cur.order = cur.order.slice(0, keep); renderOrder();
-    } else if (it.type === "fill") { var f = el("fillIn"); f.select(); cur.lastDraft = f.value; cur.prevLen = f.value.length; }
+    } else if (it.type === "fill" || it.type === "solve") { var f = el("fillIn"); f.select(); cur.lastDraft = f.value; cur.prevLen = f.value.length; }
   }
   function finishItem(ok) {
     var it = D.items[idx];
     cur.done = true;
+    stopReading();
+    var pending = ok === null;   // 解答题没有标准答案：等小高老师看过程
+    if (pending) ok = false;
     var first = ok && cur.attempts.length === 1;
     streak = first ? streak + 1 : 0;
     clearTimeout(cur.settle);
     trace.items[idx] = { qid: it.qid, type: it.type, node: cur.node, attempts: cur.attempts, hints: cur.hints,
                          timeMs: Date.now() - shownAt, firstTry: first, finalCorrect: ok, ops: cur.ops };
-    if (it.type === "fill") { trace.items[idx].keys = cur.keys; trace.items[idx].dels = cur.dels; }
+    if (it.type === "fill" || it.type === "solve") { trace.items[idx].keys = cur.keys; trace.items[idx].dels = cur.dels; }
+    if (it.type === "solve") { clearTimeout(cur.workSettle); trace.items[idx].work = workLines(); trace.items[idx].workMath = workLines().map(mathify); }
+    if (pending) trace.items[idx].pending = true;
+    if (it.part) { trace.items[idx].no = it.no; trace.items[idx].part = it.part; }
     if (cur.awayMs) trace.items[idx].awayMs = cur.awayMs;
     if (cur.opsCut) trace.items[idx].opsCut = true;
     saveLocal();
-    document.querySelectorAll("#area button, #area input").forEach(function (b) { b.disabled = true; });
+    document.querySelectorAll("#area button, #area input, #area textarea").forEach(function (b) { b.disabled = true; });
     if (it.type === "choice" || it.type === "truefalse") {
       var r = document.querySelector('#area .opt[data-k="' + it.answer + '"]');
       if (r) { r.classList.add("right"); r.insertAdjacentHTML("beforeend", icon("i-check", ' class="mark" style="color:#2e7d5b"')); }
@@ -755,8 +985,10 @@ function XGPractice(D, PANEL) {
       if (!ok) { cur.pairs = {}; it.pairs.forEach(function (_, k) { cur.pairs[k] = k; cur.fresh = null; }); }
       cur.badPairs = null; cur.lineState = "ok"; renderPairs();
     }
-    var expl = it.explain ? "<br>" + esc(it.explain) : "";
-    if (ok) { say("ok", "<b>" + pick(first ? SAY.first : SAY.later) + "</b>" + expl); tone(first ? [523, 659, 784] : [523, 659], .14); if (first) confetti(streak >= 3 ? 60 : 30); }
+    var expl = (it.explain ? "<br>" + esc(it.explain) : "") +
+      (it.type === "solve" && it.steps && it.steps.length ? '<br><b>参考步骤：</b>' + it.steps.map(function (x, k) { return (k + 1) + ". " + esc(x); }).join("　") : "");
+    if (pending) { say("", "<b>交给小高老师了！</b>他会看你的过程，在对话里告诉你哪一步想得好、哪一步还要补。" + expl); tone([523, 659], .14); }
+    else if (ok) { say("ok", "<b>" + pick(first ? SAY.first : SAY.later) + "</b>" + expl); tone(first ? [523, 659, 784] : [523, 659], .14); if (first) confetti(streak >= 3 ? 60 : 30); }
     else say("", pick(SAY.reveal) + "<br>正确答案是：<b>" + esc(answerText(it)) + "</b>" + expl);
     el("okBtn").style.display = "none";
     var hb = el("hintBtn"); if (hb) hb.style.display = "none";
@@ -770,6 +1002,7 @@ function XGPractice(D, PANEL) {
     var s = { total: D.items.length, firstTryCorrect: 0, finalCorrect: 0, hints: 0, durationMs: 0, byNode: {} };
     trace.items.forEach(function (t) {
       if (!t) return;
+      if (t.pending) { s.total--; s.teacher = (s.teacher || 0) + 1; return; }   // 等小高老师批改的不算进对错
       if (t.firstTry) s.firstTryCorrect++; if (t.finalCorrect) s.finalCorrect++;
       s.hints += t.hints; s.durationMs += t.timeMs;
       var b = s.byNode[t.node] = s.byNode[t.node] || { total: 0, firstTry: 0, final: 0 };
@@ -811,12 +1044,17 @@ function XGPractice(D, PANEL) {
   function finishAll() {
     trace.finishedAt = new Date().toISOString(); trace.summary = summarize(); trace.resultCode = shortCode(trace.summary);
     saveLocal(); idx = D.items.length; renderDots();
-    var s = trace.summary, rf = s.firstTryCorrect / s.total, rl = s.finalCorrect / s.total;
+    var s = trace.summary, rf = s.firstTryCorrect / Math.max(1, s.total), rl = s.total ? s.finalCorrect / s.total : 1;
     var stars = rf >= .8 ? 3 : (rl >= .8 ? 2 : (rl >= .5 ? 1 : 0)), st = "";
     for (var k = 0; k < 3; k++) st += '<svg viewBox="0 0 24 24" stroke="#071a3a" stroke-width="1" fill="' + (k < stars ? "#ffd447" : "#e9e5da") + '" style="animation-delay:' + (.2 + k * .25) + 's"><use href="#i-star"/></svg>';
-    el("stage").innerHTML = '<section class="card center slide-in" id="card"><div class="stars">' + st + "</div><h2>" + (stars >= 2 ? "闯关完成！" : "做完啦，继续加油！") + "</h2>" +
+    var unitStep = D.step === "review" || D.step === "explore";   // 单元复习、深入探究不算星：不画星星
+    var head = unitStep ? (D.step === "explore" ? "探究完成！" : "复习完成！") + (s.teacher ? "等小高老师看看你的过程" : "")
+      : (stars >= 2 ? "闯关完成！" : "做完啦，继续加油！");
+    el("stage").innerHTML = '<section class="card center slide-in" id="card">' + (unitStep ? '<img class="hero" src="' + LOGO + '" alt="小高老师">' : '<div class="stars">' + st + "</div>") +
+      "<h2>" + head + "</h2>" +
       '<div class="stats"><div class="stat"><b>' + s.firstTryCorrect + "/" + s.total + '</b><span>一次就对</span></div><div class="stat"><b>' + s.finalCorrect + "/" + s.total +
-      '</b><span>最后答对</span></div><div class="stat"><b>' + Math.max(1, Math.round(s.durationMs / 60000)) + '</b><span>分钟</span></div><div class="stat"><b>' + s.hints + '</b><span>看了提示</span></div></div>' +
+      '</b><span>最后答对</span></div>' + (s.teacher ? '<div class="stat"><b>' + s.teacher + "</b><span>等老师批改</span></div>" : "") +
+      '<div class="stat"><b>' + Math.max(1, Math.round(s.durationMs / 60000)) + '</b><span>分钟</span></div><div class="stat"><b>' + s.hints + '</b><span>看了提示</span></div></div>' +
       (PANEL ? '<div class="finish-send"><button class="btn big" id="sendRec">' + icon("i-plane") + "发给小高老师</button>" +
         "<small>点一下，把这次每道题是怎么做的交给小高老师</small></div>" + '<textarea id="recBox" readonly></textarea></section>'
       : '<div class="send"><div class="say"><b>最后一步：</b>点下面的按钮复制学习记录，回到 WorkBuddy <b>粘贴发送</b>，小高老师就知道你每道题是怎么做的了。</div>' +
@@ -833,7 +1071,8 @@ function XGPractice(D, PANEL) {
   function sendLine() {
     var s = trace.summary;
     return "我做完练习了：「" + D.title + "」，一次就对 " + s.firstTryCorrect + "/" + s.total + "，最后答对 " + s.finalCorrect + "/" + s.total +
-      "，用了 " + Math.max(1, Math.round(s.durationMs / 60000)) + " 分钟，看了 " + s.hints + " 次提示。";
+      "，用了 " + Math.max(1, Math.round(s.durationMs / 60000)) + " 分钟，看了 " + s.hints + " 次提示。" +
+      (s.teacher ? "还有 " + s.teacher + " 道解答题请你看看我的过程。" : "");
   }
   // 发给小高老师：点完成页的按钮，弹出小浮窗显示进度。学习记录压缩后直接放进消息里（AI 用 practice.py result 存档、讲评）。
   // 不再先调 xg_save_practice：AI 没在回复时，WorkBuddy 要家长在对话里确认右侧页面的工具调用，确认框又显示不出来，会白等 30 秒。
@@ -909,9 +1148,12 @@ function XGPractice(D, PANEL) {
       });
       return;
     }
+    if (e.target.closest("#readBtn")) { readAloud(); return; }
     var it = D.items[idx];
     if (!it || !cur || cur.done) return;
-    if (e.target.closest("#hintBtn")) { if (it.type === "fill") flushFill(); cur.hints++; op("hint"); say("hint", icon("i-bulb", ' style="width:18px;height:18px;vertical-align:-3px;color:#b7791f"') + " " + esc(it.hint)); return; }
+    var sym = e.target.closest("[data-sym]");
+    if (sym) { op("key", sym.dataset.sym); insertAt(lastField, sym.dataset.sym); tone([880], .05); return; }
+    if (e.target.closest("#hintBtn")) { if (it.type === "fill" || it.type === "solve") flushFill(); cur.hints++; op("hint"); say("hint", icon("i-bulb", ' style="width:18px;height:18px;vertical-align:-3px;color:#b7791f"') + " " + esc(it.hint)); return; }
     if (e.target.closest("#okBtn") || e.target.closest(".pad-ok")) { submit(currentAnswer()); return; }
     var pad = e.target.closest("[data-pad]");
     if (pad) {
@@ -974,6 +1216,8 @@ function XGPractice(D, PANEL) {
       renderOrder(); tone([620], .06);
     }
   });
+  // 解答题：符号键插到最后点过的那个框（过程或最后结果）
+  document.addEventListener("focusin", function (e) { if (e.target.id === "workIn" || e.target.id === "fillIn") lastField = e.target.id; });
   window.addEventListener("resize", function () { if (cur && D.items[idx] && D.items[idx].type === "match") drawLines(); });
   document.addEventListener("keydown", function (e) {
     var nb = el("nextBtn"), it = D.items[idx];

@@ -1,7 +1,7 @@
 <script setup>
 // 关卡详情：浮在地图上，放在点中的那关旁边（放不下放另一边）；竖屏时由样式摆成底部卡片
 import { computed, nextTick, ref, watch } from "vue";
-import { STEPS, STEP_DONE, bookOf, isDone, isDoing } from "../core.js";
+import { STEPS, STEP_DONE, bookOf, isDone, isDoing, starCount } from "../core.js";
 import { copyText, host, sendOrCopy } from "../bridge.js";
 
 const props = defineProps({ core: Object, view: Object, mainEl: Object });
@@ -57,6 +57,27 @@ const d = computed(() => {
   };
 });
 
+// ---------- 单元小结（点地图终点那一站）：单元复习 + 深入探究
+const u = computed(() => {
+  if (props.view.sel !== "@unit" || !ch.value) return null;
+  const core = props.core, c = ch.value, tu = core.tally(c.stages), marks = core.unitMarks(c.id);
+  const stages = c.stages.slice().sort((a, b) => a.layer - b.layer || a.order - b.order)
+    .map((x) => ({ id: x.id, name: x.name, stars: starCount(core.state(x.id)), done: isDone(core.state(x.id)) }));
+  return { ch: c, tu, marks, stages, left: tu.total - tu.done, canReview: tu.done > 0, canExplore: tu.total > 0 && tu.done === tu.total };
+});
+const ubtn = ref({ review: { label: "", done: false, busy: false }, explore: { label: "", done: false, busy: false } });
+watch(() => [props.view.sel, props.view.chapter], () => { ubtn.value = { review: { label: "", done: false, busy: false }, explore: { label: "", done: false, busy: false } }; });
+async function sendUnit(kind) {
+  const b = ubtn.value[kind];
+  b.busy = true;
+  const text = kind === "review" ? props.core.unitReviewPrompt(u.value.ch) : props.core.unitExplorePrompt(u.value.ch);
+  const r = await sendOrCopy(props.core.inPanel, text, {
+    what: kind === "review" ? "单元复习" : "深入探究", sent: "已发给小高老师，马上出题", copied: "已复制，去 WorkBuddy 粘贴",
+    copyFailed: "没复制成功，请手动复制", failCopied: "没发出去，已经复制好了，去对话里粘贴", failManual: "没发出去，请稍后再试",
+  });
+  ubtn.value[kind] = { label: r.label, done: r.done, busy: false };
+}
+
 // 发送 / 复制按钮：换了一关、或者进度变了，按钮恢复原样
 const btn = ref({ label: "", done: false, busy: false });
 const diagLabel = ref("复制诊断信息");
@@ -90,7 +111,7 @@ async function copyDiag() {
 // 位置：选中那关的右边，放不下放左边，上下夹在地图框里
 function place() {
   const el = pnl.value, main = props.mainEl;
-  if (!el || !main || !d.value) return;
+  if (!el || !main || !(d.value || u.value)) return;
   if (document.documentElement.getAttribute("data-shape") === "tall") { el.style.left = ""; el.style.top = ""; return; }
   const mr = main.getBoundingClientRect();
   const node = main.querySelector('.stage[data-id="' + CSS.escape(props.view.sel) + '"]');
@@ -104,13 +125,39 @@ function place() {
   y = Math.max(8, Math.min(mr.height - ph - 8, y));
   el.style.left = Math.round(x) + "px"; el.style.top = Math.round(y) + "px";
 }
-watch(d, () => nextTick(place), { flush: "post" });
+watch([d, u], () => nextTick(place), { flush: "post" });
 defineExpose({ place });
 </script>
 
 <template>
-  <aside ref="pnl" class="panel pop" :class="{ open: !!d }" aria-live="polite">
-    <template v-if="d">
+  <aside ref="pnl" class="panel pop" :class="{ open: !!d || !!u }" aria-live="polite">
+    <template v-if="u">
+      <button class="pop-close" type="button" aria-label="关闭" @click="emit('close')">×</button>
+      <span class="kind"><svg viewBox="0 0 64 56"><use href="#i-cup"/></svg>单元小结</span>
+      <span class="status">已点亮 {{ u.tu.done }} / {{ u.tu.total }} 关</span>
+      <h3>{{ u.ch.name }}</h3>
+      <ul class="unit-list">
+        <li v-for="x in u.stages" :key="x.id" :class="{ done: x.done }">
+          <span class="u-stars"><svg v-for="k in 3" :key="k" viewBox="0 0 24 24" :class="{ on: k <= x.stars }"><use href="#i-star"/></svg></span>{{ x.name }}
+        </li>
+      </ul>
+
+      <div class="unit-part">
+        <div class="p-head">单元复习<em v-if="u.marks.reviewed" class="u-mark">{{ u.marks.reviewed }} 复习过</em></div>
+        <div class="hint">把这个单元点亮的知识点混在一起考一遍，看看哪里还不稳。不加星。</div>
+        <button class="copy" :class="{ done: ubtn.review.done }" type="button" :disabled="!u.canReview || ubtn.review.busy" @click="sendUnit('review')">
+          {{ ubtn.review.label || (u.canReview ? (core.inPanel ? "开始单元复习" : "复制：单元复习") : "先点亮一关再来复习") }}
+        </button>
+      </div>
+      <div class="unit-part explore" :class="{ locked: !u.canExplore }">
+        <div class="p-head">深入探究<em v-if="u.marks.explored" class="u-mark gold">已得探究徽章</em></div>
+        <div class="hint">更难的题：把这个单元和以前学的知识合起来，解决生活里的真实问题。不加星，过了得探究徽章。</div>
+        <button class="copy" :class="{ done: ubtn.explore.done }" type="button" :disabled="!u.canExplore || ubtn.explore.busy" @click="sendUnit('explore')">
+          {{ ubtn.explore.label || (u.canExplore ? (u.marks.explored ? "再探究一次" : (core.inPanel ? "开始深入探究" : "复制：深入探究")) : "还差 " + u.left + " 关点亮，才能探究") }}
+        </button>
+      </div>
+    </template>
+    <template v-else-if="d">
       <button class="pop-close" type="button" aria-label="关闭" @click="emit('close')">×</button>
       <span class="kind"><svg viewBox="0 0 24 24" fill="#6b6878"><use :href="d.stage.kind === 'skill' ? '#i-ruler' : '#i-bulb'"/></svg>{{ d.stage.kind === "skill" ? "技能" : "概念" }}</span>
       <span class="status">{{ d.label }}</span>
