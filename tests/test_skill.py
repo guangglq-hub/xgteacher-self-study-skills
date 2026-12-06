@@ -1184,6 +1184,12 @@ class MultiSubject(unittest.TestCase):
         shutil.rmtree(self.home); os.makedirs(self.home)
         self.init(grade=9)
         self.assertEqual(self.tabs(), {"math": "diagnose", "physics": "add", "chemistry": "add"})
+        # 初一四科都显示：物理、化学还没开课
+        shutil.rmtree(self.home); os.makedirs(self.home)
+        self.init(grade=7, book="math_7a_rjb")
+        self.assertEqual(self.tabs(), {"math": "diagnose", "physics": "later", "chemistry": "later", "biology": "add"})
+        import learner as L
+        self.assertEqual({t["id"]: t.get("startText") for t in L.subject_tabs(self.lr())}["chemistry"], "初三开始学")
         # 小学只有数学（学习台上只有一个 tab 就不显示）
         shutil.rmtree(self.home); os.makedirs(self.home)
         self.init(grade=3)

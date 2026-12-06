@@ -9,6 +9,7 @@ import TopBar from "./components/TopBar.vue";
 import BookNav from "./components/BookNav.vue";
 import SubjectGate from "./components/SubjectGate.vue";
 import MistakeBook from "./components/MistakeBook.vue";
+import NarrowGuard from "./components/NarrowGuard.vue";
 
 const props = defineProps({ boot: Object });   // main.js 里的启动状态：{ status, message, xg, inPanel, desk }
 // 页面上显示的数据：新进度到了先播得星动效，星星落下以后才换上（不是一刷新就突然有了）
@@ -219,6 +220,7 @@ function onKey(e) {
   </div>
 
   <StarFly ref="fly" />
+  <NarrowGuard :in-panel="!!boot.inPanel" />
 
   <!-- 做题遮罩：题目盖在地图上做，不开新页面。没做完先回地图时 iframe 留着，回来接着做 -->
   <div v-if="boot.desk" class="desk-overlay" :hidden="!boot.desk.state.open">

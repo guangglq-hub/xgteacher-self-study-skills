@@ -90,7 +90,8 @@ def is_diagnosed(info):
 
 
 def subject_tabs(lr):
-    """学习台顶上的科目 tab：ready 摸过底 / diagnose 加了还没摸底 / add 按年级该学、还没加 / later 下一年级才开课。"""
+    """学习台顶上的科目 tab：ready 摸过底 / diagnose 加了还没摸底 / add 按年级该学、还没加 / later 还没开课。
+    初中生四科都显示（初一也能看到化学）；小学生只显示下一年级就开课的科目。"""
     grade = lr.profile["grade"]
     tabs = []
     for subj in X.SUBJECTS:
@@ -106,7 +107,7 @@ def subject_tabs(lr):
                      bookName=g.book[info["book"]]["short"], lit=lit, total=total)
         elif start <= grade and (grade >= 10 or X.book_for_grade(g, grade, lr.profile.get("term", "上"))):
             t.update(state="add")   # 这个年级没有这一科的书（比如初三生物）就不显示
-        elif start == grade + 1:
+        elif start == grade + 1 or 7 <= grade < start:
             t.update(state="later", startText=grade_text(start) + "开始学")
         else:
             continue
