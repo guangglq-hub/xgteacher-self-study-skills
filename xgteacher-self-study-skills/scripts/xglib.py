@@ -464,6 +464,15 @@ def frontier(graph, prog, book_id, limit=6):
     ranked = []
     # 册的 order 不是连续数字（七上 70、七下 80…），按排好的顺序取当前这册后面的两册
     after = [b["id"] for b in sorted(graph.books, key=lambda x: x["order"]) if b["order"] > cur][:2]
+    # 下一册只在两种情况下推荐：开了预习（learner.py preview），或者当前这册已经全学完
+    info = (((getattr(prog, "profile", None) or {}).get("subjects") or {}).get(graph.subject) or {})
+    preview = info.get("preview") if info.get("book") == book_id else None
+    if preview:
+        after = [preview]
+    else:
+        lit, total = book_progress(graph, prog, book_id)
+        if lit < total:
+            after = []
     for b in graph.books:
         # 当前这册、以前的册；当前这册学完了，接着往后两册找（比如七上全会了就到七下）
         if not (b["id"] == book_id or b["order"] < cur or b["id"] in after):
@@ -481,12 +490,61 @@ def frontier(graph, prog, book_id, limit=6):
                 tier = 0 if b["id"] == book_id else (1 if b["order"] < cur else 2)
                 ranked.append(((tier, -b["order"] if tier == 1 else b["order"] if tier == 2 else 0) + order_in[i], i))
     ranked.sort()
+    top = ranked[:limit]
+    # 开了预习：推荐里至少留一个位置给下一册（不然当前册没学完时永远轮不到）
+    if preview and limit >= 2 and not any(k[0] == 2 for k, _ in top):
+        first = next((r for r in ranked if r[0][0] == 2), None)
+        if first:
+            top = top[:limit - 1] + [first]
     out = []
-    for key, i in ranked[:limit]:
+    for key, i in top:
         d = graph.brief(i, prog)
-        d["why"] = ("当前这一册，先修都会了", "以前学期的缺口，先修都会了", "当前这一册已经学完，接着学下一册")[key[0]]
+        d["why"] = ("当前这一册，先修都会了", "以前学期的缺口，先修都会了",
+                    "预习下一册" if preview else "当前这一册已经学完，接着学下一册")[key[0]]
+        if key[0] == 2:
+            d["preview"] = True
         out.append(d)
     return out
+
+
+def book_stages(graph, book_id):
+    """这一册自己的关卡（不含地图上借来的别册先修）。"""
+    m = graph.book_map(book_id) or {"chapters": []}
+    return [s["id"] for ch in m["chapters"] for s in ch["stages"] if book_of(s["id"]) == book_id]
+
+
+def book_progress(graph, prog, book_id):
+    """(点亮的关数, 一共几关)。默认已会也算点亮。"""
+    ids = book_stages(graph, book_id)
+    return sum(1 for i in ids if prog.done(i)), len(ids)
+
+
+def start_grade(graph):
+    """这一科从几年级开课：第一册是 math_1a / physics_8a / chemistry_9a / biology_7a；高中册算 10。"""
+    code = graph.books[0]["id"].split("_")[1]
+    m = re.match(r"\d+", code)
+    return int(m.group()) if m and code[0].isdigit() else 10
+
+
+def next_book(graph, book_id):
+    later = [b["id"] for b in sorted(graph.books, key=lambda x: x["order"]) if b["order"] > graph.order(book_id)]
+    return later[0] if later else None
+
+
+# 学期边界：2 月 15 日起是下学期，9 月 1 日起是新学年的上学期
+def term_index(d):
+    if d.month >= 9:
+        return d.year * 2
+    return (d.year - 1) * 2 + (1 if (d.month, d.day) >= (2, 15) else 0)
+
+
+def advance_term(grade, term, steps):
+    for _ in range(max(0, steps)):
+        if term == "上":
+            term = "下"
+        else:
+            grade, term = min(grade + 1, 12), "上"
+    return grade, term
 
 
 def backfill_chain(graph, prog, node, max_depth=4):

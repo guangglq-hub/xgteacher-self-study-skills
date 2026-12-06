@@ -13,7 +13,7 @@
 }
 ```
 
-- `step`：`practice` 练习 / `transfer` 举一反三 / `diagnose` 摸底 / `skip` 跳关挑战（孩子说「我已经会了」，至少 5 道，见 [../learn/skip.md](../learn/skip.md)）/ `review` 单元复习 / `explore` 深入探究（后两个见 [../learn/unit.md](../learn/unit.md)）。
+- `step`：`practice` 练习 / `transfer` 举一反三 / `diagnose` 摸底 / `skip` 跳关挑战（孩子说「我已经会了」，至少 5 道，见 [../learn/skip.md](../learn/skip.md)）/ `review` 单元复习 / `explore` 深入探究（后两个见 [../learn/unit.md](../learn/unit.md)）/ `redo` 消错题（错题本里的同类题，每道题写 `mistake`，见 [../learn/mistakes.md](../learn/mistakes.md) 第四节；`node` 可以不写）。
 - `node`：这一关的知识点编号；`review`、`explore` 写**单元编号**（像 `math_8a_rjb_ch12`）。摸底、单元复习、深入探究**每道题必须写自己的 `node`**。
 - `title`：可省略，默认"知识点名 · 阶段"。
 - `read`：可省略。一二年级的题默认有「听题」小喇叭（用电脑自带的中文语音读题目和选项）；写 `true` / `false` 强制打开 / 关掉（比如三年级识字慢的孩子）。
@@ -48,14 +48,19 @@
 | `visual` | 可选的动画示意图组件（分数图、点阵、分组、数轴、钟面、线段图、图形、计数），参数见 [visuals.md](visuals.md)。优先用它。 |
 | `svg` | 可选的自画示意图，必须以 `<svg` 开头（组件画不了时用）。 |
 | `node` | 这道题考的知识点（摸底必填；练习里默认等于整体的 `node`）。 |
+| `traps` | 单选、多选：每个选项对应的错因，和 `options` 一样长，正确选项写 `null`，错项写「错因: 说明」，错因是 `reading` 审题不清 / `concept` 概念误解 / `approach` 思路错误 / `method` 方法不对 / `calc` 计算粗心 / `rushed` 未思考。孩子第一次选了哪个错项，错题本就按它初判错因。单选题都要标，没标会给 warning。 |
+| `mistake` | 消错题（`step: redo`）里必填：这道是哪道错题的同类题（错题编号 `m…`）。 |
 
 ## 八种题型
 
 **单选 choice**：点选项即提交。`answer` 是正确选项的序号，从 0 开始。**一律 4 个选项**（最多 6 个），少于 4 个 build 报错；只有两三种可能的出成判断题或填空题。
 
 ```json
-{"type": "choice", "q": "涂色部分是几分之几？", "options": ["1/2", "1/3", "1/4", "3/4"], "answer": 2}
+{"type": "choice", "q": "涂色部分是几分之几？", "options": ["1/2", "1/3", "1/4", "3/4"], "answer": 2,
+ "traps": ["concept: 只看涂了一块，没看一共分成几块", "reading: 数错了一共几块", null, "concept: 数的是没涂色的部分"]}
 ```
+
+错项本来就要来自真实的常见错误（见「题目要让孩子动脑」），`traps` 就是把"这个错项是哪种错"写下来。
 
 **多选 multi**：选好再点确定。`answer` 是序号列表。也是 4 个选项起。
 

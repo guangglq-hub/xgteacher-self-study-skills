@@ -7,6 +7,8 @@ import DetailPop from "./components/DetailPop.vue";
 import MapBoard from "./components/MapBoard.vue";
 import TopBar from "./components/TopBar.vue";
 import BookNav from "./components/BookNav.vue";
+import SubjectGate from "./components/SubjectGate.vue";
+import MistakeBook from "./components/MistakeBook.vue";
 
 const props = defineProps({ boot: Object });   // main.js 里的启动状态：{ status, message, xg, inPanel, desk }
 // 页面上显示的数据：新进度到了先播得星动效，星星落下以后才换上（不是一刷新就突然有了）
@@ -89,6 +91,8 @@ watch(() => props.boot.desk && props.boot.desk.state.focus, async (f) => {
   if (!f || !f.node) return;
   const at = f.at, alive = () => { const x = props.boot.desk.state.focus; return x && x.at === at; };
   if (props.boot.desk.state.open) props.boot.desk.hide();
+  gateTab.value = null;
+  await followSubject(f.node);
   // 「我在这」挪了以后地图数据会刷新：等那一关出现在地图数据里（最多 6 秒；那一册不在地图里就算了）
   for (let t = 0; t < 30 && !(core.value.findStage(f.node) && core.value.P.current === f.node); t++) await sleep(200);
   const hit = core.value.findStage(f.node);
@@ -115,7 +119,7 @@ const calm = () => window.matchMedia && window.matchMedia("(prefers-reduced-moti
 let playing = false, queued = null;
 watch(() => props.boot.xg, (next) => {
   if (!next) return;
-  if (!shown.value) { shown.value = next; return; }
+  if (!shown.value || next.subject !== shown.value.subject) { shown.value = next; return; }   // 换科：直接换，不比星星
   if (playing) { queued = next; return; }
   celebrate(next);
 });
@@ -161,7 +165,40 @@ async function celebrate(next) {
   if (queued) { const q = queued; queued = null; celebrate(q); }
 }
 
-function onKey(e) { if (e.key === "Escape" && view.sel) view.sel = null; }
+// ---------- 科目 tab（顶栏里） ----------
+// 在学的科目：点了直接换地图。还没在学的（待摸底 / 未开始 / 下一年级才开课）：点了都弹窗，
+// 从头开始学 / 学过了直接摸底 / 看看地图 / 以后再说
+const gateTab = shallowRef(null);
+const tabs = computed(() => core.value.XG.subjects || []);
+function pickSubject(t) {
+  view.sel = null;
+  if (t.state !== "ready") { gateTab.value = t; return; }
+  gateTab.value = null;
+  if (t.id !== core.value.XG.subject && props.boot.switchSubject) props.boot.switchSubject(t.id, t.name);
+}
+function browseSubject(t) {
+  gateTab.value = null;
+  if (t.id !== core.value.XG.subject && props.boot.switchSubject) props.boot.switchSubject(t.id, t.name);
+}
+function closeGate() { gateTab.value = null; }
+// 错题本：盖在地图上，跟着当前科目（换到没在学的科目就收起）
+const mistakesOpen = ref(false);
+watch(() => core.value.P.browse, (b) => { if (b) mistakesOpen.value = false; });
+function openMistakes() { view.sel = null; gateTab.value = null; mistakesOpen.value = true; }
+// 小高老师指的那一关 / 等批改的那一关在别的科目：先换过去
+const subjOf = (id) => String(id || "").split("_")[0];
+function followSubject(id) {
+  const s = subjOf(id);
+  if (!s || s === core.value.XG.subject || !tabs.value.some((t) => t.id === s && (t.state === "ready" || t.state === "diagnose"))) return Promise.resolve();
+  return props.boot.switchSubject ? props.boot.switchSubject(s) : Promise.resolve();
+}
+watch(() => waitObj() && waitObj().id, (id) => { if (id) followSubject(id); });
+
+function onKey(e) {
+  if (e.key === "Escape" && mistakesOpen.value) mistakesOpen.value = false;
+  else if (e.key === "Escape" && view.sel) view.sel = null;
+  else if (e.key === "Escape" && gateTab.value) closeGate();
+}
 </script>
 
 <template>
@@ -169,13 +206,15 @@ function onKey(e) { if (e.key === "Escape" && view.sel) view.sel = null; }
     <div class="main"><div class="mapbox"><div class="empty">{{ boot.message || "找不到地图数据" }}</div></div></div>
   </div>
   <div v-else class="app" @keydown="onKey">
-    <TopBar :core="core" :view="view" />
+    <TopBar :core="core" :view="view" :loading="boot.loadingSubject" @pick-subject="pickSubject" @open-mistakes="openMistakes" />
     <BookNav :core="core" :view="view" :flash="flashCh && flashCh.id" @pick-book="openBook" @pick-chapter="pickChapter" />
     <div ref="mainEl" class="main">
       <MapBoard ref="board" :core="core" :view="view" :waiting="waitingId" :wait-phase="waitPhase" :grow="grow" :guide="guide" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
       <DetailPop ref="detail" :core="core" :view="view" :main-el="mainEl" @jump="jumpTo" @close="view.sel = null" />
       <button v-if="boot.desk && boot.desk.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">{{ boot.desk.state.chip }}</button>
       <div v-if="toast" class="map-toast">{{ toast }}</div>
+      <MistakeBook v-if="mistakesOpen" :core="core" :act="boot.mistake" :save-photo="boot.savePhoto" @close="mistakesOpen = false" />
+      <SubjectGate v-if="gateTab" :core="core" :tab="gateTab" @close="closeGate" @browse="browseSubject" />
     </div>
   </div>
 

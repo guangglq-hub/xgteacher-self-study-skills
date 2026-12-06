@@ -1,9 +1,13 @@
 <script setup>
-// 顶栏：头像（有新版本时带角标）+ 孩子正在看的这一册的进度。册和章的切换在下面的 BookNav 里，连成一块
+// 顶栏：头像（有新版本时带角标）+ 科目 tab（初中以上）+ 孩子正在看的这一册的进度。册和章的切换在下面的 BookNav 里，连成一块
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { LOGO } from "../bridge.js";
+import SubjectTabs from "./SubjectTabs.vue";
 
-const props = defineProps({ core: Object, view: Object });
+const props = defineProps({ core: Object, view: Object, loading: String });
+const emit = defineEmits(["pick-subject", "open-mistakes"]);
+// 错题本：这一科还没消的（待消 + 可以消）
+const wrong = computed(() => ((props.core.XG.mistakes || {}).items || []).filter((m) => m.status !== "cleared").length);
 
 const updOpen = ref(false);
 const XG = computed(() => props.core.XG);
@@ -42,13 +46,15 @@ onBeforeUnmount(() => document.removeEventListener("click", outside));
           </div>
         </template>
       </div>
-      <div><b>小高老师</b><span>AI 自学 skill · {{ XG.subjectName || "" }}</span></div>
+      <div><b>小高老师</b><span>AI 自学 skill</span></div>
     </div>
+    <SubjectTabs :core="core" :loading="loading" @pick="(t) => emit('pick-subject', t)" />
 
     <div class="prog">
       <div class="label">
         <span class="who-book"><span class="kid">{{ learner.nickname || "我" }}</span>（{{ learner.grade || "" }}）· {{ book.name }}<span v-if="core.P.demo" class="demo">演示数据</span></span>
-        <span class="count"><b>{{ t.done }}</b> / {{ t.total }} 个知识点</span>
+        <span v-if="core.P.browse" class="demo browse">只是看看</span>
+        <span class="count"><b>{{ t.done }}</b> / {{ t.total }}<span class="unit"> 个知识点</span></span>
       </div>
       <div class="bar">
         <i :style="{ background: '#fff1b8', width: pct(t.def) }"></i>
@@ -57,5 +63,8 @@ onBeforeUnmount(() => document.removeEventListener("click", outside));
       </div>
       <div class="note">{{ XG.subjectName || "" }}共 {{ all.total }} 关，已点亮 {{ all.done }} 关（默认会 {{ all.def }}，自己闯过 {{ all.mastered }}）</div>
     </div>
+    <button v-if="!core.P.browse" class="mb-open" type="button" :class="{ has: wrong }" @click="emit('open-mistakes')">
+      <b>错题本</b><small>{{ wrong ? wrong + " 道没消" : "还没有" }}</small>
+    </button>
   </header>
 </template>

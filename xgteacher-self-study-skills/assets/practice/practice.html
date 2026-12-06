@@ -629,7 +629,8 @@ function XGPractice(D, PANEL) {
     el("title").textContent = D.title; document.title = D.title + " · 小高老师 AI 自学";
     el("stage").innerHTML = '<section class="card center slide-in"><img class="hero" src="' + LOGO + '" alt="小高老师"><h2>' + esc(D.title) + "</h2>" +
       "<p>一共 <b>" + (D.groups || D.items.length) + "</b> 道题" + (D.items.some(function (x) { return x.part; }) ? "（应用题分几问来做）" : "") +
-      (D.step === "review" || D.step === "explore" ? "，不算星，做完小高老师给你讲评！</p>" : "，做完点亮星星！</p>") +
+      (D.step === "redo" ? "，都是错题本里那几道错题的同类题，全部一次做对就能把错题消掉！</p>"
+        : D.step === "review" || D.step === "explore" ? "，不算星，做完小高老师给你讲评！</p>" : "，做完点亮星星！</p>") +
       '<div class="rules"><span class="rule">' + icon("i-heart") + triesRule() + "</span>" +
       (READ_ON ? '<span class="rule">' + icon("i-sound") + "点小喇叭，听小高老师读题</span>" : "") +
       '<span class="rule">' + icon("i-bulb", ' style="color:#b7791f"') +
@@ -1092,7 +1093,8 @@ function XGPractice(D, PANEL) {
     var stars = rf >= .8 ? 3 : (rl >= .8 ? 2 : (rl >= .5 ? 1 : 0)), st = "";
     for (var k = 0; k < 3; k++) st += '<svg viewBox="0 0 24 24" stroke="#071a3a" stroke-width="1" fill="' + (k < stars ? "#ffd447" : "#e9e5da") + '" style="animation-delay:' + (.2 + k * .25) + 's"><use href="#i-star"/></svg>';
     var unitStep = D.step === "review" || D.step === "explore";   // 单元复习、深入探究不算星：不画星星
-    var head = unitStep ? (D.step === "explore" ? "探究完成！" : "复习完成！") + (s.teacher ? "等小高老师看看你的过程" : "")
+    var head = D.step === "redo" ? (s.firstTryCorrect === s.total ? "全部一次做对！可以去错题本消掉了" : "做完啦，没全对的错题先留着")
+      : unitStep ? (D.step === "explore" ? "探究完成！" : "复习完成！") + (s.teacher ? "等小高老师看看你的过程" : "")
       : (stars >= 2 ? "闯关完成！" : "做完啦，继续加油！");
     el("stage").innerHTML = '<section class="card center slide-in" id="card">' + (unitStep ? '<img class="hero" src="' + LOGO + '" alt="小高老师">' : '<div class="stars">' + st + "</div>") +
       "<h2>" + head + "</h2>" +

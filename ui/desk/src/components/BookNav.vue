@@ -33,7 +33,7 @@ const shown = computed(() => {
 function term(b) {
   const x = props.core.tally(props.core.uniqueStages(props.core.DATA[b[0]]));
   return { id: b[0], short: b[1], name: props.core.DATA[b[0]].name, done: x.done, total: x.total,
-           on: b[0] === props.view.book, now: b[0] === learner.value.currentBook };
+           on: b[0] === props.view.book, now: b[0] === learner.value.currentBook && !props.core.P.browse, pv: b[0] === props.core.P.preview };
 }
 
 const chapters = computed(() => props.core.DATA[props.view.book].chapters.map((c, i) => {
@@ -57,7 +57,7 @@ onBeforeUnmount(() => document.removeEventListener("click", outside));
   <nav class="booknav" aria-label="册和单元">
     <div class="books">
       <span class="nav-k">册</span>
-      <button v-for="b in shown.map(term)" :key="b.id" class="book" :class="{ on: b.on, now: b.now }" :title="b.name" type="button" @click="pickBook(b.id)">
+      <button v-for="b in shown.map(term)" :key="b.id" class="book" :class="{ on: b.on, now: b.now, pv: b.pv }" :title="b.name" type="button" @click="pickBook(b.id)">
         {{ b.short }}<small>{{ b.done }}/{{ b.total }}</small>
       </button>
       <button v-if="list.length > shown.length" class="book all" type="button" :aria-expanded="allOpen" @click="allOpen = !allOpen">
@@ -65,7 +65,7 @@ onBeforeUnmount(() => document.removeEventListener("click", outside));
       </button>
     </div>
     <div v-if="allOpen" class="books-pop">
-      <button v-for="b in list.map(term)" :key="b.id" class="book" :class="{ on: b.on, now: b.now }" :title="b.name" type="button" @click="pickBook(b.id)">
+      <button v-for="b in list.map(term)" :key="b.id" class="book" :class="{ on: b.on, now: b.now, pv: b.pv }" :title="b.name" type="button" @click="pickBook(b.id)">
         {{ b.short }}<small>{{ b.done }}/{{ b.total }}</small>
       </button>
     </div>

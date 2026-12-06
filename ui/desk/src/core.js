@@ -121,6 +121,49 @@ export function makeCore(XG, inPanel) {
       "3. " + backLine() + "探究不加星，过了给我这个单元的探究徽章。";
   }
 
+  // ---------- 科目弹窗：从头开始学 / 学过了直接摸底，发给 AI 的话（kind: start | diagnose）
+  function subjectPrompt(t, kind) {
+    const head = "【xgteacher 自学闯关 · " + (kind === "start" ? "从头开始学" : "摸底") + "】\n学科：" + t.name + "（" + t.id + "）\n学习者：" + who() + "\n";
+    if (kind === "start") return head + "我想从头开始学" + t.name + "（" + (t.state === "later" ? t.startText + "，提前学" : "还没学过") + "）。\n这一步请你：\n" +
+      "1. 用 learner.py add-subject --subject " + t.id + " --from-start 从第一册第一单元开始，不用摸底；\n" +
+      "2. 带我从第一关开始，先讲讲" + t.name + "是学什么的；\n3. " + backLine();
+    return head + "我" + (t.state === "later" ? "自学过" : "学过一些") + t.name + "，想直接摸底。\n这一步请你：\n" +
+      "1. 先问我" + t.name + "学到哪一册的第几单元；\n" +
+      "2. " + (t.state === "diagnose" ? "（" + t.name + "已经在档案里）" : "用 learner.py add-subject 加上" + t.name + "（--book、--unit 按我说的），") + "再按 routes/plan.md 的 B 节只考学过的单元；\n" +
+      "3. 做完告诉我从哪一关接着学，带我回学习台看" + t.name + "地图。";
+  }
+
+  // ---------- 错题本：消错题（再挑战 / 再练一组）、录入卷子上的错题；网页文件里改错因、消掉也走复制
+  const subjName = () => XG.subjectName || "";
+  const mqText = (m) => ((m.q && ((m.q.scene ? m.q.scene + " " : "") + (m.q.q || ""))) || "").replace(/\s+/g, " ").slice(0, 60);
+  function mistakeRedoPrompt(list) {
+    return "【xgteacher 自学闯关 · 消错题】\n请用 xgteacher-self-study-skills 技能给我出消错题的同类题。\n学科：" + subjName() + "\n学习者：" + who() + "\n" +
+      "错题编号：" + list.map((m) => m.id).join(",") + "\n" +
+      list.map((m, k) => (k + 1) + ". " + (m.nodeName || "（还没对到知识点）") + "：" + mqText(m) + "（错因：" + ((XG.mistakes && XG.mistakes.causes[m.cause]) || "待分析") + "）").join("\n") + "\n" +
+      "这一步请你：\n1. 用 mistakes.py show --ids 看原题和错因，按 learn/mistakes.md 每道错题出 2 道同类题（同一个知识点、同一种题型，换数字或换情境，针对我的错因）。\n" +
+      "2. " + backLine() + "\n3. 一道错题的同类题全部一次做对，它就可以消了，我自己决定消不消。";
+  }
+  // f：表单（题目、过程、正确答案、来源）；photos：学习台存好的照片（{ path, abs }），小高老师打开 abs 看
+  function mistakeEntryPrompt(f, photos) {
+    const ps = photos || [], models = ((XG.mistakes && XG.mistakes.models) || []).join("、");
+    return "【xgteacher 自学闯关 · 录入错题】\n请用 xgteacher-self-study-skills 技能帮我分析一道错题，登记进错题本。\n学科：" + subjName() + "\n学习者：" + who() + "\n" +
+      (f.source ? "来源：" + f.source + "\n" : "") +
+      (ps.length ? "题目照片（" + ps.length + " 张，请打开看）：\n" + ps.map((p) => p.abs).join("\n") + "\n" : "") +
+      "题目：" + (f.q.trim() ? "\n" + f.q.trim() : "见照片") + "\n我的解题过程和答案：\n" + (f.work.trim() || (ps.length ? "（见照片）" : "（没写）")) + "\n" +
+      "正确答案：" + (f.answer.trim() || "（不知道，请你算）") + "\n" +
+      "这一步请你：\n" +
+      (ps.length ? "0. 先把照片里的题目和我写的过程转成文字给我核对；看不清就告诉我哪里看不清，我重拍。\n" : "") +
+      "1. 按 routes/remedy.md，先问我当时是怎么想的，再对到知识点、判断错因（审题不清 / 概念误解 / 思路错误 / 方法不对 / 计算粗心 / 未思考）。\n" +
+      "2. 先顺着我的过程告诉我错在哪一步，再给完整的解法；我用的是别的解法，就先帮我把我的路走完。\n" +
+      "3. 用 mistakes.py add 登记进错题本" + (ps.length ? "（photos 写上面的照片路径）" : "") + "。" +
+      (models ? "\n4. 这道题如果是几何压轴、要好几步推理的难题，先提醒我可以把模型换成 " + models + " 这类高等级模型再算。" : "");
+  }
+  function mistakeEditPrompt(m, action, cause) {
+    return "【xgteacher 自学闯关 · 错题本】\n学科：" + subjName() + "\n学习者：" + who() + "\n错题编号：" + m.id + "（" + mqText(m) + "）\n" +
+      (action === "clear" ? "这道题的同类题我已经全部做对了，请用 mistakes.py clear --id " + m.id + " 把它消掉。"
+        : "这道题我觉得错因是「" + XG.mistakes.causes[cause] + "」，请用 mistakes.py cause --id " + m.id + " --cause " + cause + " --by child 改一下。");
+  }
+
   // 根据孩子在这一关走到哪一步，生成下一步要发给 AI 的话
   function promptFor(hit) {
     const s = hit.s, st = state(s.id);
@@ -189,6 +232,7 @@ export function makeCore(XG, inPanel) {
   return {
     XG, BOOKS, DATA, P, learner, inPanel: !!inPanel,
     state, uniqueStages, tally, bookRank, prereqsOf, unlocked, findStage,
-    where, pointsOf, unitPrompt, promptFor, skipPrompt, nextAfter, startChapter, unitMarks, unitReviewPrompt, unitExplorePrompt,
+    where, pointsOf, unitPrompt, promptFor, skipPrompt, nextAfter, startChapter, unitMarks, unitReviewPrompt, unitExplorePrompt, subjectPrompt,
+    mistakeRedoPrompt, mistakeEntryPrompt, mistakeEditPrompt,
   };
 }

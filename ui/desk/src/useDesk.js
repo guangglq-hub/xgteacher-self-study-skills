@@ -55,7 +55,10 @@ export function useDesk(H, a, onProgress) {
 
   function refreshMap() {
     H.callTool("xg_page_data", { kind: "map", workspace: a.workspace, subject: a.subject, page: PAGE_VERSION }, 30000, true)
-      .then((res) => onProgress(res.structuredContent.data), () => { /* 下次轮询再试 */ });
+      .then((res) => {
+        const d = res.structuredContent.data;
+        if (!a.subject || d.subject === a.subject) onProgress(d);   // 刚换了科：旧科的数据不要了
+      }, () => { /* 下次轮询再试 */ });
   }
   // 轮询：AI 正在回复时 WorkBuddy 秒回；AI 没在回复时它要家长确认右侧页面的工具调用（确认框显示不出来，会一直挂着），
   // 所以没回音就放慢到 20 秒一次，别每 2.5 秒堆一个确认请求；一有回音就恢复。
@@ -78,5 +81,5 @@ export function useDesk(H, a, onProgress) {
   }
   poll();
 
-  return { desk, hide, resume };
+  return { desk, hide, resume, refreshMap };
 }

@@ -4,6 +4,7 @@
     python3 learner.py init --nickname 小禾 --birth 2017-09 --grade 3 --term 上 --unit 8 --subject math
                                                                 首次建档（高中加 --book math_bx1_rjb）
     python3 learner.py add-subject --subject physics --grade 8 --term 上 --unit 2
+    python3 learner.py add-subject --subject chemistry --from-start   从头开始学（第一册第一单元，不用摸底）
     python3 learner.py set math_3a_rjb_cpt26 explained --note "复述覆盖了 3/3 要点"
                                                                 更新一个知识点的状态（自动刷新地图）
     python3 learner.py apply-diagnosis --book math_3a_rjb --unit 7 --failed id1,id2 --asked 14
@@ -15,6 +16,10 @@
     python3 learner.py current math_3a_rjb_cpt26                标记"正在学"的关卡
     python3 learner.py unit math_3a_rjb_ch8 explored --evidence records/xg-…json
                                                                 单元小结：单元复习过了（reviewed）/ 深入探究过了（explored，得探究徽章）
+    python3 learner.py preview --subject math [--decline | --off]
+                                                                预习下一册：开（下一关推荐接上下一册）/ 只记「问过了」/ 关
+    python3 learner.py new-term [--book physics=physics_bx2_rjb …] [--skip]
+                                                                新学期换册：年级、学期往前走，各科换到新的一册（status 的 termChange 提示后、家长同意才跑）
 
 状态：none 没学 / explained 讲过 / practiced 练习通过 / mastered 举一反三通过 / default 默认已会
 学习档案默认在当前目录的「学习档案/」，也可以用 --home 指定。
@@ -24,11 +29,13 @@ import json
 import os
 import re
 import sys
+from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xglib as X  # noqa: E402
 import update as U  # noqa: E402
 import connect as C  # noqa: E402
+import mistakes as M  # noqa: E402
 
 GRADE_CN = "零一二三四五六七八九十"
 
@@ -56,7 +63,97 @@ def subject_entry(g, grade, term, unit, book=None, edition="人教版"):
                f"{g.name}没有 {grade_text(grade)}{term}册的教材（{g.name}从 {g.books[0]['name']} 开始）")
     if book not in g.book:
         X.fail(f"没有这一册：{book}")
-    return {"book": book, "unit": unit, "edition": edition}
+    # 摸底：这一科第一次开课（第一册、还没学到单元）没有可摸的，记 notNeeded；其他等摸底写进来（apply_diagnosis）
+    first = g.order(book) == min(b["order"] for b in g.books)
+    return {"book": book, "unit": unit, "edition": edition, "diagnosed": "notNeeded" if first and not unit else None}
+
+
+def first_book(g, grade):
+    """「从头开始学」从哪一册开始：高中生从高中第一册，其他从这一科的第一册。"""
+    if grade >= 10:
+        hs = [b for b in g.books if b["stage"] == "高中"]
+        if hs:
+            return hs[0]["id"]
+    return g.books[0]["id"]
+
+
+def browse_entry(lr, g):
+    """还没开始的科目只是看看地图：按年级该学的那一册；还没开课的看第一册；高中看高中第一册。"""
+    grade = lr.profile["grade"]
+    book = X.book_for_grade(g, grade, lr.profile.get("term", "上")) if grade < 10 else None
+    return {"book": book or first_book(g, grade), "unit": 0}
+
+
+def is_diagnosed(info):
+    """这一科摸过底没有。旧档案没有这个字段：当作摸过（不让孩子重摸）。"""
+    return "diagnosed" not in info or bool(info["diagnosed"])
+
+
+def subject_tabs(lr):
+    """学习台顶上的科目 tab：ready 摸过底 / diagnose 加了还没摸底 / add 按年级该学、还没加 / later 下一年级才开课。"""
+    grade = lr.profile["grade"]
+    tabs = []
+    for subj in X.SUBJECTS:
+        g = X.Graph(subj)
+        start = X.start_grade(g)
+        info = lr.profile["subjects"].get(subj)
+        t = {"id": subj, "name": g.name}
+        if info:
+            # 和地图上这一册的计数一致（地图上也算从别册借来的先修关）
+            ids = {st["id"] for ch in (g.book_map(info["book"]) or {"chapters": []})["chapters"] for st in ch["stages"]}
+            lit, total = sum(1 for i in ids if lr.done(i)), len(ids)
+            t.update(state="ready" if is_diagnosed(info) else "diagnose", book=info["book"],
+                     bookName=g.book[info["book"]]["short"], lit=lit, total=total)
+        elif start <= grade and (grade >= 10 or X.book_for_grade(g, grade, lr.profile.get("term", "上"))):
+            t.update(state="add")   # 这个年级没有这一科的书（比如初三生物）就不显示
+        elif start == grade + 1:
+            t.update(state="later", startText=grade_text(start) + "开始学")
+        else:
+            continue
+        tabs.append(t)
+    return tabs
+
+
+def term_change(lr):
+    """过了学期边界（2 月 15 日 / 9 月 1 日）还没换册：给出从哪学期到哪学期，让 AI 问家长一句。"""
+    p = lr.profile
+    since = p.get("termAt") or p.get("createdAt")
+    if not since:
+        return None
+    try:
+        d = date.fromisoformat(since[:10])
+    except ValueError:
+        return None
+    base = X.term_index(d)
+    if base % 2 != (0 if p.get("term", "上") == "上" else 1):
+        base += 1   # 假期里建档 / 换册，说的是马上开学的那一学期（8 月说「上学期」= 9 月开始的这一学期）
+    steps = X.term_index(date.today()) - base
+    if steps <= 0:
+        return None
+    grade, term = X.advance_term(p["grade"], p.get("term", "上"), steps)
+    if (grade, term) == (p["grade"], p.get("term", "上")):
+        return None
+    frm, to = grade_text(p["grade"]) + p.get("term", "上"), grade_text(grade) + term
+    return {"from": frm, "to": to, "grade": grade, "term": term, "highSchool": grade >= 10,
+            "ask": f"新学期了，地图要换到{to}吗？（学过的都会保留；不换就说「先不换」）"}
+
+
+def preview_offer(lr):
+    """当前这一册点亮 80% 以上、以前学期没缺口、这一册还没问过、也没开预习：问一次要不要预习下一册。"""
+    for subj, info in lr.profile["subjects"].items():
+        if info.get("preview") or info.get("previewAsked") == info["book"] or not is_diagnosed(info):
+            continue
+        g = X.Graph(subj)
+        nxt = X.next_book(g, info["book"])
+        lit, total = X.book_progress(g, lr, info["book"])
+        if not nxt or not total or lit / total < 0.8 or lit == total:
+            continue
+        cur = g.order(info["book"])
+        if any(not lr.done(i) for b in g.books if b["order"] < cur for i in X.book_stages(g, b["id"])):
+            continue
+        return {"subject": subj, "book": info["book"], "nextBook": nxt, "lit": lit, "total": total,
+                "ask": f"{g.name}{g.book[info['book']]['short']}已经点亮 {lit}/{total} 关，快学完了。要不要先预习{g.book[nxt]['short']}？"}
+    return None
 
 
 def default_books(g, book):
@@ -97,7 +194,18 @@ def summary(lr):
             "defaultBooks": [b for b in lr.progress.get("defaultBooks", []) if X.subject_of(b) == subj],
             "next": X.frontier(g, lr, info["book"], 3),
             "map": os.path.join(lr.dir, f"闯关地图-{g.name}.html"),
+            "diagnosed": is_diagnosed(info), "bookProgress": list(X.book_progress(g, lr, info["book"])),
+            "mistakes": {k: v for k, v in M.counts(lr, subj).items() if k != "cleared"},
+            **({"preview": info["preview"], "previewName": g.book[info["preview"]]["short"]} if info.get("preview") else {}),
         }
+    # 按年级该学、还没加进来的科目（学习台上是「待摸底」tab）
+    out["profile"]["notAdded"] = [t["id"] for t in subject_tabs(lr) if t["state"] == "add"]
+    tc = term_change(lr)
+    if tc:
+        out["termChange"] = tc
+    po = preview_offer(lr)
+    if po:
+        out["previewOffer"] = po
     cur = lr.progress.get("current")
     if cur:
         g = X.Graph(X.subject_of(cur))
@@ -112,13 +220,13 @@ def summary(lr):
 def map_data(lr, subject):
     """闯关地图要用的全部数据：地图、进度、背景图。网页文件和右侧互动面板（mcp_server.py）共用。"""
     g = X.Graph(subject)
-    info = lr.profile["subjects"][subject]
+    info = lr.profile["subjects"].get(subject) or browse_entry(lr, g)   # 还没开始的科目：只是看看地图
     cur = g.order(info["book"])
     # 这一科以前的全部学期（孩子能回看已经点亮的）+ 当前册 + 往后两册（看到前面的路）
     ahead = sorted(x["order"] for x in g.books if x["order"] > cur)[:2]
     now = lr.progress.get("current") or ""   # 正在学的那关在更后面的册（家长同意提前学）：那一册也放进来
     now_book = X.book_of(now) if X.subject_of(now) == subject else None
-    books = [b for b in g.books if b["order"] <= cur or b["order"] in ahead or b["id"] == now_book]
+    books = [b for b in g.books if b["order"] <= cur or b["order"] in ahead or b["id"] in (now_book, info.get("preview"))]
     maps = {b["id"]: g.book_map(b["id"]) for b in books}
     p = lr.profile
     progress = {
@@ -128,10 +236,14 @@ def map_data(lr, subject):
         "items": {k: {"state": v["state"]} for k, v in lr.progress["items"].items() if X.subject_of(k) == subject},
         # 单元小结：复习过、深入探究过（探究徽章）的单元。不算星，只在地图终点那一站显示
         "units": {k: {m: v[m] for m in UNIT_MARKS if v.get(m)} for k, v in (lr.progress.get("units") or {}).items() if X.subject_of(k) == subject},
+        "preview": info.get("preview"),
+        "diagnosed": is_diagnosed(info),
+        "browse": subject not in lr.profile["subjects"],
     }
-    return {"subject": subject, "subjectName": g.name,
+    return {"subject": subject, "subjectName": g.name, "subjects": subject_tabs(lr),
             "books": [[b["id"], b["short"]] for b in books], "maps": maps, "progress": progress, "bg": X.map_backgrounds(),
-            "version": U.read_version()["version"], "update": U.pending_version(lr)}
+            "version": U.read_version()["version"], "update": U.pending_version(lr),
+            "mistakes": M.for_page(lr, subject)}
 
 
 def build_map(lr, subject):
@@ -148,7 +260,10 @@ def build_map(lr, subject):
 
 
 def refresh_maps(lr, subjects=None):
-    return [build_map(lr, s) for s in (subjects or lr.profile["subjects"].keys())]
+    """每张地图顶上都有各科 tab 和进度，所以一科变了所有科目的地图文件一起重建（很快）。
+    还没开始的科目也生成一张，网页文件里点「看看地图」能打开。subjects 参数只为兼容旧调用。"""
+    ids = list(lr.profile["subjects"].keys()) + [t["id"] for t in subject_tabs(lr) if t["id"] not in lr.profile["subjects"]]
+    return [build_map(lr, s) for s in ids]
 
 
 # ---------------------------------------------------------------- 命令
@@ -162,7 +277,7 @@ def cmd_init(a, lr):
         X.fail("出生年月格式是 YYYY-MM，例如 2017-09")
     entry = subject_entry(g, a.grade, a.term, a.unit, a.book, a.edition)
     lr.profile = {"schema": "xg-profile/1", "nickname": a.nickname, "birth": a.birth, "grade": a.grade, "term": a.term,
-                  "subjects": {subj: entry}, "input": a.input, "createdAt": X.today()}
+                  "subjects": {subj: entry}, "input": a.input, "createdAt": X.today(), "termAt": X.today()}
     lr.progress = {"schema": "xg-progress/1", "defaultBooks": default_books(g, entry["book"]), "current": None, "items": {}}
     mark_learned_units(lr, g, entry["book"], a.unit)
     lr.save()
@@ -179,11 +294,25 @@ def cmd_add_subject(a, lr):
         X.fail("还没有学习档案，先 init")
     subj = resolve_subject(a.subject)
     g = X.Graph(subj)
-    entry = subject_entry(g, a.grade or lr.profile["grade"], a.term or lr.profile.get("term", "上"), a.unit, a.book, a.edition)
+    grade = a.grade or lr.profile["grade"]
+    book, unit = a.book, a.unit
+    if a.from_start:
+        book, unit = first_book(g, grade), 0   # 从头开始学：第一册第一单元，不用摸底
+    elif unit is None:
+        X.fail("要给 --unit（这学期学到第几单元，还没开学填 0），或者 --from-start 从头开始学")
+    if not book and X.start_grade(g) > grade:
+        book = g.books[0]["id"]   # 还没开课的科目（初二看化学）：自学过也从第一册算起
+    entry = subject_entry(g, grade, a.term or lr.profile.get("term", "上"), unit, book, a.edition)
+    if a.from_start:
+        entry["diagnosed"] = "notNeeded"
+    if subj in lr.profile["subjects"]:
+        # 重新加这一科（比如加了还没摸底、又说从头开始学）：清掉上次「学到第几单元」先记的默认已会
+        for i in [i for i, it in lr.progress["items"].items() if X.subject_of(i) == subj and it.get("provisional")]:
+            del lr.progress["items"][i]
     lr.profile["subjects"][subj] = entry
     keep = [b for b in lr.progress.get("defaultBooks", []) if X.subject_of(b) != subj]
     lr.progress["defaultBooks"] = keep + default_books(g, entry["book"])
-    mark_learned_units(lr, g, entry["book"], a.unit)
+    mark_learned_units(lr, g, entry["book"], unit)
     lr.save()
     X.emit({"ok": True, "subject": subj, "entry": entry, "maps": refresh_maps(lr, [subj])})
 
@@ -283,7 +412,9 @@ def apply_diagnosis(lr, book, unit, failed, asked=0):
     for n in failed:
         if n not in learned:
             lr.progress["items"][n] = {"state": "none", "date": X.today(), "history": [{"state": "none", "date": X.today(), "note": note + "（答错）"}]}
-    # 摸底完：当前关卡指向第一个要学的（答错的在前，其次是下一步）
+    info = lr.profile["subjects"].get(g.subject) if lr.profile else None
+    if info is not None:
+        info["diagnosed"] = X.today()
     lr.save()
     need = sorted(weak, key=lambda x: (g.nodes[x].get("chapter", ""), x))
     return {"ok": True, "book": book, "uptoUnit": unit, "markedKnown": len([n for n in learned if n not in weak]),
@@ -334,6 +465,91 @@ def cmd_unit(a, lr):
             "maps": refresh_maps(lr, [g.subject])})
 
 
+def cmd_preview(a, lr):
+    """预习下一册：开了以后 frontier 接着推荐下一册的关（标「预习」）。--decline 只记问过了；--off 关掉。"""
+    if not lr.exists:
+        X.fail("还没有学习档案")
+    subj = resolve_subject(a.subject)
+    info = lr.profile["subjects"].get(subj)
+    if not info:
+        X.fail(f"档案里还没有{X.SUBJECTS[subj]}，先 add-subject")
+    g = X.Graph(subj)
+    nxt = a.book or X.next_book(g, info["book"])
+    if a.off:
+        info.pop("preview", None)
+    elif a.decline:
+        info["previewAsked"] = info["book"]
+    else:
+        if not nxt or nxt not in g.book or g.order(nxt) <= g.order(info["book"]):
+            X.fail(f"{g.name}{g.book[info['book']]['short']}后面没有下一册了")
+        info["preview"] = nxt
+        info["previewAsked"] = info["book"]
+    lr.save()
+    out = {"ok": True, "subject": subj, "book": info["book"], "preview": info.get("preview"),
+           "next": X.frontier(g, lr, info["book"], 3), "maps": refresh_maps(lr, [subj])}
+    if info.get("preview"):
+        out["previewName"] = g.book[info["preview"]]["name"]
+    X.emit(out)
+
+
+def cmd_new_term(a, lr):
+    """新学期换册（status 给了 termChange、家长同意后）：年级学期往前走，各科换到新的一册。
+    上一册里没碰过的关记成「默认已会（学校学过）」；摸底答错、还没补的照样是缺口。高中逐科用 --book 指定。"""
+    if not lr.exists:
+        X.fail("还没有学习档案")
+    p = lr.profile
+    if a.skip:
+        p["termAt"] = X.today()
+        lr.save()
+        X.emit({"ok": True, "skipped": True, "grade": grade_text(p["grade"]), "term": p.get("term")})
+        return
+    tc = term_change(lr)
+    grade = a.grade or (tc or {}).get("grade")
+    term = a.term or (tc or {}).get("term")
+    if not grade or not term:
+        X.fail("还没到新学期（status 没有 termChange）。要手动换，给 --grade 和 --term")
+    given = {}
+    for kv in a.book or []:
+        k, _, v = kv.partition("=")
+        given[resolve_subject(k.strip())] = v.strip()
+    plan, missing = {}, []
+    for subj, info in p["subjects"].items():
+        g = X.Graph(subj)
+        new = given.get(subj) or X.book_for_grade(g, grade, term)
+        if new and new not in g.book:
+            X.fail(f"没有这一册：{new}")
+        if not new and grade >= 10:
+            missing.append(f"{g.name}：" + "、".join(f"{b['id']}（{b['name']}）" for b in g.books if b["stage"] == "高中"))
+            continue
+        plan[subj] = new or info["book"]   # 这个年级没有这一科的书（比如九年级生物）：留在原来那一册
+    if missing:
+        X.fail("高中不按年级分册，逐科问孩子换到哪一册，用 --book 学科=册 传进来。" + "；".join(missing))
+    changed = []
+    for subj, new in plan.items():
+        info, g = p["subjects"][subj], X.Graph(subj)
+        old = info["book"]
+        if new == old or g.order(new) < g.order(old):
+            continue
+        note = f"换到{grade_text(grade)}{term}：{g.book[old]['short']}学校学过（默认已会）"
+        n = 0
+        passed = [b["id"] for b in g.books if g.order(old) <= b["order"] < g.order(new)]   # 跳过的学期也算学校学过
+        for i in (i for b in passed for i in X.book_stages(g, b)):
+            if i not in lr.progress["items"]:
+                lr.progress["items"][i] = {"state": "default", "provisional": True, "date": X.today(),
+                                           "history": [{"state": "default", "date": X.today(), "note": note}]}
+                n += 1
+        info.update(book=new, unit=0)
+        if info.get("preview") and g.order(info["preview"]) <= g.order(new):
+            info.pop("preview")
+        info.pop("previewAsked", None)
+        changed.append({"subject": subj, "from": old, "to": new, "toName": g.book[new]["name"], "markedDefault": n})
+    p.update(grade=grade, term=term, termAt=X.today())
+    lr.save()
+    X.emit({"ok": True, "grade": grade_text(grade), "term": term, "changed": changed,
+            "newSubjects": [t["id"] for t in subject_tabs(lr) if t["state"] == "add"],
+            "maps": refresh_maps(lr)})
+
+
 def cmd_record(a, lr):
     if not lr.exists:
         X.fail("还没有学习档案")
@@ -355,7 +571,8 @@ def main():
     X.utf8_stdout()
     p = argparse.ArgumentParser(description="孩子的学习档案")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("status", "init", "add-subject", "set", "mark", "apply-diagnosis", "record", "map", "current", "unit"):
+    for name in ("status", "init", "add-subject", "set", "mark", "apply-diagnosis", "record", "map", "current", "unit",
+                 "preview", "new-term"):
         sp = sub.add_parser(name)
         sp.add_argument("--home")
     s = sub.choices
@@ -363,9 +580,10 @@ def main():
         s[name].add_argument("--subject", required=True)
         s[name].add_argument("--grade", type=int, required=(name == "init"))
         s[name].add_argument("--term", choices=["上", "下"], required=(name == "init"))
-        s[name].add_argument("--unit", type=int, required=True, help="这学期学到第几单元（还没开学填 0）")
+        s[name].add_argument("--unit", type=int, required=(name == "init"), help="这学期学到第几单元（还没开学填 0）")
         s[name].add_argument("--book", help="直接指定当前这一册（高中必填）")
         s[name].add_argument("--edition", default="人教版")
+    s["add-subject"].add_argument("--from-start", action="store_true", help="从头开始学：这一科第一册第一单元起（高中生从高中第一册），不用摸底")
     s["init"].add_argument("--nickname", required=True)
     s["init"].add_argument("--birth", required=True, help="出生年月 YYYY-MM")
     s["init"].add_argument("--input", default="voice", choices=["voice", "typing"])
@@ -390,6 +608,14 @@ def main():
     s["unit"].add_argument("mark", help="reviewed 单元复习过了 / explored 深入探究过了")
     s["unit"].add_argument("--evidence")
     s["unit"].add_argument("--note")
+    s["preview"].add_argument("--subject", required=True)
+    s["preview"].add_argument("--book", help="预习哪一册（默认紧接着的下一册）")
+    s["preview"].add_argument("--decline", action="store_true", help="孩子说先不预习：只记问过了，这一册不再问")
+    s["preview"].add_argument("--off", action="store_true", help="关掉预习")
+    s["new-term"].add_argument("--book", action="append", help="学科=册，高中逐科给，例如 physics=physics_bx2_rjb")
+    s["new-term"].add_argument("--grade", type=int, help="手动指定新年级（默认按日期算）")
+    s["new-term"].add_argument("--term", choices=["上", "下"])
+    s["new-term"].add_argument("--skip", action="store_true", help="家长说先不换：不再提醒这一学期")
     a = p.parse_args()
     lr = X.Learner(a.home)
     if a.cmd == "status":
@@ -410,6 +636,10 @@ def main():
         cmd_current(a, lr)
     elif a.cmd == "unit":
         cmd_unit(a, lr)
+    elif a.cmd == "preview":
+        cmd_preview(a, lr)
+    elif a.cmd == "new-term":
+        cmd_new_term(a, lr)
     elif a.cmd == "map":
         if not lr.exists:
             X.fail("还没有学习档案")

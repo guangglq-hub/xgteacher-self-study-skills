@@ -1,6 +1,6 @@
 ---
 name: xgteacher-self-study-skills
-description: "小高老师自学闯关：孩子在自己的工作空间里自学校内理科（数学、物理、化学、生物，小学到高中），用 K12-KGraph 课程知识图谱当地图。三条路线：没方向时建档摸底、画学期闯关地图、一关一关往下学；基础弱时拿错题对到知识点、单点重学、沿先修往回补；学得好时拿一道题深挖、一题多解、往后延伸。每一关按 讲解 → 用自己的话讲 → 练习网页 → 举一反三 推进并留下记录。Use when a child or parent mentions 自学、闯关、学习地图、学习规划、接下来学什么、摸底、错题、补差、这道题不会、一题多解、举一反三，or pastes a prompt starting with 【xgteacher 自学闯关】."
+description: "小高老师自学闯关：孩子在自己的工作空间里自学校内理科（数学、物理、化学、生物，小学到高中），用 K12-KGraph 课程知识图谱当地图。三条路线：没方向时建档摸底、画学期闯关地图、一关一关往下学；基础弱时拿错题对到知识点、单点重学、沿先修往回补；学得好时拿一道题深挖、一题多解、往后延伸。每一关按 讲解 → 用自己的话讲 → 练习网页 → 举一反三 推进并留下记录。Use when a child or parent mentions 自学、闯关、学习地图、学习规划、接下来学什么、摸底、错题、错题本、补差、这道题不会、一题多解、举一反三，or pastes a prompt starting with 【xgteacher 自学闯关】."
 ---
 
 # 小高老师自学闯关
@@ -34,6 +34,10 @@ python3 <skill>/scripts/learner.py status
 
 **输出里有 `update`（有新版本）时**：先照常回应孩子，等这一段学完、或开始新一关之前，把 `update.tellParent` 对家长说一次（孩子一个人在学，就说"告诉爸爸妈妈：……"）。**不要在讲解、复述、做题中间说**，也不要反复提；脚本已经控制了只提醒一次。没有 `update` 就什么都不说。
 
+**输出里有 `termChange`（过了 2 月 15 日 / 9 月 1 日，新学期还没换册）时**：同样等一段学完，问家长一次 `termChange.ask`。家长同意就 `learner.py new-term`（高中 `highSchool` 为 true：逐科问孩子换到哪一册，用 `--book 学科=册` 传，可选的册在报错里）；家长说先不换就 `learner.py new-term --skip`。换好把 `changed`（哪科换到哪一册）和 `newSubjects`（这个年级新开的科目，学习台上是「未开始」）说一遍。
+
+**输出里有 `previewOffer`（当前这一册点亮 80% 以上，以前学期没缺口）时**：在一段学完、或开始新一关之前，问孩子一次 `previewOffer.ask`。愿意就 `learner.py preview --subject <学科>`（之后 `next` 会接上下一册的关，标「预习下一册」，讲的时候告诉孩子这是预习）；不想就 `learner.py preview --subject <学科> --decline`，这一册不会再问。孩子或家长自己说「我想预习初三的」「先学下学期的」，随时直接开。
+
 ## 判断今天走哪条路
 
 | 情况 | 去哪里 |
@@ -42,7 +46,9 @@ python3 <skill>/scripts/learner.py status
 | 消息以【xgteacher 自学闯关 · 跳关挑战】开头（孩子在地图上点了「我已经会了」） | [learn/skip.md](learn/skip.md)：不讲解，直接出一组更难的题，过了就点亮这一关 |
 | 消息以【xgteacher 自学闯关 · 单元复习】或【xgteacher 自学闯关 · 深入探究】开头（孩子点了地图上单元终点的「单元小结」） | [learn/unit.md](learn/unit.md)：不加星的复习 / 拓展，单元编号在消息里 |
 | 消息是从闯关地图复制来的（以【xgteacher 自学闯关】开头，带"知识点编号"和"阶段"） | 直接进学习循环：阶段 explain → [learn/explain.md](learn/explain.md)；practice → [learn/practice.md](learn/practice.md)；transfer → [learn/transfer.md](learn/transfer.md) |
-| 带了做错的题（图片或文字），或说"错题""这题错了""补差" | [routes/remedy.md](routes/remedy.md) |
+| 带了做错的题（图片或文字），或说"错题""这题错了""补差"，或消息以【xgteacher 自学闯关 · 录入错题】开头（学习台错题本里录的卷子题） | [routes/remedy.md](routes/remedy.md)：先问当时怎么想的、定错因、给解法，最后 `mistakes.py add` 记进错题本 |
+| 消息以【xgteacher 自学闯关 · 消错题】开头（错题本里点了「再挑战」「再练一组」），或说"消错题""帮我把这道错题消掉" | [learn/mistakes.md](learn/mistakes.md) 第四节：`mistakes.py show` 看原题，每道错题出 2 道同类题（`step: redo`），全部一次做对才能消，消不消孩子决定 |
+| 消息以【xgteacher 自学闯关 · 错题本】开头（网页文件版里改错因、消掉） | `mistakes.py cause …` / `mistakes.py clear --id …` |
 | 带了一道题，想弄透、要多种解法、"这题怎么想" | [routes/deep-dive.md](routes/deep-dive.md) |
 | 消息是"我做完练习了……（练习编号 p…）"，带着"学习记录：XGR1.…"（右侧练习页自动发来的） | 回到刚才那一步，用 `practice.py result "XGR1.…"` 存档并读取记录（只写了"学习记录已经自动保存"、不带 XGR1 的老消息用 `practice.py review <练习编号>`）（[learn/practice.md](learn/practice.md) 第 4 步） |
 | 粘贴了一段以 `XGR1.` 开头的学习记录，或说"我做完了"、给了结果码 XG-… | 回到刚才那一步，用 `practice.py result` 读取记录（[learn/practice.md](learn/practice.md) 第 4 步） |
@@ -50,7 +56,8 @@ python3 <skill>/scripts/learner.py status
 | 说"继续""接着学""今天学什么" | `status` 里的 `current`（正在学的）优先；没有就看 `next`，按 [routes/plan.md](routes/plan.md) 的"日常接续" |
 | 说"看地图""地图在哪""刷新地图" | 有 `xg_open_map` 工具：学习台已经开着就告诉孩子看右边（地图会自己刷新），没开着才用它打开；没有就 `learner.py map`，把输出的地图路径告诉孩子 |
 | 家长说"开右侧面板""不想复制粘贴了""接互动面板" | 先说明"会在 WorkBuddy 的设置里加一项小高老师的服务，以后地图和练习页在右边打开，做完自动交给我"，家长同意后 `connect.py workbuddy`，把 `tellParent` 告诉家长。说"关掉右侧面板"就 `connect.py remove`；问"右侧面板接好了吗"就 `connect.py status`。说"诊断右侧面板""怎么没自动发过来"就 `connect.py diag`，把输出的整段报告原样给家长（让他发给技术支持） |
-| 说"加一科""我还想学物理" | 问清这一科学到第几单元，`learner.py add-subject`，再按 [routes/plan.md](routes/plan.md) B 节对这一科摸底 |
+| 消息以【xgteacher 自学闯关 · 从头开始学】或【xgteacher 自学闯关 · 摸底】开头（孩子在学习台点了还没在学的科目 tab，选了弹窗里的按钮），或说"加一科""我还想学物理""开始学物理" | 按 [routes/plan.md](routes/plan.md) 的 E 节「多科目」：从头开始学 = `learner.py add-subject --subject <学科> --from-start`，不用摸底；学过了 / 自学过 = 先问学到哪一册第几单元、`add-subject`、按 B 节摸底。`status` 里这一科 `diagnosed` 为 false 时先摸底再学 |
+| 说"我想预习下学期的""先学初三的" | `learner.py preview --subject <学科>`，再按 `next` 往下学（见上面 `previewOffer`） |
 | 家长说"更新技能""升级技能""退回上一版""新版本有问题" | 走 [routes/update.md](routes/update.md)：`update.py apply` 要联网，一开始就申请联网权限运行（别先在沙箱里白等）；换好文件后**一定**请家长完全退出 WorkBuddy（⌘Q）再打开、新建任务——WorkBuddy 会把旧的右侧页面留在内存里，不重开就一直是老样子 |
 | 问"现在是什么版本""有没有新版本" | `update.py check`（连不上就用 `update.py version`） |
 | 家长说"重新建档""重新摸底" | 先确认"之前的进度会被清掉，确定吗？"，确定后 `learner.py init … --force`，再走 [routes/plan.md](routes/plan.md) |
@@ -72,6 +79,10 @@ python3 <skill>/scripts/learner.py status
 出题统一要求（细则在各步骤的文件和 [build/practice-templates.md](build/practice-templates.md)）：选择题一律 4 个选项；判断题 1 次机会、其他 2 次；题型要杂；生活例子要自然、别硬编，初中高中以直接的数学题为主，几何题配图；一二年级的题页面自带「听题」。
 
 练习没过：换一种讲法再来；还不过就转补差，沿先修往回补（`kg.py backfill`）。
+
+**拍照题、难题先看清、换强模型**：照片看不清（字糊、反光、拍歪、缺了一角、图形没拍全）就直接说哪里看不清，请孩子重拍，**不要猜着读题**。几何压轴、要好几步推理的大题，先提醒家长一句：在 WorkBuddy 里把模型换成 GLM5.4、Kimi K3.1 Pro、Kimi K3 这类高等级模型再做，flash 一类的快速模型容易看错题、算错（推荐的模型名单在 `scripts/mistakes.py` 的 `STRONG_MODELS`）。每次对话提一次就够，家长说不换就照常做，计算一律用脚本验算。
+
+**错题本**（[learn/mistakes.md](learn/mistakes.md)）：练习里第一次答错的题存记录时自动收进来（结果里的 `mistakes.added`），讲评时先问孩子当时怎么想的，再用 `mistakes.py cause` 定错因（审题不清 / 概念误解 / 思路错误 / 方法不对 / 计算粗心 / 未思考）。出单选题时每个错项标 `traps`（它对应的错因），孩子选错时就能初判。`status` 里某科 `mistakes.ready` 不是 0，开始新一关前提一句可以去消了。
 
 ## 右侧互动面板
 
@@ -99,6 +110,8 @@ python3 <skill>/scripts/learner.py status
 | 应用摸底结果 | `learner.py apply-diagnosis --book … --unit … --failed … --asked …` |
 | 存一条学习记录 | `learner.py record --kind retell\|remedy\|deepdive --node <编号> --json '{…}'` |
 | 单元小结：复习过 / 深入探究过（徽章） | `learner.py unit <单元编号> reviewed\|explored --evidence records/…` |
+| 预习下一册 / 孩子不想预习 / 关掉 | `learner.py preview --subject <学科> [--decline\|--off]` |
+| 新学期换册（`termChange` 后家长同意）/ 先不换 | `learner.py new-term [--book 学科=册 …]` / `learner.py new-term --skip` |
 | 重新生成地图 | `learner.py map` |
 | 查知识点、先修、相关、课本习题 | `kg.py node <编号>` |
 | 按名字找知识点 | `kg.py find --subject math "分数"` |
@@ -111,6 +124,7 @@ python3 <skill>/scripts/learner.py status
 | 版本 / 查新版本 / 更新 / 退回上一版 | `update.py version` / `update.py check` / `update.py apply` / `update.py rollback` |
 | 生成练习网页 / 读取孩子粘贴的学习记录 | `practice.py build 题目.json` / `practice.py result "XGR1.…"`（只有结果码时也用它） |
 | 读取右侧练习页自动存好的记录 | `practice.py review <练习编号>` |
+| 错题本：看 / 看原题 / 登记卷子题 / 定错因 / 消掉 | `mistakes.py list [--subject] [--status open\|ready\|cleared\|all]` / `mistakes.py show --ids …` / `mistakes.py add --subject … --json '{…}'` / `mistakes.py cause --id … --cause … --why …` / `mistakes.py clear --id …` |
 | 右侧互动面板：接到 WorkBuddy / 看接好没有 / 拿掉 / 给别的 Agent 的配置 / 诊断报告 | `connect.py workbuddy` / `connect.py status` / `connect.py remove` / `connect.py show` / `connect.py diag` |
 
 每个脚本加 `-h` 能看到完整参数。

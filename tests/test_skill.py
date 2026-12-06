@@ -708,6 +708,27 @@ class Panel(unittest.TestCase):
     def call(self, name, **args):
         return self.rpc("tools/call", {"name": name, "arguments": args})["result"]
 
+    def test_mistake_tool(self):
+        """学习台的错题本：孩子改错因、消掉可以消的错题（直接写档案，进度版本跟着变）"""
+        tr = fake_trace(self.session, "practice", "math_3a_rjb_cpt26", [("math_3a_rjb_cpt26", False)] + [("math_3a_rjb_cpt26", True)] * 4)
+        self.call("xg_save_practice", workspace=self.home, record=tr)
+        lr = X.Learner(self.home)
+        import mistakes as M
+        mid = M.load(lr, "math")["items"][0]["id"]
+        v0 = self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["progressVersion"]
+        r = self.call("xg_mistake", workspace=self.home, action="cause", id=mid, cause="reading")
+        self.assertFalse(r.get("isError"), r)
+        it = M.load(lr, "math")["items"][0]
+        self.assertEqual((it["cause"], it["causeBy"]), ("reading", "child"))
+        self.assertGreaterEqual(self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["progressVersion"], v0)
+        jpg = base64.b64encode(b"\xff\xd8\xff\xe0" + b"0" * 100).decode()
+        r = self.call("xg_save_photo", workspace=self.home, data=jpg, thumb=jpg)
+        self.assertTrue(r["structuredContent"]["path"].startswith("错题本/照片/"))
+        self.assertTrue(self.call("xg_save_photo", workspace=self.home, data="aGVsbG8=").get("isError"))   # 不是图片
+        r = self.call("xg_mistake", workspace=self.home, action="clear", id=mid)
+        self.assertTrue(r.get("isError"))                        # 还没做对同类题
+        self.assertIn("同类题", r["content"][0]["text"])
+
     def test_handshake_tools_and_pages(self):
         r = self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})["result"]
         self.assertEqual(r["protocolVersion"], "2025-06-18")
@@ -1118,6 +1139,173 @@ class PageScripts(unittest.TestCase):
 
 
 
+class MultiSubject(unittest.TestCase):
+    """v1.6：科目 tab、按科摸底、预习下一册、新学期换册。"""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="xg-test-")
+
+    def tearDown(self):
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def init(self, grade=8, term="上", unit=3, subject="math", book=None):
+        args = ["init", "--nickname", "小禾", "--birth", "2012-09", "--grade", str(grade), "--term", term,
+                "--unit", str(unit), "--subject", subject] + (["--book", book] if book else [])
+        return run("learner.py", *args, home=self.home)[1]
+
+    def lr(self):
+        return X.Learner(self.home)
+
+    def tabs(self):
+        import learner as L
+        return {t["id"]: t["state"] for t in L.subject_tabs(self.lr())}
+
+    def edit_profile(self, **kw):
+        p = os.path.join(self.home, "学习档案", "profile.json")
+        d = X.load_json(p)
+        d.update(kw)
+        X.save_json(p, d)
+
+    def light(self, book, frac):
+        lr, g = self.lr(), X.Graph(X.subject_of(book))
+        ids = X.book_stages(g, book)
+        for i in ids[:int(len(ids) * frac)]:
+            lr.progress["items"][i] = {"state": "mastered", "date": X.today(), "history": []}
+        lr.save()
+
+    def test_tabs_by_grade(self):
+        out = self.init()
+        self.assertFalse(out["profile"]["subjects"]["math"]["diagnosed"])
+        self.assertEqual(self.tabs(), {"math": "diagnose", "physics": "add", "chemistry": "later", "biology": "add"})
+        self.assertEqual(sorted(out["profile"]["notAdded"]), ["biology", "physics"])
+        run("learner.py", "apply-diagnosis", "--book", "math_8a_rjb", "--unit", "3", home=self.home)
+        self.assertEqual(self.tabs()["math"], "ready")
+        # 初三没有生物课本：不显示生物；化学可以加了
+        shutil.rmtree(self.home); os.makedirs(self.home)
+        self.init(grade=9)
+        self.assertEqual(self.tabs(), {"math": "diagnose", "physics": "add", "chemistry": "add"})
+        # 小学只有数学（学习台上只有一个 tab 就不显示）
+        shutil.rmtree(self.home); os.makedirs(self.home)
+        self.init(grade=3)
+        self.assertEqual(list(self.tabs()), ["math"])
+        # 高中四科都能加
+        shutil.rmtree(self.home); os.makedirs(self.home)
+        self.init(grade=10, book="math_bx1_rjb")
+        self.assertEqual(set(self.tabs().values()) - {"diagnose"}, {"add"})
+        self.assertEqual(len(self.tabs()), 4)
+
+    def test_diagnosed_flag(self):
+        self.init()
+        # 八上物理第一次开课、还没学到单元：不用摸底
+        _, out = run("learner.py", "add-subject", "--subject", "physics", "--unit", "0", home=self.home)
+        self.assertEqual(out["entry"]["diagnosed"], "notNeeded")
+        # 已经学了两个单元：要摸底
+        _, out = run("learner.py", "add-subject", "--subject", "biology", "--unit", "2", home=self.home)
+        self.assertIsNone(out["entry"]["diagnosed"])
+        # 还没开课的科目提前看看：自动用第一册
+        _, out = run("learner.py", "add-subject", "--subject", "chemistry", "--unit", "0", home=self.home)
+        self.assertEqual((out["entry"]["book"], out["entry"]["diagnosed"]), ("chemistry_9a_rjb", "notNeeded"))
+        # 旧档案没有 diagnosed 字段：当作摸过底
+        p = os.path.join(self.home, "学习档案", "profile.json")
+        d = X.load_json(p)
+        d["subjects"]["biology"].pop("diagnosed")
+        X.save_json(p, d)
+        self.assertEqual(self.tabs()["biology"], "ready")
+        # 学习台数据带 tab
+        import learner as L
+        self.assertEqual(L.map_data(self.lr(), "math")["subjects"][0]["id"], "math")
+
+    def test_from_start_and_browse(self):
+        import learner as L
+        self.init()
+        # 加了物理、说学到第 2 单元（先记默认已会），又改成从头开始学：清掉那些默认，从八上第一单元起、不用摸底
+        run("learner.py", "add-subject", "--subject", "physics", "--unit", "2", home=self.home)
+        self.assertTrue(any(X.subject_of(i) == "physics" for i in self.lr().progress["items"]))
+        _, out = run("learner.py", "add-subject", "--subject", "physics", "--from-start", home=self.home)
+        self.assertEqual((out["entry"]["book"], out["entry"]["unit"], out["entry"]["diagnosed"]), ("physics_8a_rjb", 0, "notNeeded"))
+        self.assertFalse(any(X.subject_of(i) == "physics" for i in self.lr().progress["items"]))
+        self.assertEqual(self.tabs()["physics"], "ready")
+        # 化学还没开课：从头开始学就是九上
+        _, out = run("learner.py", "add-subject", "--subject", "chemistry", "--from-start", home=self.home)
+        self.assertEqual(out["entry"]["book"], "chemistry_9a_rjb")
+        # 没给 --unit 也没 --from-start：报错
+        code, _ = run("learner.py", "add-subject", "--subject", "biology", home=self.home, ok=False)
+        self.assertNotEqual(code, 0)
+        # 生物还没加：只是看看的地图（八上），地图文件也生成了
+        data = L.map_data(self.lr(), "biology")
+        self.assertTrue(data["progress"]["browse"])
+        self.assertEqual(data["progress"]["learner"]["currentBook"], "biology_8a_rjb")
+        self.assertFalse(L.map_data(self.lr(), "math")["progress"]["browse"])
+        names = sorted(os.path.basename(m) for m in run("learner.py", "map", home=self.home)[1]["maps"])
+        self.assertEqual(names, sorted(f"闯关地图-{n}.html" for n in ("数学", "物理", "化学", "生物")))
+        # 高中生从头开始学物理：高中第一册
+        shutil.rmtree(self.home); os.makedirs(self.home)
+        self.init(grade=10, book="math_bx1_rjb")
+        _, out = run("learner.py", "add-subject", "--subject", "physics", "--from-start", home=self.home)
+        self.assertEqual(out["entry"]["book"], "physics_bx1_rjb")
+
+    def test_preview(self):
+        self.init()
+        run("learner.py", "apply-diagnosis", "--book", "math_8a_rjb", "--unit", "3", home=self.home)
+        self.light("math_8a_rjb", 0.5)
+        self.assertNotIn("previewOffer", run("learner.py", "status", home=self.home)[1])
+        self.light("math_8a_rjb", 0.9)
+        offer = run("learner.py", "status", home=self.home)[1]["previewOffer"]
+        self.assertEqual((offer["subject"], offer["nextBook"]), ("math", "math_8b_rjb"))
+        # 没开预习：下一册不推荐
+        self.assertFalse(any(n.get("preview") for n in X.frontier(X.Graph("math"), self.lr(), "math_8a_rjb", 6)))
+        # 孩子说先不预习：这一册不再问
+        run("learner.py", "preview", "--subject", "math", "--decline", home=self.home)
+        self.assertNotIn("previewOffer", run("learner.py", "status", home=self.home)[1])
+        # 开预习：推荐里有下一册的关，地图带上那一册并标预习
+        _, out = run("learner.py", "preview", "--subject", "math", home=self.home)
+        self.assertEqual(out["preview"], "math_8b_rjb")
+        self.assertTrue(any(n.get("preview") and n["why"] == "预习下一册" for n in out["next"]))
+        import learner as L
+        data = L.map_data(self.lr(), "math")
+        self.assertEqual(data["progress"]["preview"], "math_8b_rjb")
+        self.assertIn("math_8b_rjb", [b[0] for b in data["books"]])
+        run("learner.py", "preview", "--subject", "math", "--off", home=self.home)
+        self.assertNotIn("preview", self.lr().profile["subjects"]["math"])
+
+    def test_term_change(self):
+        from datetime import date
+        import learner as L
+        self.init(grade=8, term="上")
+        # 8 月建档说「上学期」= 9 月开始的那一学期：12 月不提示换册
+        self.edit_profile(termAt="2026-08-20")
+        self.assertIsNone(L.term_change(self.lr()) if date.today() < date(2027, 2, 15) else None)
+        # 去年 9 月定的初二上：今天（过了一个以上边界）要换
+        self.edit_profile(termAt=str(date(date.today().year - 1, 9, 5)))
+        tc = L.term_change(self.lr())
+        self.assertIsNotNone(tc)
+        # 摸底答错的关留成缺口
+        gap = X.book_stages(X.Graph("math"), "math_8a_rjb")[0]
+        lr = self.lr()
+        lr.progress["items"][gap] = {"state": "none", "date": X.today(), "history": []}
+        lr.save()
+        _, out = run("learner.py", "new-term", home=self.home)
+        ch = {c["subject"]: c for c in out["changed"]}
+        self.assertEqual(ch["math"]["from"], "math_8a_rjb")
+        self.assertEqual(self.lr().profile["subjects"]["math"]["book"], X.book_for_grade(X.Graph("math"), tc["grade"], tc["term"]))
+        lr = self.lr()
+        self.assertEqual(lr.state(gap), "none")
+        self.assertEqual(lr.state(X.book_stages(X.Graph("math"), "math_8a_rjb")[-1]), "default")
+        self.assertIsNone(L.term_change(lr))
+        # 先不换：只更新日期
+        self.edit_profile(termAt="2025-09-05")
+        _, out = run("learner.py", "new-term", "--skip", home=self.home)
+        self.assertTrue(out["skipped"])
+        self.assertIsNone(L.term_change(self.lr()))
+
+    def test_high_school_new_term_needs_books(self):
+        self.init(grade=10, term="上", book="math_bx1_rjb")
+        self.edit_profile(termAt="2025-09-05")
+        code, out = run("learner.py", "new-term", home=self.home, ok=False)
+        self.assertNotEqual(code, 0)
+        _, out = run("learner.py", "new-term", "--book", "math=math_bx2_rjb", home=self.home)
+        self.assertEqual(self.lr().profile["subjects"]["math"]["book"], "math_bx2_rjb")
+
 class SpokenMath(unittest.TestCase):
     """解答题：孩子用语音输入法说的中文过程，页面要转成算式（中文数字、正负号、绝对值、大小写）。"""
 
@@ -1160,3 +1348,145 @@ class SpokenMath(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MistakeBook(unittest.TestCase):
+    """v1.6：错题本——练习里第一次答错的题自动收、错因、消错题（同类题全对才能消）、录入卷子上的错题。"""
+
+    NODE = "math_3a_rjb_cpt26"
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="xg-test-")
+        run("learner.py", "init", "--nickname", "小禾", "--birth", "2017-09", "--grade", "3", "--term", "上",
+            "--unit", "8", "--subject", "math", home=self.home)
+
+    def tearDown(self):
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def build(self, spec, ok=True):
+        p = os.path.join(self.home, "spec.json")
+        X.write_json_file(p, spec, ensure_ascii=False)
+        code, out = run("practice.py", "build", p, home=self.home, ok=False)
+        if ok:
+            self.assertEqual(code, 0, out)
+        return out
+
+    def paste(self, trace):
+        text = "XGR0." + base64.urlsafe_b64encode(json.dumps(trace).encode()).decode().rstrip("=")
+        return run("practice.py", "result", text, home=self.home)[1]
+
+    def book(self):
+        return X.load_json(os.path.join(self.home, "学习档案", "错题本", "math.json"))["items"]
+
+    def spec_with_traps(self):
+        items = [dict(SPEC["items"][0], svg="<svg viewBox='0 0 10 10'><circle r='4'/></svg>",
+                      traps=["concept: 把 1/2 当成涂色部分", "reading: 数错了格子", None, "concept: 数的是空白部分"])] + SPEC["items"][1:]
+        return dict(SPEC, items=items)
+
+    def test_collect_first_wrong(self):
+        s = self.build(self.spec_with_traps())["session"]
+        tr = fake_trace(s, "practice", self.NODE, [(self.NODE, False), (self.NODE, True), (self.NODE, False), (self.NODE, True), (self.NODE, True)])
+        tr["items"][0]["attempts"] = [{"t": 9000, "answer": "B", "correct": False}, {"t": 15000, "answer": "C", "correct": True}]
+        tr["items"][0]["finalCorrect"] = True
+        out = self.paste(tr)
+        self.assertEqual(len(out["mistakes"]["added"]), 2)
+        a, b = self.book()
+        self.assertEqual((a["cause"], a["causeBy"], a["selfFixed"]), ("reading", "auto", True))   # 错项标的错因
+        self.assertIn("数错了格子", a["why"])
+        self.assertEqual(a["q"]["options"][2], "1/4")
+        self.assertIn("<svg", a["q"]["svg"])
+        self.assertEqual(a["from"]["label"], "练习")
+        self.assertEqual(b["cause"], "rushed")              # 不到 3 秒就交了
+        self.assertFalse(b["selfFixed"])
+        self.assertEqual(len(self.paste(tr).get("mistakes", {}).get("added", [])), 0)   # 同一份记录再存不重复收
+        self.assertEqual(len(self.book()), 2)
+        st = run("learner.py", "status", home=self.home)[1]
+        self.assertEqual(st["profile"]["subjects"]["math"]["mistakes"], {"open": 2, "ready": 0})
+        import learner as L
+        self.assertEqual(len(L.map_data(X.Learner(self.home), "math")["mistakes"]["items"]), 2)
+
+    def test_diagnose_not_collected(self):
+        tr = fake_trace("pdiag00000000001", "diagnose", None, [(self.NODE, False)] * 3)
+        lr = X.Learner(self.home)
+        import mistakes as M
+        self.assertEqual(M.collect_from_trace(lr, tr, None), [])
+
+    def test_traps_checked(self):
+        bad = self.spec_with_traps()
+        bad["items"][0]["traps"] = ["乱写", None, None, None]
+        out = self.build(bad, ok=False)
+        self.assertTrue(any("traps" in e for e in out["errors"]))
+        out = self.build(SPEC)
+        self.assertTrue(any("traps" in w for w in out["warnings"]))
+
+    def test_redo_then_clear(self):
+        s = self.build(SPEC)["session"]
+        self.paste(fake_trace(s, "practice", self.NODE, [(self.NODE, False), (self.NODE, False)] + [(self.NODE, True)] * 3))
+        m1, m2 = [it["id"] for it in self.book()]
+        code, out = run("mistakes.py", "clear", "--id", m1, home=self.home, ok=False)
+        self.assertNotEqual(code, 0)                         # 没做对同类题不能消
+        q = lambda mid: {"type": "truefalse", "q": "同类题", "answer": True, "mistake": mid}
+        self.build({"step": "redo", "items": [q(m1), q(m1), q("m00000000nope")]}, ok=False)   # 错题编号不存在
+        rs = self.build({"step": "redo", "node": self.NODE, "items": [q(m1), q(m1), q(m2), q(m2)]})["session"]
+        tr = fake_trace(rs, "redo", self.NODE, [(self.NODE, True), (self.NODE, True), (self.NODE, True), (self.NODE, False)])
+        out = self.paste(tr)
+        got = {r["id"]: r["passed"] for r in out["mistakes"]["redo"]}
+        self.assertEqual(got, {m1: True, m2: False})
+        a, b = self.book()
+        self.assertEqual((a["status"], b["status"]), ("ready", "open"))
+        self.assertEqual(len(b["challenges"]), 1)
+        self.assertEqual(len(self.book()), 2)                # 同类题做错不再收进来
+        out = run("mistakes.py", "clear", "--id", m1, home=self.home)[1]
+        self.assertEqual(out["status"], "cleared")
+        self.assertEqual(out["counts"], {"open": 1, "ready": 0, "cleared": 1})
+
+    def test_cause_and_paper(self):
+        s = self.build(SPEC)["session"]
+        self.paste(fake_trace(s, "practice", self.NODE, [(self.NODE, False)] + [(self.NODE, True)] * 4))
+        mid = self.book()[0]["id"]
+        run("mistakes.py", "cause", "--id", mid, "--cause", "思路错误", "--why", "没想到先找单位 1", home=self.home)
+        self.assertEqual(self.book()[0]["cause"], "approach")
+        code, _ = run("mistakes.py", "cause", "--id", mid, "--cause", "不知道", home=self.home, ok=False)
+        self.assertNotEqual(code, 0)
+        body = {"q": {"q": "一根绳子用去 3/8，还剩几分之几？"}, "work": ["1 - 3/8", "= 4/8"], "childAnswer": "4/8", "answer": "5/8",
+                "node": self.NODE, "cause": "calc", "why": "8 - 3 算成了 4", "solution": "1 = 8/8，8/8 - 3/8 = 5/8", "source": "周三作业"}
+        out = run("mistakes.py", "add", "--subject", "数学", "--json", json.dumps(body, ensure_ascii=False), home=self.home)[1]
+        it = self.book()[-1]
+        self.assertEqual((it["origin"], it["from"]["label"], it["q"]["answer"], it["work"]), ("paper", "周三作业", "5/8", ["1 - 3/8", "= 4/8"]))
+        self.assertEqual(out["counts"]["open"], 2)
+        code, _ = run("mistakes.py", "add", "--subject", "math", "--json", json.dumps({"q": "x", "cause": "calc"}), home=self.home, ok=False)
+        self.assertNotEqual(code, 0)                         # 没写解法不登记
+        lst = run("mistakes.py", "list", home=self.home)[1]
+        self.assertEqual(len(lst["subjects"]["math"]["items"]), 2)
+        self.assertTrue(os.path.exists(os.path.join(self.home, "学习档案", "闯关地图-数学.html")))
+
+    def test_photos(self):
+        """录入错题的照片：学习台存进 错题本/照片/（带小图），登记时挂到错题上；对话里发的图片复制进来；不是图片不收"""
+        import mistakes as M
+        lr = X.Learner(self.home)
+        jpg = b"\xff\xd8\xff\xe0" + b"0" * 2000
+        got = M.save_photo(lr, "data:image/jpeg;base64," + base64.b64encode(jpg).decode(), base64.b64encode(jpg[:500]).decode())
+        self.assertTrue(got["path"].startswith("错题本/照片/") and os.path.isfile(got["abs"]))
+        with self.assertRaises(ValueError):
+            M.save_photo(lr, base64.b64encode(b"<svg>").decode())
+        outside = os.path.join(self.home, "拍的.png")
+        with open(outside, "wb") as f:
+            f.write(b"\x89PNG" + b"1" * 100)
+        body = {"q": {"q": "如图，求 ∠ACB"}, "cause": "approach", "why": "没想到作辅助线", "solution": "连接 OC……",
+                "photos": [got["path"], outside]}
+        run("mistakes.py", "add", "--subject", "math", "--json", json.dumps(body, ensure_ascii=False), home=self.home)
+        ph = self.book()[-1]["photos"]
+        self.assertEqual(ph[0]["path"], got["path"])
+        self.assertTrue(ph[0]["thumb"].startswith("data:image/jpeg;base64,"))
+        self.assertTrue(ph[1]["path"].startswith("错题本/照片/") and ph[1]["thumb"].startswith("data:image/png"))
+        code, _ = run("mistakes.py", "add", "--subject", "math", "--json", json.dumps(dict(body, photos=["nope.jpg"])), home=self.home, ok=False)
+        self.assertNotEqual(code, 0)
+
+    def test_strong_models_in_docs(self):
+        """难题推荐换的模型：学习台从 STRONG_MODELS 取，文档里写的要和它一致"""
+        import mistakes as M
+        self.assertTrue(M.STRONG_MODELS)
+        for doc in ("SKILL.md", "learn/mistakes.md", "routes/remedy.md", "使用说明书.md"):
+            text = X.read_text(os.path.join(SKILL, doc))
+            for m in M.STRONG_MODELS:
+                self.assertIn(m, text, f"{doc} 里没写 {m}")

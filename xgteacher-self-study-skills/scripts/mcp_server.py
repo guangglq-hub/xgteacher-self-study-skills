@@ -17,6 +17,8 @@
     xg_page_data      {kind, workspace, …}   页面要的数据（地图 / 题目 / 学习台里做题用的整页）
     xg_desk_poll      {workspace}            学习台每隔几秒问一次：有没有新推来的练习、进度变了没有
     xg_save_practice  {workspace, record}    做完自动把逐题记录存进 学习档案/records/
+    xg_mistake        {workspace, action, id, cause?}  错题本：孩子改错因、消掉（可以消的）错题
+    xg_save_photo     {workspace, data, thumb?}        错题本「录入错题」里拍的照片存进 学习档案/错题本/照片/
     xg_log            {page, lines, workspace?}  页面的诊断日志，追加到日志文件
 
 诊断日志：~/.xgteacher-self-study/logs/panel-日期.log（XG_LOG_DIR 可改）。每次请求、工具调用、出错都记一行，
@@ -39,6 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xglib as X  # noqa: E402
 import learner as L  # noqa: E402
 import practice as P  # noqa: E402
+import mistakes as M  # noqa: E402
 import update as U  # noqa: E402
 
 NAME = "xgteacher"
@@ -115,6 +118,18 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"page": {"type": "string"}, "workspace": {"type": "string"},
                                                       "lines": {"type": "array", "items": {"type": "string"}}}, "required": ["lines"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
+    {"name": "xg_mistake", "title": "错题本（页面自己用）",
+     "description": "学习台的错题本里，孩子改错因、把做对过同类题的错题消掉，AI 不用调（AI 用 mistakes.py）。",
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "action": {"type": "string", "enum": ["cause", "clear"]},
+                                                      "id": {"type": "string"}, "cause": {"type": "string"}},
+                     "required": ["workspace", "action", "id"]},
+     "_meta": {"ui": {"visibility": ["app"]}}},
+    {"name": "xg_save_photo", "title": "保存错题照片（页面自己用）",
+     "description": "学习台错题本「录入错题」里拍的照片存进学习档案，AI 不用调（录入的消息里会给照片路径）。",
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "data": {"type": "string", "description": "照片（base64，JPG / PNG）"},
+                                                      "thumb": {"type": "string", "description": "卡片上显示的小图（base64 JPG）"}},
+                     "required": ["workspace", "data"]},
+     "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_save_practice", "title": "保存练习记录（页面自己用）",
      "description": "右侧练习页做完自动保存逐题记录，AI 不用调。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "record": {"type": "object"}}, "required": ["workspace", "record"]},
@@ -145,7 +160,9 @@ def brief(args):
     """工具参数只记有什么，不记孩子的答题内容。"""
     out = []
     for k, v in (args or {}).items():
-        if k == "record":
+        if k in ("data", "thumb"):
+            out.append(f"{k}=<照片 {len(str(v))} 字符>")
+        elif k == "record":
             out.append(f"record=<{len(json.dumps(v, ensure_ascii=False))} 字节>")
         elif k == "lines":
             out.append(f"lines=<{len(v) if isinstance(v, list) else 0} 行>")
@@ -190,18 +207,19 @@ def practice_spec(lr, session):
     return spec
 
 
-def pick_subject(lr, subject):
+def pick_subject(lr, subject, last=None):
     if not lr.exists:
         raise ToolError("还没有学习档案：先建档（learner.py init）")
     subs = list(lr.profile.get("subjects", {}).keys())
     if subject:
         with captured():
             s = L.resolve_subject(subject)
-        if s not in subs:
+        if s not in subs and s not in [t["id"] for t in L.subject_tabs(lr)]:
             raise ToolError(f"档案里还没有{X.SUBJECTS[s]}（已有：{'、'.join(X.SUBJECTS[x] for x in subs)}）")
-        return s
+        return s   # 还没开始、但学习台上有 tab 的科目：只是看看地图
+    # 没指定：正在学的那关属于哪科就开哪科，其次是孩子在学习台上最后看的那科
     cur = X.subject_of(lr.progress.get("current") or "")
-    return cur if cur in subs else subs[0]
+    return cur if cur in subs else last if last in subs else subs[0]
 
 
 def text_result(text, structured=None, error=False):
@@ -241,9 +259,9 @@ def page_stale(st):
 
 
 def progress_version(lr):
-    """进度有没有变：progress.json 和 records/ 的修改时间。学习台看到变了就重画地图。"""
+    """进度有没有变：progress.json、records/ 和错题本的修改时间。学习台看到变了就重画地图。"""
     v = 0
-    for f in (os.path.join(lr.dir, "progress.json"), lr.records_dir):
+    for f in [os.path.join(lr.dir, "progress.json"), lr.records_dir] + [M.book_path(lr, s) for s in M.subjects_with_books(lr)]:
         try:
             v = max(v, os.path.getmtime(f))
         except OSError:
@@ -326,7 +344,7 @@ def call_tool(name, args):
                                   "results": {k: v for k, v in (st.get("results") or {}).items() if time.time() - v.get("at", 0) < 600}})
     if name == "xg_open_map":
         ws, lr = learner_at(args.get("workspace"))
-        subject = pick_subject(lr, args.get("subject"))
+        subject = pick_subject(lr, args.get("subject"), desk_state(lr).get("subject"))
         msg = (f"{X.SUBJECTS[subject]}学习台已经在右侧打开（闯关地图）。孩子点一关会浮出详情，点「发给小高老师」，选好的学习内容会直接发到对话里。"
                "之后出题用 xg_open_practice 推到这里，不用再开新页面；进度变了地图会自己刷新。")
         out = {"kind": "map", "workspace": ws, "subject": subject}
@@ -346,10 +364,12 @@ def call_tool(name, args):
             tpl = X.read_text(os.path.join(X.ASSETS_DIR, "practice", "practice.html"))
             return text_result("ok", {"html": X.fill_page(tpl, XG_PRACTICE=boot), "session": data["session"]})
         elif args.get("kind") == "map":
-            with captured():
-                data = L.map_data(lr, pick_subject(lr, args.get("subject")))
-            data.pop("bg", None)   # 背景图随页面模板给（window.XG_BG），不重复传
             st = desk_state(lr)
+            subject = pick_subject(lr, args.get("subject"), st.get("subject"))
+            with captured():
+                data = L.map_data(lr, subject)
+            data.pop("bg", None)   # 背景图随页面模板给（window.XG_BG），不重复传
+            st["subject"] = subject   # 记住孩子最后看的科目（切 tab 也会记）
             note_page(lr, st, args.get("page"))
             save_desk(lr, st)
         else:
@@ -373,6 +393,27 @@ def call_tool(name, args):
         return text_result(f"学习记录已保存：{os.path.relpath(out['saved'], ws)}",
                            {"saved": os.path.relpath(out["saved"], ws), "passed": ev.get("passed"),
                             "firstTryRate": ev.get("firstTryRate"), "finalRate": ev.get("finalRate")})
+    if name == "xg_save_photo":
+        ws, lr = learner_at(args.get("workspace"))
+        try:
+            got = M.save_photo(lr, args.get("data"), args.get("thumb"))
+        except ValueError as e:
+            raise ToolError(str(e))
+        return text_result("照片已保存：" + got["path"], {"path": got["path"], "abs": got["abs"]})
+    if name == "xg_mistake":
+        ws, lr = learner_at(args.get("workspace"))
+        try:
+            with captured():
+                if args.get("action") == "cause":
+                    it = M.set_cause(lr, str(args.get("id")), args.get("cause"), by="child")
+                elif args.get("action") == "clear":
+                    it = M.clear(lr, str(args.get("id")))
+                else:
+                    raise ToolError("action 只能是 cause 或 clear")
+                M.refresh(lr)
+        except ValueError as e:
+            raise ToolError(str(e))
+        return text_result("ok", {"id": it["id"], "status": it["status"], "cause": it.get("cause")})
     raise ToolError(f"没有这个工具：{name}")
 
 

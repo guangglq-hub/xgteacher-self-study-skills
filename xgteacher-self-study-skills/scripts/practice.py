@@ -23,18 +23,20 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xglib as X  # noqa: E402
 import itemcheck  # noqa: E402
+import mistakes as M  # noqa: E402
 
 TYPES = {"choice", "multi", "truefalse", "fill", "match", "order", "apply", "solve"}
 PART_TYPES = {"choice", "multi", "truefalse", "fill", "match", "order"}   # 应用题的小问能用的题型
 STEPS = {"practice": "练习", "transfer": "举一反三", "diagnose": "摸底", "skip": "跳关挑战",
-         "review": "单元复习", "explore": "深入探究"}
+         "review": "单元复习", "explore": "深入探究", "redo": "消错题"}
 UNIT_STEPS = ("review", "explore")   # 单元小结里的两项：node 写单元（章）编号，不算星
 # 通过线：练习 最终答对 ≥ 80% 且一次答对 ≥ 60%；举一反三更难，放宽一点；摸底按知识点看一次答对；
 # 跳关挑战（孩子说「我已经会了」）要更稳：最终 ≥ 90%、一次答对 ≥ 80%，而且一次提示都没看；
 # 单元复习和练习一样；深入探究是拓展，自动判分的题最终答对 ≥ 60% 就行，解答题的过程由 AI 看
 PASS = {"practice": (0.8, 0.6), "transfer": (0.7, 0.5), "skip": (0.9, 0.8), "review": (0.8, 0.6), "explore": (0.6, 0.0)}
+# 消错题（redo）：每道错题出 2 道同类题，按错题分开判——一道错题的同类题全部一次答对，它就可以消了（mistakes.apply_redo）
 # 难度：1 基础 / 2 中等（两步以上、反过来问、找错、换情境）/ 3 挑战（综合几个知识点、真实问题、多步）
-LEVEL_DEFAULT = {"practice": 1, "diagnose": 1, "review": 1, "skip": 2, "transfer": 2, "explore": 3}
+LEVEL_DEFAULT = {"practice": 1, "diagnose": 1, "review": 1, "skip": 2, "transfer": 2, "explore": 3, "redo": 1}
 APPLY_TYPES = ("apply", "solve")
 # 每题几次机会（按能不能蒙对给）：判断题只有对错两种，1 次；其余 2 次。tries 可以单独改小，不能超过 3
 TRIES = {"truefalse": 1}
@@ -67,6 +69,16 @@ def check_one(it, where, step, errs):
             errs.append(f"{where}：answer 序号超出选项范围")
         if len(set(map(str, opts))) < len(opts):
             errs.append(f"{where}：选项有重复")
+        traps = it.get("traps")
+        if traps is not None:
+            if not isinstance(traps, list) or len(traps) != len(opts):
+                errs.append(f"{where}：traps（每个错项对应的错因）要和 options 一样长，正确选项写 null")
+            else:
+                for k, tr in enumerate(traps):
+                    if k in ans_list or not tr:
+                        continue
+                    if not M.parse_trap(tr)[0]:
+                        errs.append(f"{where}：traps 第 {k + 1} 项要写成「错因: 说明」，错因是 " + "、".join(f"{a}（{b}）" for a, b in M.CAUSES.items()))
     elif t == "truefalse" and not isinstance(it.get("answer"), bool):
         errs.append(f"{where}：判断题 answer 是 true / false")
     elif t == "fill" and not (it.get("answer") or it.get("answer") == 0):
@@ -103,7 +115,7 @@ def expand(items):
         parts = it.get("parts") or []
         for i, p in enumerate(parts, 1):
             q = dict(p, no=k, scene=it.get("scene", ""), part=i, parts=len(parts), apply=True)
-            for key in ("visual", "svg", "node", "level", "uses"):
+            for key in ("visual", "svg", "node", "level", "uses", "mistake"):
                 if it.get(key) is not None and q.get(key) is None:
                     q[key] = it[key]
             out.append(q)
@@ -118,7 +130,7 @@ def validate(spec):
     items = spec.get("items") or []
     if step == "skip" and len(items) < 5:
         errs.append("跳关挑战至少 5 道题，覆盖这一关的全部要点，其中要有 1–2 道举一反三")
-    if not spec.get("node") and step != "diagnose":
+    if not spec.get("node") and step not in ("diagnose", "redo"):
         errs.append("缺少 node（知识点编号；单元复习、深入探究写单元编号）")
     if not 3 <= len(items) <= 20:
         errs.append("题目数量应在 3–20 道之间")
@@ -168,6 +180,8 @@ def validate(spec):
                 errs.append(f"{where}：图谱里没有 {nid}")
         if it.get("uses"):
             mixed_n += 1
+        if step == "redo" and not it.get("mistake"):
+            errs.append(f"{where}：消错题的每道题都要写 mistake（是哪道错题的同类题，错题编号 m…）")
         if (step == "diagnose" or step in UNIT_STEPS) and not it.get("node"):
             errs.append(f"{where}：{STEPS.get(step, '')}的每道题都要标 node（考的是哪个知识点）")
         if it.get("visual"):
@@ -215,6 +229,9 @@ def warn_spec(spec):
         w.append("这组练习没有要想几步的题：放 1–2 道 apply 或 solve，不要全是概念题")
     # 几何题要配图：题里说到三角形、角、平行、圆……却没有 visual / svg，孩子只能靠脑补
     geo = re.compile(r"三角形|△|∠|角[A-Z]|平行|垂直|⊥|∥|圆|四边形|对角线|线段[A-Z]|[A-Z]{2}\s*=\s*[A-Z]{2}|坐标系|抛物线")
+    choices = [it for it in items if it.get("type") == "choice"]
+    if spec.get("step") in M.COLLECT_STEPS and choices and not any(it.get("traps") for it in choices):
+        w.append("单选题没有标 traps（每个错项是哪种错因）：孩子选错时错题本就知道错在哪，见 build/practice-templates.md")
     for k, it in enumerate(items, 1):
         text = " ".join(str(it.get(x, "")) for x in ("scene", "q")) + " ".join(str(p.get("q", "")) for p in it.get("parts") or [])
         if geo.search(text) and not (it.get("visual") or it.get("svg")):
@@ -231,6 +248,10 @@ def cmd_build(a, lr):
     except (OSError, json.JSONDecodeError) as e:
         X.fail(f"读不了题目文件：{e}")
     errs = validate(spec)
+    if spec.get("step") == "redo" and lr.exists:
+        for mid in sorted({it.get("mistake") for it in spec.get("items") or [] if it.get("mistake")}):
+            if not M.find(lr, mid)[2]:
+                errs.append(f"错题本里没有 {mid}（用 mistakes.py list 看编号）")
     flat = expand(spec.get("items") or []) if not errs else []
     # 图文检查按拆开后的每一问做：应用题的小问连着情境一起看，报错时写「第 3 题第 2 问」
     checked = [dict(it, q=(str(it.get("scene", "")) + "\n" + str(it.get("q", ""))).strip(),
@@ -243,9 +264,9 @@ def cmd_build(a, lr):
                 "fix": "按 errors 逐条改题目 JSON，再运行 build。图文不一致、图泄露答案的题，孩子会做得莫名其妙。"})
         sys.exit(2)
     session = "p" + datetime.now().strftime("%Y%m%d%H%M") + format(random.randrange(16 ** 4), "04x")
-    node = spec.get("node") or "diagnose"
+    node = spec.get("node") or spec["step"]
     g = X.Graph(X.subject_of(node)) if spec.get("node") else None
-    title = spec.get("title") or f"{g.name_of(node) if g else '摸底'} · {STEPS[spec['step']]}"
+    title = spec.get("title") or f"{g.name_of(node) if g else ('错题本' if spec['step'] == 'redo' else '摸底')} · {STEPS[spec['step']]}"
     items = []
     lv = LEVEL_DEFAULT.get(spec["step"], 1)
     for it in flat:
@@ -289,7 +310,7 @@ def stage_of(node):
 
 def page_data(spec):
     """练习网页要的数据（题目、编号、标题、学段）。网页文件和右侧互动面板（mcp_server.py）共用。"""
-    node = spec.get("node") or "diagnose"
+    node = spec.get("node") or spec.get("step") or "diagnose"
     short = re.sub(r"^[a-z]+_", "", node)
     items = [dict(it, stage=it.get("stage") or stage_of(it.get("node") or spec.get("node")),
                   tries=it.get("tries") or tries_of(it)) for it in spec["items"]]
@@ -425,6 +446,8 @@ def evaluate(trace, spec):
             if step == "explore":
                 out["next"] = ("先看 solve（解答题的过程）逐个批改，再定：自动判分的题过了、过程也基本对，就 " + out["next"]
                                if out["passed"] else out["next"])
+    elif step == "redo":
+        out["rule"] = "按错题分开判：一道错题的同类题全部一次答对，就可以消了（孩子自己选消不消）"
     elif step == "diagnose":
         by = s.get("byNode") or {}
         known = [n for n, b in by.items() if b["firstTry"] / max(1, b["total"]) >= 0.5]
@@ -495,7 +518,8 @@ def cmd_collect(a, lr):
     if trace.get("node") and trace["node"] in lr.progress["items"]:
         lr.progress["items"][trace["node"]].setdefault("evidence", []).append("records/" + os.path.basename(dest))
         lr.save()
-    X.emit({"ok": True, "found": path, "saved": dest, "evaluation": evaluate(trace, find_spec(lr, session))})
+    spec = find_spec(lr, session)
+    X.emit(dict({"ok": True, "found": path, "saved": dest, "evaluation": evaluate(trace, spec)}, **mistake_notes(lr, trace, spec)))
 
 
 def decode_record(text):
@@ -543,12 +567,32 @@ def save_trace(lr, trace):
         if rel not in ev:
             ev.append(rel)
             lr.save()
-    ev = evaluate(trace, find_spec(lr, session))
+    spec = find_spec(lr, session)
+    ev = evaluate(trace, spec)
     note_desk_result(lr, session, trace.get("node"), ev.get("passed"))
-    out = {"ok": True, "saved": dest, "evaluation": ev}
+    out = dict({"ok": True, "saved": dest, "evaluation": ev}, **mistake_notes(lr, trace, spec))
     if step == "diagnose" and first and lr.exists:
         out["diagnosisApplied"] = apply_diagnosis_from(lr, ev)
     return out
+
+
+def mistake_notes(lr, trace, spec):
+    """错题本：第一次答错的题收进来；消错题的练习按错题判能不能消。重复保存同一份记录不会重复收。"""
+    if not lr.exists:
+        return {}
+    if trace.get("step") == "redo":
+        r = M.apply_redo(lr, trace, spec)
+        if r:
+            M.refresh(lr)
+        return {"mistakes": {"redo": r, "next": "告诉孩子哪几道错题可以消了（他自己在错题本里点「消掉」，也可以再练一组）；"
+                                                "没过的讲一讲错在哪，错因要改就用 mistakes.py cause"}} if r else {}
+    added = M.collect_from_trace(lr, trace, spec)
+    if not added:
+        return {}
+    M.refresh(lr)
+    return {"mistakes": {"added": added,
+                         "next": "这些题收进了错题本。讲评时先问孩子当时怎么想的，再用 mistakes.py cause 写错因和一句依据"
+                                 "（审题不清 / 概念误解 / 思路错误 / 方法不对 / 计算粗心 / 未思考）。已经初判过的看一眼对不对"}}
 
 
 def note_desk_result(lr, session, node, passed):
