@@ -4,6 +4,11 @@
                                             dist/site/skills/xgteacher-self-study-skills/latest.json + 带版本号的 zip
     python3 -I tools/package.py --site    另外复制到 AIEDU 网站的 web/public/skills/xgteacher-self-study-skills/
                                             （旧版本的 zip 会删掉，只留最新一个），随网站一起发布
+    python3 -I tools/package.py --changelog-only [--site]
+                                          只重新生成 changelog.json（官网「更新记录」页用），不构建、不打包
+
+changelog.json 按版本列出每次新增的说明：从 git 里 version.json 的历史 + 工作区当前的 version.json 算出来，
+notes 里比上一个版本多出来的条目就是这个版本的更新，所以发版时照旧往 notes 里加新条目就行。
 
 发版前先改 xgteacher-self-study-skills/version.json 里的 version、date、notes。
 先构建页面（ui/ 里的 Vue 源码 → assets/map/map.html，需要本机有 Node），再跑测试，测试不过不打包。
@@ -53,7 +58,63 @@ def build_pages():
     print(r.stdout.strip().splitlines()[-1])
 
 
+VERSION_JSON = f"{NAME}/version.json"
+
+
+def _version_snapshots():
+    """version.json 每次提交的内容（从旧到新），最后加上工作区当前的；没有 git 时只有当前的。"""
+    snaps = []
+    r = subprocess.run(["git", "log", "--reverse", "--format=%H", "--", VERSION_JSON], cwd=ROOT, capture_output=True, text=True)
+    for h in r.stdout.split() if r.returncode == 0 else []:
+        s = subprocess.run(["git", "show", f"{h}:{VERSION_JSON}"], cwd=ROOT, capture_output=True, text=True)
+        try:
+            snaps.append(json.loads(s.stdout))
+        except ValueError:
+            continue
+    with open(os.path.join(ROOT, VERSION_JSON), encoding="utf-8") as f:
+        snaps.append(json.load(f))
+    return snaps
+
+
+def build_changelog():
+    """按版本整理更新说明，新的在前：{name, releases: [{version, date, notes}]}。"""
+    last = {}  # 每个版本最后一次的 version.json
+    order = []
+    for v in _version_snapshots():
+        if v.get("version") not in last:
+            order.append(v["version"])
+        last[v["version"]] = v
+    seen, releases = set(), []
+    for version in order:
+        v = last[version]
+        notes = [n for n in v.get("notes", []) if n not in seen]
+        seen.update(v.get("notes", []))
+        if notes:
+            releases.append({"version": version, "date": v.get("date", ""), "notes": notes})
+    return {"name": NAME, "releases": releases[::-1]}
+
+
+def write_changelog(site):
+    path = os.path.join(site, "changelog.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(build_changelog(), f, ensure_ascii=False, indent=1)
+    return path
+
+
+def changelog_only():
+    site = os.path.join(ROOT, "dist", "site", "skills", NAME)
+    os.makedirs(site, exist_ok=True)
+    path = write_changelog(site)
+    print(f"更新记录：{path}")
+    if "--site" in sys.argv:
+        os.makedirs(SITE_PUBLIC, exist_ok=True)
+        shutil.copy2(path, os.path.join(SITE_PUBLIC, "changelog.json"))
+        print(f"已复制到网站目录：{SITE_PUBLIC}")
+
+
 def main():
+    if "--changelog-only" in sys.argv:
+        return changelog_only()
     build_pages()
     t = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT, capture_output=True, text=True)
     if t.returncode != 0:
@@ -81,15 +142,16 @@ def main():
     shutil.copy2(out, os.path.join(site, zname))
     with open(os.path.join(site, "latest.json"), "w", encoding="utf-8") as f:
         json.dump(latest, f, ensure_ascii=False, indent=1)
+    write_changelog(site)
     print(f"{out}  v{ver['version']}  {n} 个文件  {len(data) / 1024 / 1024:.1f} MB")
-    print(f"网站文件：{site}/latest.json、{zname}")
+    print(f"网站文件：{site}/latest.json、changelog.json、{zname}")
 
     if "--site" in sys.argv:
         os.makedirs(SITE_PUBLIC, exist_ok=True)
         for old in os.listdir(SITE_PUBLIC):
             if old.endswith(".zip"):
                 os.remove(os.path.join(SITE_PUBLIC, old))
-        for f in (zname, "latest.json"):
+        for f in (zname, "latest.json", "changelog.json"):
             shutil.copy2(os.path.join(site, f), os.path.join(SITE_PUBLIC, f))
         print(f"已复制到网站目录：{SITE_PUBLIC}（随 AIEDU 网站发布后生效：{ver['updateUrl']}）")
 
