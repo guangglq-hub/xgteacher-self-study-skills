@@ -1117,5 +1117,46 @@ class PageScripts(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, f"{rel} 第 {k + 1} 段脚本：{r.stderr[:400]}")
 
 
+
+class SpokenMath(unittest.TestCase):
+    """解答题：孩子用语音输入法说的中文过程，页面要转成算式（中文数字、正负号、绝对值、大小写）。"""
+
+    CASES = [
+        ("已知 |a−2| 与 |b+3| 互为相反数，求 a + b 的值。", [
+            ("因为 A -2的绝对值与 B 加三的绝对值互为相反数", "∵ |a − 2|与 |b + 3|互为相反数"),
+            ("所以 A 等于2，B 等于负三", "∴ a = 2，b = −3"),
+            ("所以a加b等于二加负三等于负一", "∴ a + b = 2 + (−3) = −1"),
+            ("A减二的绝对值加上B加三的绝对值等于零", "|a − 2| + |b + 3| = 0"),
+            ("x方加2x减三等于零", "x² + 2x − 3 = 0"),
+            ("x的二次方减四等于零", "x² − 4 = 0"),
+            ("四分之三加二分之一等于四分之五", "3/4 + 1/2 = 5/4"),
+            ("十二乘三点五等于四十二", "12 × 3.5 = 42"),
+            ("a等于正负三", "a = ±3"),
+            ("这是一个一元二次方程", "这是一个一元二次方程"),
+        ]),
+        ("如图，AC = DC，∠A = ∠D，求证 △ACB ≌ △DCE", [
+            ("因为角ACB等于九十度", "∵ ∠ACB = 90°"),
+            ("三角形ABC全等于三角形DEF", "△ABC ≌ △DEF"),
+            ("所以 A 等于2", "∴ A = 2"),
+        ]),
+    ]
+
+    def test_mathify(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("没有 node")
+        with open(os.path.join(SKILL, "assets", "practice", "practice.html"), encoding="utf-8") as f:
+            h = f.read()
+        code = h[h.index("  var TOK ="):h.index("  function workLines")]
+        js = ("var CASES = " + json.dumps(self.CASES, ensure_ascii=False) + ";\n"
+              "var D = {items: [{q: ''}]}, idx = 0;\n" + code +
+              "\nvar out = []; CASES.forEach(function (c) { D.items[0].q = c[0];"
+              " c[1].forEach(function (p) { out.push([p[0], mathify(p[0]), p[1]]); }); });"
+              " console.log(JSON.stringify(out));")
+        r = subprocess.run([node, "-e", js], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr[:400])
+        for said, got, want in json.loads(r.stdout):
+            self.assertEqual(got, want, said)
+
 if __name__ == "__main__":
     unittest.main()

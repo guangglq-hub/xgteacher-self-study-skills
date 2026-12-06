@@ -34,7 +34,7 @@ python3 <skill>/scripts/learner.py unit <单元编号> reviewed --evidence recor
 
 ### 解答题的过程怎么批改
 
-孩子在页面上一行写一步（可以打字，有语音输入法也可以直接说）。页面会把"因为角ABC等于角DEF""x方加2x"这类说法转成 `∠ABC = ∠DEF`、`x² + 2x` 给他核对。`practice.py result` 的 `solve` 里每道题有：
+孩子在页面上一行写一步（可以打字，有语音输入法也可以直接说）。页面会把"因为角ABC等于角DEF""x方加2x"这类说法转成 `∠ABC = ∠DEF`、`x² + 2x` 给他核对；"B 加三的绝对值""等于负三"转成 `|b + 3|`、`= −3`。`practice.py result` 的 `solve` 里每道题有：
 
 - `steps`：你出题时写的得分点；
 - `work`：孩子的原话（可能有语音识别的错字，按意思读）；`workMath`：页面转好的算式；

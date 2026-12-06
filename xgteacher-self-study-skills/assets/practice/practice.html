@@ -279,8 +279,8 @@
   .symbar { display: flex; flex-wrap: wrap; gap: 5px; }
   .symbar button { min-width: 38px; height: 34px; padding: 0 8px; border: 1px solid var(--line); background: var(--card); font: 600 17px "Times New Roman", "PingFang SC", serif; }
   .symbar button:hover { border-color: var(--ink); }
-  .work-view { background: var(--paper); border: 1px dashed var(--line); padding: 8px 12px; font: 17px/1.7 "Times New Roman", "PingFang SC", serif; min-height: 40px; }
-  .wv-h { display: block; font: 12px var(--mono); color: var(--soft); letter-spacing: .06em; }
+  .work-view { background: var(--paper); border: 1px dashed var(--line); border-left: 4px solid var(--yellow, #ffd447); padding: 10px 14px; font: 20px/1.7 "Times New Roman", "PingFang SC", serif; color: var(--ink, #071a3a); min-height: 44px; }
+  .wv-h { display: block; font: 13px var(--mono); color: var(--soft); letter-spacing: .06em; margin-bottom: 2px; }
   .wv-l i { font: 700 11px var(--mono); font-style: normal; color: var(--soft); margin-right: 8px; }
   .solve-final { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .solve-final b { font-size: 16px; }
@@ -717,11 +717,43 @@ function XGPractice(D, PANEL) {
 
   // ---------- 解答题：孩子说（语音输入）或写解题过程，页面把口语马上转成算式给他核对；AI 拿过程按得分点批改
   // 只做常见说法，转不准没关系——孩子能看到、能改，AI 也会按意思读
-  var TOK = "0-9A-Za-zα-ωπ²³°′)）√";
+  var TOK = "0-9A-Za-zα-ωπ²³°′)）√‖";
+  // 中文数字 → 阿拉伯数字：三 → 3，十二 → 12，一百零五 → 105，三点五 → 3.5，二零二六 → 2026
+  var CN_D = { "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9 };
+  function cnInt(s) {
+    if (s.length > 1 && /^[零〇一二两三四五六七八九]+$/.test(s)) return s.split("").map(function (c) { return CN_D[c]; }).join("");
+    var total = 0, sec = 0, num = 0, U = { "十": 10, "百": 100, "千": 1000 };
+    s.split("").forEach(function (c) {
+      if (c in CN_D) num = CN_D[c];
+      else if (c === "万") { total += (sec + num) * 10000; sec = 0; num = 0; }
+      else { sec += (num || (c === "十" ? 1 : 0)) * U[c]; num = 0; }
+    });
+    return String(total + sec + num);
+  }
+  function cnNum(s) {
+    var p = s.split("点");
+    return cnInt(p[0]) + (p[1] ? "." + p[1].split("").map(function (c) { return CN_D[c]; }).join("") : "");
+  }
+  var CN_NUM = "[零〇一二两三四五六七八九十百千万]+(?:点[零〇一二两三四五六七八九]+)?";
+  // 只在算式里转：前面是运算词 / 符号，或后面跟着运算词——「三角形」「一个」「二次方程」不动
+  var CN_PRE = new RegExp("((?:加上|加|减去|减|乘以|乘|除以|等于|负|正|大于|小于|根号下?|分之|[=+\\-−×÷<>≤≥≠(（])\\s*)(" + CN_NUM + ")(?![个位角边元条种项天年月日次])", "g");
+  var CN_POST = new RegExp("(" + CN_NUM + ")(?=\\s*(?:加|减|乘|除以|等于|大于|小于|分之|的平方|的立方|的绝对值|次方(?!程)|方(?![程向形面法案式])|度|[=+\\-−×÷<>)）]))", "g");
+  // 语音输入法常把题里的小写字母打成大写：题目只用小写 a、b（没有大写 A、B）时，单独的 A、B 改回小写；几何题的大写点名不动
+  function varCase(t) {
+    var it = D && D.items && D.items[idx]; if (!it) return t;
+    var src = (it.scene || "") + " " + (it.q || "");
+    return t.replace(/(^|[^A-Za-z])([A-Z])(?![A-Za-z])/g, function (m, a, X) {
+      var x = X.toLowerCase();
+      return src.indexOf(X) < 0 && new RegExp("(^|[^A-Za-z])" + x + "(?![A-Za-z])").test(src) ? a + x : m;
+    });
+  }
   function mathify(line) {
     // 全角字母数字转半角；中文标点（，；：。？！）留着
     var t = String(line).replace(/[！-～]/g, function (c) { return "，；：？！".indexOf(c) >= 0 ? c : String.fromCharCode(c.charCodeAt(0) - 0xfee0); });
     var R = function (re, to) { t = t.replace(re, to); };
+    R(CN_PRE, function (m, a, n) { return a + cnNum(n); }); R(CN_POST, function (m, n) { return cnNum(n); });
+    R(/正负/g, "±"); R(/[-‐‑–]/g, "−");
+    R(/的绝对值/g, "‖");
     R(/左括号/g, "("); R(/右括号/g, ")");
     R(/^\s*因为/, "∵ "); R(/^\s*所以/, "∴ ");
     R(/三角形\s*([A-Z]{3})/g, "△$1");
@@ -731,17 +763,29 @@ function XGPractice(D, PANEL) {
     R(/正弦/g, "sin"); R(/余弦/g, "cos"); R(/正切/g, "tan");
     R(/百分之\s*(\d+(?:\.\d+)?)/g, "$1%");
     R(/([0-9a-zA-Z]+)\s*分之\s*([0-9a-zA-Z]+)/g, "$2/$1");
-    R(/的平方/g, "²"); R(/的立方/g, "³"); R(/的\s*([0-9n])\s*次方/g, "^$1");
+    R(/的平方/g, "²"); R(/的立方/g, "³"); R(/的\s*([0-9n])\s*次方/g, function (m, n) { return n === "2" ? "²" : n === "3" ? "³" : "^" + n; });
     R(/([a-z0-9)])方(?![程向形面法案式])/g, "$1²");
     R(/根号下?\s*/g, "√"); R(/派/g, "π");
     R(/(\d)\s*度(?![数量])/g, "$1°");
     R(/不等于/g, " ≠ "); R(/大于或?等于/g, " ≥ "); R(/小于或?等于/g, " ≤ "); R(/约等于/g, " ≈ ");
     R(/等于/g, " = "); R(/大于/g, " > "); R(/小于/g, " < ");
-    var M = "([" + TOK + "])\\s*", N = "\\s*(?=[" + TOK + "(（√∠△-])";
+    var M = "([" + TOK + "])\\s*", N = "\\s*(?=[" + TOK + "(（√∠△−负])";
     R(new RegExp(M + "(?:加上|加)" + N, "g"), "$1 + "); R(new RegExp(M + "(?:减去|减)" + N, "g"), "$1 − ");
     R(new RegExp(M + "(?:乘以|乘)" + N, "g"), "$1 × "); R(new RegExp(M + "除以" + N, "g"), "$1 ÷ ");
-    R(/(^|[\s=(（])负\s*(?=[0-9a-zA-Z(])/g, "$1−");
-    return t.replace(/\s{2,}/g, " ").trim();
+    R(/(^|[\s=(（+−×÷±])负\s*(?=[0-9a-zA-Z(√])/g, "$1−");
+    // 直接打的 + − 两边留空：A −2 → A − 2
+    R(/([0-9A-Za-z)）²³‖π])\s*([+−])\s*(?=[0-9A-Za-z(（√π])/g, "$1 $2 ");
+    // 运算符后面紧跟负数加括号：2 + −3 → 2 + (−3)
+    R(/([+−×÷])\s*−\s*(\d+(?:\.\d+)?|[a-z])(?![0-9a-z.])/g, "$1 (−$2)");
+    // 「a 减 2 的绝对值」→ |a − 2|：往前取到中文字 / 等号为止，开头的 + − 留在外面（「…的绝对值加 b 加 3 的绝对值」→ |a − 2| + |b + 3|）
+    t = t.replace(/([^‖一-鿿，。；：！？∵∴,]*?)‖/g, function (m, run) {
+      var pre = "", body = run, k = run.search(/[=<>≤≥≠≈][^=<>≤≥≠≈]*$/);
+      if (k >= 0) { pre = run.slice(0, k + 1); body = run.slice(k + 1); }
+      var lead = body.match(/^\s*(?:[+−×÷]\s*)?/)[0];
+      pre += lead; body = body.slice(lead.length).trim();
+      return body ? pre + "|" + body + "|" : run + "的绝对值";
+    });
+    return varCase(t.replace(/\s{2,}/g, " ").trim());
   }
   function workLines() { var w = el("workIn"); return w ? w.value.split(/\n+/).map(function (x) { return x.trim(); }).filter(Boolean) : []; }
   function renderWork() {
