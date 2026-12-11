@@ -3,7 +3,7 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { LOGO } from "../bridge.js";
 
-const MIN_WIDTH = 800;   // 再窄地图就挤了（用户定的）
+const MIN_WIDTH = 600;   // 再窄地图就挤了（用户定的）
 
 const props = defineProps({ inPanel: Boolean });
 const width = ref(window.innerWidth);

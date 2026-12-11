@@ -382,6 +382,13 @@ html[data-shape="tall"] .subject { padding: 7px 10px; font-size: 15px; }
 html[data-shape="tall"] .subject .full { display: none; }
 html[data-shape="tall"] .subject .short { display: inline; }
 html[data-shape="tall"] .subjects { flex: 0 0 auto; }
+/* 不管哪种版式，宽度不到 760 四个全名放不下：只写一个字 */
+@media (max-width: 760px) {
+  .subject { padding: 7px 10px; }
+  .subject .full { display: none; }
+  .subject .short { display: inline; }
+  .subjects { flex: 0 0 auto; }
+}
 html[data-shape="tall"] .top { gap: 8px; }
 html[data-shape="tall"] .prog { flex: 1 1 150px; min-width: 80px; max-width: 280px; }
 html[data-shape="tall"] .prog .label { font-size: 12px; gap: 8px; }
