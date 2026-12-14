@@ -72,14 +72,21 @@
   #plot [data-step]:focus, #plot [data-chip]:focus, #plot [data-knob]:focus { outline: none; }
   #plot [data-step]:focus-visible rect, #plot [data-chip]:focus-visible circle:first-child,
   #plot [data-knob]:focus-visible { stroke: var(--teal); stroke-width: 4; }
-  /* 电流：亮点沿导线从电源正极流出、经过用电器回到负极。速度跟电流大小走 */
-  /* 一颗颗带深色描边的小金珠，珠子之间露出实线导线，不会看成虚线（断开） */
-  .flow, .flow-edge { fill: none; stroke-dasharray: 0.1 30; stroke-linecap: round; pointer-events: none;
-    animation: flow var(--t,1s) linear infinite; }
-  .flow-edge { stroke: var(--ink); stroke-width: 9; }
-  .flow { stroke: var(--gold); stroke-width: 6; }
-  @keyframes flow { to { stroke-dashoffset: -30.1; } }
-  @media (prefers-reduced-motion: reduce) { .flow, .flow-edge { animation: none; } }
+  /* 电流：小三角沿导线从电源正极流出、经过用电器回到负极，尖头指着电流方向。速度跟电流大小走 */
+  .current path { fill: var(--gold); stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; }
+  .current { pointer-events: none; }
+  /* 电流动画开关 */
+  .switchrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 600; }
+  .switchrow small { display: block; font-size: 13px; font-weight: 500; color: #315559; }
+  .switch { width: auto; height: 36px; gap: 8px; padding: 0 12px 0 6px; font-size: 15px; font-weight: 650; }
+  .switch::before { content: ""; flex: none; width: 34px; height: 20px; border-radius: 10px; background: #d7dedc;
+    box-shadow: inset 0 0 0 1.5px var(--ink); transition: background .15s; }
+  .switch::after { content: ""; position: absolute; width: 14px; height: 14px; margin-left: 3px; border-radius: 50%;
+    background: var(--card); box-shadow: 0 0 0 1.5px var(--ink); transform: translateX(0); transition: transform .15s; }
+  .switch { position: relative; justify-content: flex-start; }
+  .switch[aria-checked="true"]::before { background: var(--teal); }
+  .switch[aria-checked="true"]::after { transform: translateX(14px); }
+  @media (prefers-reduced-motion: reduce) { .switch::before, .switch::after { transition: none; } }
   /* 鼠标点开关、灯泡不画焦点框；键盘 Tab 过来时才画 */
   #plot [data-key]:focus:not(:focus-visible) { outline: none; }
   #plot [data-key]:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
@@ -119,6 +126,8 @@
   @media (max-width: 360px) {
     .brand { font-size: 13px; gap: 6px; }
     #reset { gap: 3px; padding: 0 8px; }
+    .tools { gap: 6px; }
+    .zoom button { width: 28px; }
   }
 </style>
 </head>
@@ -1253,15 +1262,29 @@
   function initCircuit() {
     const n=spec.bulbs, parallel=spec.layout==="parallel", branch=parallel && spec.branchSwitch===true;
     const init=()=>({main:spec.closed===true, ...Object.fromEntries(Array.from({length:branch?n:0},(_,i)=>["s"+(i+1),spec.closed===true])), out:new Set()});
-    let sw=init(), focusKey=null;
-    byId("controls").remove();
+    let sw=init(), focusKey=null, flowOn=spec.flow!==false;
     board.setAttribute("role","group");
+    // 电流动画开关：只管看不看得到电流方向，不算孩子动了一下
+    const flowBtn=document.createElement("button"), row=document.createElement("div");
+    flowBtn.type="button"; flowBtn.className="switch"; flowBtn.setAttribute("role","switch");
+    row.className="switchrow";
+    row.innerHTML="<div>电流方向<small>小三角从正极出发，流过灯，回到负极</small></div>";
+    row.append(flowBtn);
+    byId("controls").replaceChildren(row);
+    function setFlow(on) {
+      flowOn=on;
+      flowBtn.setAttribute("aria-checked",on);
+      flowBtn.setAttribute("aria-label","电流动画，"+(on?"开着":"关着"));
+      flowBtn.textContent=on?"开":"关";
+    }
+    setFlow(flowOn);
+    flowBtn.onclick=()=>{ setFlow(!flowOn); layout(); report(); };
     const lit=()=>Array.from({length:n},(_,i)=>{
       const has=!sw.out.has(i+1);
       if (!parallel) return sw.main && sw.out.size===0;
       return sw.main && has && (!branch || sw["s"+(i+1)]);
     });
-    extra=()=>({closed:Object.fromEntries(Object.entries(sw).filter(([k])=>k!=="out")),removed:[...sw.out].sort(),lit:lit()});
+    extra=()=>({closed:Object.fromEntries(Object.entries(sw).filter(([k])=>k!=="out")),removed:[...sw.out].sort(),lit:lit(),flow:flowOn});
     function readout() {
       const on=lit(), names=on.map((_,i)=>"L"+(i+1)+(on[i]?" 亮":" 不亮"));
       let note;
@@ -1321,12 +1344,34 @@
     const wires=[];
     // points 按电流方向排（正极 → 用电器 → 负极）；current 是这段导线上的电流（一个灯单独接在电源上算 1）
     function wire(points,current) { wires.push({points,current}); }
+    // 导线上第 d 像素处的位置和走向（角度）
+    function at(points,d) {
+      for (let i=0;i<points.length-1;i++) {
+        const [x1,y1]=points[i],[x2,y2]=points[i+1],l=Math.hypot(x2-x1,y2-y1);
+        if (d<=l || i===points.length-2) { const t=l ? Math.min(d/l,1) : 0;
+          return [x1+(x2-x1)*t,y1+(y2-y1)*t,Math.atan2(y2-y1,x2-x1)*180/Math.PI]; }
+        d-=l;
+      }
+    }
+    const GAP=38, SPEED=32, still=window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
     function drawWires() {
       const pts=w=>w.points.map(p=>p.join(",")).join(" ");
       for (const w of wires) svg("polyline",{points:pts(w),fill:"none",stroke:w.current?teal:ink,"stroke-width":w.current?3.5:2});
-      // 亮点沿导线流动：电流越大流得越快（串联两个灯，电流是一个灯时的一半；并联的干路是各支路之和）
-      for (const cls of ["flow-edge","flow"]) for (const w of wires) if (w.current) {
-        svg("polyline",{points:pts(w),class:cls,style:"--t:"+(30.1/(30*w.current)).toFixed(2)+"s"});
+      if (!flowOn) return;
+      // 小三角沿导线走，尖头指着电流方向：电流越大走得越快（串联两个灯，电流是一个灯时的一半；并联的干路是各支路之和）。
+      // 系统设了「减少动态效果」时三角不动，方向照样看得出来。
+      const layer=svg("g",{class:"current","aria-hidden":"true"});
+      for (const w of wires) if (w.current) {
+        let len=0;
+        for (let i=0;i<w.points.length-1;i++) len+=Math.hypot(w.points[i+1][0]-w.points[i][0],w.points[i+1][1]-w.points[i][1]);
+        if (len<16) continue;
+        const k=Math.max(1,Math.round(len/GAP)), gap=len/k, speed=SPEED*w.current, path="M"+w.points.map(p=>p.join(",")).join("L");
+        for (let i=0;i<k;i++) {
+          const g=svg("g",{},null,layer);
+          svg("path",{d:"M6.5,0L-5,-5.5L-5,5.5Z"},null,g);
+          if (still) { const [x,y,a]=at(w.points,(i+.5)*gap); g.setAttribute("transform","translate("+x+" "+y+") rotate("+a+")"); }
+          else svg("animateMotion",{path,dur:(len/speed).toFixed(3)+"s",begin:(-i*gap/speed).toFixed(3)+"s",repeatCount:"indefinite",rotate:"auto"},null,g);
+        }
       }
     }
     function layout() {
@@ -1385,7 +1430,7 @@
       if (!e.repeat) toggle(key);
     };
     board.onfocusout=()=>{ setTimeout(()=>{ if (!board.contains(document.activeElement)) focusKey=null; }); };
-    finishInit(()=>{ sw=init(); focusKey=null; moves=0; layout(); });
+    finishInit(()=>{ sw=init(); focusKey=null; moves=0; setFlow(spec.flow!==false); layout(); });
     observeBoard(layout);
   }
 

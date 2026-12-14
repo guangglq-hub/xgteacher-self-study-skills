@@ -26,7 +26,7 @@ FIELDS = {
     "triangle": {"points", "show"},
     "steps": {"items", "layout", "index"},
     "lever": {"left", "right", "fixed"},
-    "circuit": {"layout", "bulbs", "branchSwitch", "closed"},
+    "circuit": {"layout", "bulbs", "branchSwitch", "closed", "flow"},
 }
 LEVER_FIXED = ("leftWeight", "leftArm", "rightWeight", "rightArm")
 COMMON = {"node", "type", "title", "question", "hide"}
@@ -231,7 +231,7 @@ def validate(spec):
     elif kind == "circuit":
         option("layout", ("series", "parallel"))
         integer("bulbs", 1, 3)
-        for key in ("branchSwitch", "closed"):
+        for key in ("branchSwitch", "closed", "flow"):
             if key in spec and type(spec[key]) is not bool:
                 raise ValueError(f"{key} 写 true 或 false")
         if spec.get("branchSwitch") and spec.get("layout") != "parallel":
@@ -305,6 +305,12 @@ def interaction_prompt(spec):
                 action += f"。{ref}的图是参考图，锁住了不能改，只在{own}的图上涂"
             else:
                 action += "，两个图都能涂"
+    elif spec["type"] == "circuit":
+        action = ACTIONS["circuit"]
+        if spec.get("flow") is False:
+            action += "。电流方向的小三角先关着：先请孩子说电流从哪里出发、往哪边走，再让他打开下面的「电流方向」开关看"
+        else:
+            action += "，下面的「电流方向」开关能关掉流动的小三角"
     elif spec["type"] == "counters":
         action = "直接点圆片，点一个划掉一个，再点一次放回来" if spec.get("mode") != "add" else "点空格放进一个圆片，再点一次拿走"
     else:

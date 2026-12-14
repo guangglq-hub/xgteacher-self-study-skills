@@ -233,6 +233,7 @@ class Demo(unittest.TestCase):
             dict(type="circuit", layout="mixed", bulbs=2),
             dict(type="circuit", layout="series", bulbs=2, branchSwitch=True),
             dict(type="circuit", layout="parallel", bulbs=2, closed="yes"),
+            dict(type="circuit", layout="series", bulbs=2, flow="off"),
             dict(type="fraction", parts=4, shade=1, lock="first"),
             dict(type="fraction", parts=4, shade=1, compare={"parts": 8, "shade": 0}, lock="top"),
         ]
@@ -247,6 +248,8 @@ class Demo(unittest.TestCase):
         self.assertIn("两个图都能涂", demo.interaction_prompt(dict(self.spec, compare={"parts": 8, "shade": 0})))
         self.assertIn('"hide": true', demo.render(hidden))
         self.assertIn("拧下来", demo.interaction_prompt(dict(common, type="circuit", layout="series", bulbs=2)))
+        self.assertIn("电流方向", demo.interaction_prompt(dict(common, type="circuit", layout="series", bulbs=2)))
+        self.assertIn("先请孩子说电流", demo.interaction_prompt(dict(common, type="circuit", layout="series", bulbs=2, flow=False)))
         self.assertIn("钩码", demo.interaction_prompt(dict(common, type="lever")))
         # 参考图锁住：提示里说清楚哪个不能改、该涂哪个
         locked = dict(self.spec, shape="bar", compare={"parts": 8, "shade": 0}, lock="first")
