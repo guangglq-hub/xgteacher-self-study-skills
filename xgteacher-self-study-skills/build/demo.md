@@ -81,6 +81,9 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 | `lens` | 可选 `f` 焦距 5、10 或 15 厘米（默认 10），`u` 一开始的物距 1 到 4f（默认 3f） | 拖蜡烛改物距：u > 2f 倒立缩小实像（照相机），u = 2f 等大，f < u < 2f 倒立放大实像（投影仪），u = f 不成像，u < f 正立放大虚像（放大镜）。画三条特殊光线。为了看清蜡烛，竖直方向可能拉高，交点位置不变 |
 | `ohm` | 可选 `voltage` 电源电压 0–6 伏（每格 0.5，默认 3），`resistor` 定值电阻 5、10、15 或 20 欧（默认 10），`fixed` 可写 `["voltage"]` 或 `["resistor"]`。`mode: "rheostat"` 时串一个 0–20 欧的滑动变阻器，`rheostat` 是一开始接入的欧数 | 电流表、电压表读数：I = U/R，P = UI；有变阻器时 I = U/(R + R滑)，电压表量的是 R 两端的电压 |
 | `cell` | `kind` 为 `plant`（默认）或 `animal`，`level` 为 `junior`（默认：细胞壁、细胞膜、细胞质、细胞核、叶绿体、液泡、线粒体）或 `senior`（再加内质网、高尔基体、核糖体，动物细胞还有溶酶体、中心体）。`focus` 一开始选中哪个结构（`wall`、`membrane`、`cyto`、`nucleus`、`chloro`、`mito`、`vacuole`、`er`、`golgi`、`ribo`、`lyso`、`centro`），`fixed` 可写 `["kind"]` | 直接点细胞里的结构，看名字和功能；滑块换植物细胞、动物细胞，对比哪些结构只有植物细胞有 |
+| `particles` | `mode` 为 `state`（默认：冰、水、水蒸气，`temp` −40–140 ℃，每格 5）、`diffuse`（两种气体中间插隔板，`temp` 0–100 ℃）或 `gas`（活塞压气体，`volume` 1–4 升，`temp` 0–200 ℃） | 小球一直在动：温度越高越快；固态整齐振动、液态挨着能挪、气态到处飞；抽掉隔板看扩散；推活塞看压强 p ∝ T / V（拖活塞上的黄点） |
+| `atom` | 可选 `z` 质子数 1–20（默认 11），`n` 中子数、`e` 核外电子数 0–22（默认最常见的同位素、电中性），`level: "senior"` 时加电子排布式，`fixed` 从 `z`、`n`、`e` 里选 | 改三个数：元素名和符号、原子还是阴阳离子、质量数、核外电子分层排布（2、8、8、2）、最外层电子数决定得失电子的倾向；氢的三种同位素会标出来 |
+| `reaction` | `reaction` 从 `h2o`（氢气燃烧）、`co2`、`co`、`p2o5`、`mgo`、`fe3o4`、`ch4`、`c2h5oh`、`h2o2`、`kclo3`、`kmno4`、`electrolysis`、`caco3`、`fe2o3`、`fecuso4`、`neutral`、`nah2o`、`cl2naoh`、`nh3` 里选；`balanced: true` 时系数一开始就是配平好的 | 每种物质前面的系数用加减号改，图上画出每个分子（一个原子一个球），下面对照两边每种原子的个数，红色是还不相等的；配平后显示两边的相对质量相等 |
 | `concept` | 只写 `node`、`title`，卡片由图谱自动填。可选 `with`：最多 4 个同一学科的知识点编号，排在最前面做「对比」 | 知识关系图：中间是这一关，下面是它属于什么、同类、包括什么、组成部分、相关、先学后学（都没有时用同一节的知识点）。点卡片看定义、公式、例子和它与这一关的关系。**每一关都有这张图**：`kg.py node` 没有别的现成画板时就给它 |
 
 `kg.py node` 给的现成画板里，消化、血液循环、尿的形成、有丝分裂、减数分裂、基因表达、制取氧气、过滤、电解水这类过程已经按教材写好了逐步标注图；溶解度、种群增长、酶和温度、光照强度这类规律写好了数据图（内容见 `scripts/demo_presets.py`），可以直接用，也可以按要讲的内容改。
@@ -292,6 +295,24 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 
 ```json
 {"node":"biology_7a_rjb_cpt51","type":"cell","title":"细胞的结构","kind":"plant","level":"junior","focus":"mito"}
+```
+
+**九年级化学 · 配平化学方程式**。在左侧问“两边的 O 原子各有几个？要让它们相等，应该改哪个系数？”
+
+```json
+{"node":"chemistry_9a_rjb_cpt3","type":"reaction","title":"甲烷燃烧","reaction":"ch4"}
+```
+
+**九年级化学 · 离子的形成**。在左侧问“把电子数从 11 减到 10，它变成了什么？质子数变了吗？”
+
+```json
+{"node":"chemistry_9a_rjb_cpt3","type":"atom","title":"钠原子和钠离子","z":11,"fixed":["z","n"]}
+```
+
+**八年级物理 · 分子热运动**。在左侧问“抽掉隔板以后，左边为什么会出现蓝色的分子？温度升高会怎样？”
+
+```json
+{"node":"physics_8a_rjb_cpt23","type":"particles","title":"扩散","mode":"diffuse","temp":20}
 ```
 
 **九年级化学 · 物理变化和化学变化**。知识关系图，适合定义、分类这类没有量可以拖的关卡。在左侧问“点一下『化学变化』，它和物理变化最大的区别是什么？”

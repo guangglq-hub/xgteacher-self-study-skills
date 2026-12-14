@@ -48,7 +48,19 @@ FIELDS = {
     "energy": {"height", "mass"},
     "concept": {"with"},
     "cell": {"kind", "level", "focus", "fixed"},
+    "particles": {"mode", "temp", "volume"},
+    "atom": {"z", "n", "e", "level", "fixed"},
+    "reaction": {"reaction", "balanced"},
 }
+REACTIONS = ("h2o", "co2", "co", "p2o5", "mgo", "fe3o4", "ch4", "c2h5oh", "h2o2", "kclo3", "kmno4", "electrolysis",
+             "caco3", "fe2o3", "fecuso4", "neutral", "nah2o", "cl2naoh", "nh3")
+# 知识点名字里的关键词 → 用哪个反应来配平（先对上的先用）
+REACTION_WORDS = [("乙醇", "c2h5oh"), ("甲烷|天然气", "ch4"), ("过氧化氢", "h2o2"), ("氯酸钾", "kclo3"), ("高锰酸钾", "kmno4"),
+                  ("电解水|水的组成|水的电解", "electrolysis"), ("大理石|石灰石|碳酸钙|二氧化碳的制取|制取二氧化碳", "caco3"),
+                  ("炼铁|一氧化碳还原|氧化铁", "fe2o3"), ("硫酸铜|置换|金属活动性", "fecuso4"), ("中和|酸和碱|酸碱", "neutral"),
+                  ("钠", "nah2o"), ("氯气", "cl2naoh"), ("合成氨|氨", "nh3"), ("红磷|磷", "p2o5"), ("镁", "mgo"),
+                  ("铁丝|铁", "fe3o4"), ("一氧化碳|不充分燃烧", "co"), ("木炭|碳|二氧化碳", "co2")]
+ELEMENTS = "氢氦锂铍硼碳氮氧氟氖钠镁铝硅磷硫氯氩钾钙"
 # 细胞结构图里能点的结构：名字 → 画板里的编号（高中才有的标了 senior）
 CELL_PARTS = {"细胞壁": "wall", "细胞膜": "membrane", "细胞质": "cyto", "细胞核": "nucleus", "叶绿体": "chloro",
               "线粒体": "mito", "液泡": "vacuole", "内质网": "er", "高尔基体": "golgi", "核糖体": "ribo",
@@ -311,6 +323,34 @@ def validate(spec):
             animal = spec.get("kind") == "animal"
             if (animal and focus in CELL_PLANT_ONLY) or (not animal and focus in CELL_ANIMAL_ONLY):
                 raise ValueError("这种细胞里没有这个结构")
+    elif kind == "particles":
+        option("mode", ("state", "diffuse", "gas"))
+        mode = spec.get("mode", "state")
+        if "temp" in spec:
+            low, high, st = {"state": (-40, 140, 5), "diffuse": (0, 100, 10), "gas": (0, 200, 10)}[mode]
+            t = spec["temp"]
+            if type(t) is not int or not low <= t <= high or (t - low) % st:
+                raise ValueError(f"temp（温度，℃）写 {low} 到 {high}，每格 {st}")
+        if "volume" in spec:
+            v = spec["volume"]
+            if mode != "gas" or type(v) not in (int, float) or not 1 <= v <= 4 or v * 2 != int(v * 2):
+                raise ValueError("volume（体积，升）只用在 mode: gas，写 1 到 4，每格 0.5")
+    elif kind == "atom":
+        if "z" in spec:
+            integer("z", 1, 20)
+        for key in ("n", "e"):
+            if key in spec:
+                integer(key, 0, 22)
+        option("level", ("junior", "senior"))
+        fixed = spec.get("fixed", [])
+        if not isinstance(fixed, list) or not set(fixed) <= {"z", "n", "e"} or len(set(fixed)) == 3:
+            raise ValueError("fixed 从 z、n、e 里选，至少留一个能改")
+    elif kind == "reaction":
+        option("reaction", REACTIONS)
+        if "reaction" not in spec:
+            raise ValueError("reaction 可用 " + " / ".join(REACTIONS))
+        if "balanced" in spec and type(spec["balanced"]) is not bool:
+            raise ValueError("balanced 写 true（一开始就是配平好的）或 false（系数都从 1 开始）")
     elif kind == "energy":
         if type(spec.get("height", 2)) is not int or spec.get("height", 2) not in (1, 2, 3):
             raise ValueError("height（释放高度，米）写 1、2 或 3")
@@ -419,6 +459,15 @@ SUGGEST = [
     ("physics", (), r"熔化|凝固|晶体|熔点|凝固点", "series", "沿着温度—时间图看，冰熔化时温度为什么不变", SERIES_MELT),
     ("physics", (), r"沸腾|沸点|汽化", "series", "沿着温度—时间图看，水沸腾以后温度还升不升", SERIES_BOIL),
     ("physics", (), r"密度|质量与体积", "series", "看质量—体积图：同种物质，质量和体积成正比", SERIES_DENSITY),
+    ("chemistry", (), r"原子|质子|中子|核外电子|电子层|最外层|离子|核电荷数|相对原子质量|同位素|核素|元素符号|元素周期|电子排布|元素",
+     "atom", "改质子数、中子数、电子数，看元素、离子和核外电子排布"),
+    ("physics", (), r"原子的核式结构|原子结构|原子核的组成|质子|中子|同位素|核子|核外电子", "atom", "改质子数、中子数、电子数，看原子核和核外电子"),
+    ("chemistry", (), r"化学方程式|质量守恒|配平|化合反应|分解反应|置换反应|复分解反应|燃烧|氧气的化学性质|中和反应|化学反应",
+     "reaction", "改系数，看反应前后每种原子的个数和总质量"),
+    ("chemistry", (), r"分子|微观粒子|微粒|间隔|扩散|热胀冷缩|三态|物质的聚集状态", "particles", "改温度，看分子怎么运动、间距怎么变"),
+    ("physics", (), r"分子|扩散|热运动|内能|物态的微观|固态|液态|气态|布朗运动", "particles", "改温度，看分子怎么运动、间距怎么变"),
+    ("physics", (), r"气体的压强|气体压强|理想气体|查理定律|盖-吕萨克|等容|等压|气体实验定律", "particles", "推活塞、改温度，看分子撞器壁的快慢和压强",
+     {"mode": "gas"}),
     ("math", (), r"函数", "function", "改一个参数看图像怎么变"),
     ("math", (), r"分数|分母|分子|几分之", "fraction", "在纸带或圆饼上涂一涂"),
     ("math", (), r"数轴|相反数|绝对值|负数|有理数", "numberline", "在数轴上走一走"),
@@ -439,7 +488,8 @@ LABELS = {"fraction": "分数", "array": "点阵", "numberline": "数轴", "moti
           "function": "函数图像", "triangle": "三角形", "steps": "逐步标注图", "lever": "杠杆", "circuit": "电路",
           "spring": "弹簧测力计", "friction": "摩擦与二力平衡", "pressure": "压强", "liquid": "液体压强",
           "buoyancy": "浮力", "pulley": "滑轮", "optics": "光的反射和折射", "lens": "凸透镜成像",
-          "ohm": "欧姆定律", "energy": "动能和势能", "concept": "知识关系图", "cell": "细胞结构"}
+          "ohm": "欧姆定律", "energy": "动能和势能", "concept": "知识关系图", "cell": "细胞结构",
+          "particles": "分子运动", "atom": "原子结构", "reaction": "化学方程式配平"}
 # 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
 EXAMPLES = {
     "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
@@ -467,6 +517,9 @@ EXAMPLES = {
     "lens": {"type": "lens", "title": "凸透镜成像", "f": 10, "u": 30},
     "ohm": {"type": "ohm", "title": "电流和电压、电阻的关系", "voltage": 3, "resistor": 10},
     "energy": {"type": "energy", "title": "动能和势能的转化", "height": 2},
+    "particles": {"type": "particles", "title": "分子在不停地运动", "mode": "state", "temp": 20},
+    "atom": {"type": "atom", "title": "原子的结构", "z": 11},
+    "reaction": {"type": "reaction", "title": "配平化学方程式", "reaction": "h2o"},
 }
 
 
@@ -561,6 +614,18 @@ def suggest(graph, node):
                     example["type"] = kind
                 if kind == "cell":
                     example = cell_spec(example, n.get("name", ""))
+                elif kind == "reaction":
+                    word = next((r for w, r in REACTION_WORDS if re.search(w, n.get("name", ""))), "h2o")
+                    example["reaction"] = word
+                elif kind == "particles" and "扩散" in n.get("name", ""):
+                    example.update(mode="diffuse", title="扩散")
+                elif kind == "atom":
+                    z = next((i + 1 for i, c in enumerate(ELEMENTS) if c + "原子" in n.get("name", "")
+                              or c + "元素" in n.get("name", "")), None)
+                    if z:
+                        example["z"] = z
+                    if graph.subject == "chemistry" and not node.startswith("chemistry_9"):
+                        example["level"] = "senior"
                 out.append({"type": kind, "use": use,
                             "spec": dict({"node": node}, **example) if example else None})
             if len(out) == 2:
@@ -620,6 +685,9 @@ ACTIONS = {
     "energy": "拖小球上的黄点，让它沿轨道滚，看重力势能和动能怎么此消彼长",
     "concept": "点一张张卡片，看它和这一关是什么关系、定义和例子",
     "cell": "直接点细胞里的结构，看它叫什么、有什么用；下面的滑块换植物细胞、动物细胞",
+    "particles": "用下面的滑块改温度，看分子运动得多快、排列得多紧",
+    "atom": "用下面的滑块改质子数、中子数、电子数，看是哪种元素，是原子还是离子，核外电子怎么排",
+    "reaction": "用下面的加减号改每种物质前面的系数，看两边各种原子的个数是不是相等",
 }
 
 

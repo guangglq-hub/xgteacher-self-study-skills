@@ -374,6 +374,19 @@ class Demo(unittest.TestCase):
                          dict(focus="eye"), dict(fixed=["level"])):
             with self.assertRaises(ValueError):
                 demo.validate(dict({"node": "biology_7a_rjb_cpt51", "type": "cell", "title": "细胞"}, **bad_cell))
+        # 分子运动、原子结构、方程式配平：按知识点名字选好反应、元素和模式
+        chem = demo.graph("chemistry")
+        by_name = {n["name"]: i for i, n in chem.nodes.items() if n["kind"] in ("concept", "skill")}
+        self.assertEqual(demo.suggest(chem, by_name["钠原子的结构"])[0]["spec"]["z"], 11)
+        self.assertEqual(demo.suggest(chem, by_name["质量守恒定律"])[0]["spec"]["type"], "reaction")
+        for bad_spec in (dict(type="reaction"), dict(type="reaction", reaction="h2so4"), dict(type="atom", z=21),
+                         dict(type="atom", fixed=["z", "n", "e"]), dict(type="particles", mode="state", temp=7),
+                         dict(type="particles", mode="state", volume=2), dict(type="particles", mode="gas", volume=5)):
+            with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
+                demo.validate(dict({"node": "chemistry_9a_rjb_cpt3", "title": "试一试"}, **bad_spec))
+        for ok_spec in (dict(type="reaction", reaction="kmno4", balanced=True), dict(type="atom", z=17, e=18, level="senior"),
+                        dict(type="particles", mode="gas", volume=1.5, temp=200), dict(type="particles", mode="diffuse", temp=100)):
+            demo.validate(dict({"node": "chemistry_9a_rjb_cpt3", "title": "试一试"}, **ok_spec))
         # 过程类现成的逐步标注图、规律类现成的数据图
         for node, kind, title in (("biology_bx1_rjb_cpt212", "steps", "有丝分裂"), ("chemistry_9a_rjb_cpt3", "concept", None)):
             got = [s["spec"] for s in demo.suggest(demo.graph(X.subject_of(node)), node) if s["spec"]]

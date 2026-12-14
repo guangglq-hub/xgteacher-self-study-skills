@@ -1389,6 +1389,210 @@
     };
   }
 
+  // ---------- 分子运动：固液气三态、扩散、气体压强。小球一直在动（系统设了减少动画时不动） ----------
+  const reduceMotion = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let SIM=null;
+  function particles(w,h) {
+    const mode=spec.mode||"state", T=state.T, bw=mode==="gas"?w-90:Math.min(w-40,1.6*(h-30)), bh=Math.min(h-30,bw/1.25);
+    let x0=(w-bw)/2, y0=(h-bh)/2, right=x0+bw;
+    const r=Math.max(4,Math.min(9,bw/55));
+    const nOf={state:30,diffuse:32,gas:30}[mode];
+    if (!SIM || SIM.mode!==mode || SIM.pts.length!==nOf) {
+      SIM={mode,pts:[],last:0};
+      for (let i=0;i<nOf;i++) SIM.pts.push({x:Math.random(),y:Math.random(),vx:Math.random()-.5,vy:Math.random()-.5,hx:0,hy:0,c:mode==="diffuse"&&i>=nOf/2?1:0});
+      if (mode==="diffuse") SIM.pts.forEach(p=>{ p.x=p.c?.55+Math.random()*.43:.02+Math.random()*.43; });
+    }
+    let phase="gas", speed, text=[], note="";
+    if (mode==="state") {
+      phase=T<0?"solid":T<100?"liquid":"gas";
+      speed=.12+Math.sqrt(T+273)/Math.sqrt(373)*(phase==="gas"?.55:.12);
+      // 固体：排得很整齐，在固定位置附近振动；液体：挨得很近，可以挪动位置；气体：间距很大，到处乱飞
+      const cols=6, rows=5, gap=2.25*r;
+      SIM.pts.forEach((p,i)=>{ const c=i%cols, rr=Math.floor(i/cols);
+        p.hx=(bw/2-(cols-1)*gap/2+c*gap)/bw; p.hy=(bh-r-4-(rows-1-rr)*gap)/bh; });
+      if (phase==="solid") SIM.pts.forEach(p=>{ p.x=p.hx; p.y=p.hy; });   // 结冰后从整齐的位置开始
+      text=["温度 "+fmt(T)+" ℃", {solid:"固态（冰）",liquid:"液态（水）",gas:"气态（水蒸气）"}[phase]];
+      note={solid:"分子排列整齐，间距很小，只在固定位置附近振动；温度越高振动越剧烈",
+            liquid:"分子间距较小，没有固定位置，可以移动；所以液体有一定体积，没有固定形状",
+            gas:"分子间距很大，几乎不受相互作用，到处自由运动；所以气体容易被压缩"}[phase];
+    } else if (mode==="diffuse") {
+      speed=.08+Math.sqrt(T+273)/Math.sqrt(373)*.35;
+      const open=state.open===1, left=SIM.pts.filter(p=>p.x<.5);
+      text=["温度 "+fmt(T)+" ℃","左边：红 "+left.filter(p=>!p.c).length+"、蓝 "+left.filter(p=>p.c).length];
+      note=open ? "隔板抽掉后，两种分子不停地运动，彼此进入对方，这就是扩散；温度越高扩散越快" : "中间有隔板。用下面的开关抽掉隔板看看";
+      SIM.wall=!open;
+    } else {
+      const V=state.V;
+      right=x0+bw*V/4;   // 活塞往左推，体积变小
+      speed=.1+Math.sqrt(T+273)/Math.sqrt(373)*.45;
+      const p=100*(T+273)/293*(2/V);
+      text=["V = "+fmt(V)+" L","T = "+fmt(T)+" ℃","p "+eq(p)+" kPa"];
+      note="体积变小，分子更密；温度升高，分子运动更快。两种情况单位时间撞到器壁上的次数都增多，压强变大";
+    }
+    SIM.box={x0,y0,bw:right-x0,bh,r,mode,phase,speed};
+    // 容器
+    svg("rect",{x:x0-3,y:y0-3,width:right-x0+6,height:bh+6,fill:"#f4f8fb",stroke:ink,"stroke-width":2.5,rx:4});
+    if (mode==="gas") {
+      svg("rect",{x:right,y:y0-6,width:10,height:bh+12,fill:"#9aa8b5",stroke:ink,"stroke-width":2});
+      line(right+10,y0+bh/2,Math.min(w-4,right+40),y0+bh/2,ink,5);
+      knob(right+5,y0+bh/2,"V","活塞，体积 "+fmt(state.V)+" 升","体积 "+fmt(state.V)+" 升",false,9);
+    }
+    if (mode==="diffuse" && SIM.wall) svg("rect",{x:x0+(right-x0)/2-3,y:y0-3,width:6,height:bh+6,fill:"#8a6a3a"});
+    SIM.els=SIM.pts.map(p=>dot(0,0,r,p.c?"#5b8ed6":mode==="diffuse"?"#e06b5b":"#4a9fd4",ink,1));
+    placeParticles(0);
+    result(text,note);
+    if (!reduceMotion && !SIM.raf) { SIM.last=performance.now(); SIM.raf=requestAnimationFrame(stepParticles); }
+    return mode==="gas" ? px=>({V:(px-x0)/bw*4}) : null;
+  }
+  function placeParticles(t) {
+    const b=SIM.box;
+    SIM.pts.forEach((p,i)=>{
+      let x=p.x, y=p.y;
+      if (b.mode==="state" && b.phase==="solid") {
+        const a=b.speed*.04;
+        x=p.hx+a*Math.sin(t*.02+i*1.7); y=p.hy+a*Math.cos(t*.023+i*2.3);
+      }
+      SIM.els[i].setAttribute("cx",b.x0+b.r+x*(b.bw-2*b.r));
+      SIM.els[i].setAttribute("cy",b.y0+b.r+y*(b.bh-2*b.r));
+    });
+  }
+  function stepParticles(now) {
+    if (!SIM) return;
+    const b=SIM.box, dt=Math.min(.05,(now-SIM.last)/1000); SIM.last=now;
+    const liquidTop=b.mode==="state"&&b.phase==="liquid" ? 1-(5*2.25*b.r+6)/b.bh : 0;
+    for (const p of SIM.pts) {
+      if (b.mode==="state" && b.phase==="solid") continue;
+      p.vx+=(Math.random()-.5)*.6*dt*10; p.vy+=(Math.random()-.5)*.6*dt*10;
+      const sp=Math.hypot(p.vx,p.vy)||1; p.vx=p.vx/sp*b.speed; p.vy=p.vy/sp*b.speed;
+      p.x+=p.vx*dt; p.y+=p.vy*dt;
+      const lo=0, hi=1, ylo=liquidTop;
+      if (p.x<lo) { p.x=lo; p.vx=Math.abs(p.vx); } if (p.x>hi) { p.x=hi; p.vx=-Math.abs(p.vx); }
+      if (p.y<ylo) { p.y=ylo; p.vy=Math.abs(p.vy); } if (p.y>hi) { p.y=hi; p.vy=-Math.abs(p.vy); }
+      if (b.mode==="diffuse" && SIM.wall) {   // 隔板：不让过中线
+        if (p.c && p.x<.52) { p.x=.52; p.vx=Math.abs(p.vx); }
+        if (!p.c && p.x>.48) { p.x=.48; p.vx=-Math.abs(p.vx); }
+      }
+    }
+    placeParticles(now);
+    if (b.mode==="diffuse" && now-(SIM.told||0)>600) {   // 两边各有几个：隔一会儿更新一次读数
+      SIM.told=now;
+      const left=SIM.pts.filter(p=>p.x<.5), t="左边：红 "+left.filter(p=>!p.c).length+"、蓝 "+left.filter(p=>p.c).length;
+      const spans=byId("value").children;
+      if (spans[1] && spans[1].textContent!==t) { spans[1].textContent=t; report(); }
+    }
+    SIM.raf=requestAnimationFrame(stepParticles);
+  }
+
+  // ---------- 原子结构：改质子数、中子数、电子数，看是哪种元素、原子还是离子、核外电子怎么排 ----------
+  const ELEM=["","H氢","He氦","Li锂","Be铍","B硼","C碳","N氮","O氧","F氟","Ne氖","Na钠","Mg镁","Al铝","Si硅","P磷","S硫","Cl氯","Ar氩","K钾","Ca钙"];
+  const NEUT=[0,0,2,4,5,6,6,7,8,10,10,12,12,14,14,16,16,18,22,20,20];   // 最常见的同位素的中子数
+  const sym=z=>ELEM[z].replace(/[^A-Za-z]/g,""), cname=z=>ELEM[z].replace(/[A-Za-z]/g,"");
+  const SUP={"0":"⁰","1":"¹","2":"²","3":"³","4":"⁴","5":"⁵","6":"⁶","7":"⁷","8":"⁸","9":"⁹","+":"⁺","-":"⁻"};
+  const sup=s=>String(s).split("").map(c=>SUP[c]||c).join("");
+  function shells(e) {   // 初中 1–20 号：2、8、8、2
+    const out=[]; let left=e;
+    for (const cap of [2,8,8,2]) { if (left<=0) break; const k=Math.min(cap,left); out.push(k); left-=k; }
+    if (left>0) out[out.length-1]+=left;
+    return out;
+  }
+  function config(e) {
+    const order=[["1s",2],["2s",2],["2p",6],["3s",2],["3p",6],["4s",2]]; let left=e, s="";
+    for (const [o,c] of order) { if (left<=0) break; const k=Math.min(c,left); s+=o+sup(k); left-=k; }
+    return s;
+  }
+  function atom(w,h) {
+    const Z=val("z",spec.z||11), N=val("n",spec.n ?? NEUT[Z]), E=val("e",spec.e ?? Z);
+    const sh=shells(E), cx=Math.min(w*.45,w/2), cy=h/2, R=Math.min(h/2-14,w/2-20);
+    const step=(R-26)/Math.max(sh.length,1);
+    // 原子核
+    dot(cx,cy,22,"#f6d9d3",red,2);
+    label(cx,cy-3,"+"+Z,15,"middle",red);
+    label(cx,cy+13,N+" 中子",10,"middle","#5d6b78");
+    sh.forEach((k,i)=>{
+      const rr=26+step*(i+1)-step*.25;
+      svg("circle",{cx,cy,r:rr,fill:"none",stroke:"#8fa9b8","stroke-width":1.5,"stroke-dasharray":"4 4"});
+      for (let j=0;j<k;j++) { const a=-Math.PI/2+j*2*Math.PI/k; dot(cx+rr*Math.cos(a),cy+rr*Math.sin(a),5,"#3b6fb6",ink,1); }
+      label(cx+rr*Math.cos(-.35),cy+rr*Math.sin(-.35)-6,String(k),12,"start","#3b6fb6");
+    });
+    const q=Z-E, A=Z+N, s=sym(Z), outer=sh[sh.length-1]||0;
+    const ion=q===0 ? s : s+sup((Math.abs(q)>1?Math.abs(q):"")+(q>0?"+":"-"));
+    const kind=q===0?"原子":q>0?"阳离子（失去 "+q+" 个电子）":"阴离子（得到 "+(-q)+" 个电子）";
+    const iso={1:{0:"氕",1:"氘",2:"氚"}}[Z]?.[N];
+    const vals=[cname(Z)+" "+ion+(q===0?" 原子":q>0?" 阳离子":" 阴离子"),"A = "+Z+" + "+N+" = "+A,"电子排布 "+sh.join("、")];
+    const tend=q!==0 ? "" : outer===8||(Z===2) ? "最外层 "+outer+" 个电子：相对稳定结构，化学性质不活泼（稀有气体）" :
+      outer<4 ? "最外层 "+outer+" 个电子：一般是金属，容易失去电子" : "最外层 "+outer+" 个电子：一般是非金属，容易得到电子";
+    const isoNote=iso ? "氢的同位素：这是"+iso+"（"+sup(A)+"H）。" : "";
+    const cfg=spec.level==="senior" ? "电子排布式 "+config(E)+"。" : "";
+    result(vals,cfg+isoNote+(tend || kind+"：核电荷数（质子数）不变，变的是核外电子数。"+(E===10||E===18||E===2?"现在核外电子达到了相对稳定结构":"")));
+    return null;
+  }
+
+  // ---------- 化学方程式配平：改每种物质前面的系数，看两边各种原子数是不是相等 ----------
+  const RX={
+    h2o:{n:"氢气燃烧",c:"点燃",l:[["H₂",{H:2}],["O₂",{O:2}]],r:[["H₂O",{H:2,O:1}]],k:[2,1,2]},
+    co2:{n:"碳充分燃烧",c:"点燃",l:[["C",{C:1}],["O₂",{O:2}]],r:[["CO₂",{C:1,O:2}]],k:[1,1,1]},
+    co:{n:"碳不充分燃烧",c:"点燃",l:[["C",{C:1}],["O₂",{O:2}]],r:[["CO",{C:1,O:1}]],k:[2,1,2]},
+    p2o5:{n:"红磷燃烧",c:"点燃",l:[["P",{P:1}],["O₂",{O:2}]],r:[["P₂O₅",{P:2,O:5}]],k:[4,5,2]},
+    mgo:{n:"镁条燃烧",c:"点燃",l:[["Mg",{Mg:1}],["O₂",{O:2}]],r:[["MgO",{Mg:1,O:1}]],k:[2,1,2]},
+    fe3o4:{n:"铁丝在氧气中燃烧",c:"点燃",l:[["Fe",{Fe:1}],["O₂",{O:2}]],r:[["Fe₃O₄",{Fe:3,O:4}]],k:[3,2,1]},
+    ch4:{n:"甲烷燃烧",c:"点燃",l:[["CH₄",{C:1,H:4}],["O₂",{O:2}]],r:[["CO₂",{C:1,O:2}],["H₂O",{H:2,O:1}]],k:[1,2,1,2]},
+    c2h5oh:{n:"乙醇燃烧",c:"点燃",l:[["C₂H₅OH",{C:2,H:6,O:1}],["O₂",{O:2}]],r:[["CO₂",{C:1,O:2}],["H₂O",{H:2,O:1}]],k:[1,3,2,3]},
+    h2o2:{n:"过氧化氢分解",c:"MnO₂",l:[["H₂O₂",{H:2,O:2}]],r:[["H₂O",{H:2,O:1}],["O₂",{O:2}]],k:[2,2,1]},
+    kclo3:{n:"氯酸钾分解",c:"MnO₂，加热",l:[["KClO₃",{K:1,Cl:1,O:3}]],r:[["KCl",{K:1,Cl:1}],["O₂",{O:2}]],k:[2,2,3]},
+    kmno4:{n:"高锰酸钾分解",c:"加热",l:[["KMnO₄",{K:1,Mn:1,O:4}]],r:[["K₂MnO₄",{K:2,Mn:1,O:4}],["MnO₂",{Mn:1,O:2}],["O₂",{O:2}]],k:[2,1,1,1]},
+    electrolysis:{n:"电解水",c:"通电",l:[["H₂O",{H:2,O:1}]],r:[["H₂",{H:2}],["O₂",{O:2}]],k:[2,2,1]},
+    caco3:{n:"大理石和稀盐酸",c:"",l:[["CaCO₃",{Ca:1,C:1,O:3}],["HCl",{H:1,Cl:1}]],r:[["CaCl₂",{Ca:1,Cl:2}],["H₂O",{H:2,O:1}],["CO₂",{C:1,O:2}]],k:[1,2,1,1,1]},
+    fe2o3:{n:"一氧化碳还原氧化铁",c:"高温",l:[["Fe₂O₃",{Fe:2,O:3}],["CO",{C:1,O:1}]],r:[["Fe",{Fe:1}],["CO₂",{C:1,O:2}]],k:[1,3,2,3]},
+    fecuso4:{n:"铁和硫酸铜溶液",c:"",l:[["Fe",{Fe:1}],["CuSO₄",{Cu:1,S:1,O:4}]],r:[["FeSO₄",{Fe:1,S:1,O:4}],["Cu",{Cu:1}]],k:[1,1,1,1]},
+    neutral:{n:"氢氧化钠和盐酸中和",c:"",l:[["NaOH",{Na:1,O:1,H:1}],["HCl",{H:1,Cl:1}]],r:[["NaCl",{Na:1,Cl:1}],["H₂O",{H:2,O:1}]],k:[1,1,1,1]},
+    nah2o:{n:"钠和水",c:"",l:[["Na",{Na:1}],["H₂O",{H:2,O:1}]],r:[["NaOH",{Na:1,O:1,H:1}],["H₂",{H:2}]],k:[2,2,2,1]},
+    cl2naoh:{n:"氯气和氢氧化钠溶液",c:"",l:[["Cl₂",{Cl:2}],["NaOH",{Na:1,O:1,H:1}]],r:[["NaCl",{Na:1,Cl:1}],["NaClO",{Na:1,Cl:1,O:1}],["H₂O",{H:2,O:1}]],k:[1,2,1,1,1]},
+    nh3:{n:"合成氨",c:"高温高压，催化剂",l:[["N₂",{N:2}],["H₂",{H:2}]],r:[["NH₃",{N:1,H:3}]],k:[1,3,2]},
+  };
+  const ACOL={H:"#ffffff",O:"#e25b4b",C:"#3d3d3d",N:"#4a74d8",P:"#e89a3c",Mg:"#7fbf5a",Fe:"#b5651d",K:"#9b6bd1",Cl:"#5cc06b",Mn:"#a28bc9",Ca:"#d8c27a",Cu:"#c87533",S:"#e6d24a",Na:"#8c7ae6"};
+  const AMASS={H:1,O:16,C:12,N:14,P:31,Mg:24,Fe:56,K:39,Cl:35.5,Mn:55,Ca:40,Cu:64,S:32,Na:23};
+  const rxn=()=>RX[spec.reaction||"h2o"], species=()=>rxn().l.concat(rxn().r);
+  function reaction(w,h) {
+    const R=rxn(), sp=species(), nl=R.l.length, k=sp.map((_,i)=>state["k"+i]);
+    const count=side=>{ const t={}; side.forEach(([f,a],j)=>{ const kk=side===R.l?k[j]:k[nl+j]; for (const [el,c] of Object.entries(a)) t[el]=(t[el]||0)+kk*c; }); return t; };
+    const L=count(R.l), Rr=count(R.r), els=[...new Set(Object.keys(L).concat(Object.keys(Rr)))];
+    const ok=els.every(e=>L[e]===Rr[e]);
+    // 每个分子画成一串小球（一个原子一个球），系数是几就画几个
+    const ar=Math.max(4,Math.min(8,w/90)), colW=(w-20)/sp.length;
+    const topY=24;
+    sp.forEach(([f,a],i)=>{
+      const cx=10+colW*(i+.5), atoms=Object.entries(a).flatMap(([el,c])=>Array(c).fill(el));
+      const mw=atoms.length*ar*1.7+6, perRow=Math.max(1,Math.floor((colW-8)/(mw+4)));
+      label(cx,topY-4,(k[i]>1?k[i]:"")+f,15,"middle",ink);
+      for (let m=0;m<k[i];m++) {
+        const rr=Math.floor(m/perRow), cc=m%perRow, inRow=Math.min(perRow,k[i]-rr*perRow);
+        const mx=cx-(inRow*(mw+4))/2+cc*(mw+4)+3, my=topY+14+rr*(ar*2+8);
+        svg("rect",{x:mx-3,y:my-ar-2,width:mw,height:2*ar+4,rx:ar+2,fill:"#f1f4f7",stroke:"#b7c4cf"});
+        atoms.forEach((el,j)=>dot(mx+ar+j*ar*1.7,my,ar,ACOL[el]||"#ccc",ink,1));
+      }
+      if (i===nl-1) label(10+colW*(i+1),topY+12,"=",18,"middle",ink);
+      else if (i<sp.length-1) label(10+colW*(i+1),topY+12,"+",18,"middle",ink);
+    });
+    if (R.c) label(10+colW*nl,topY-6,R.c,11,"middle",teal);
+    // 原子个数对照表
+    const rowsOf=i=>{ const atoms=Object.values(sp[i][1]).reduce((s,c)=>s+c,0), mw=atoms*ar*1.7+6;
+      return Math.ceil(k[i]/Math.max(1,Math.floor((colW-8)/(mw+4)))); };
+    const ty=topY+14+Math.max(...sp.map((_,i)=>rowsOf(i)))*(ar*2+8)+18, rowH=clamp((h-ty-6)/els.length,14,24);
+    const tx=w/2;
+    label(tx-90,ty,"原子",13,"middle","#5d6b78"); label(tx,ty,"左边",13,"middle","#5d6b78"); label(tx+90,ty,"右边",13,"middle","#5d6b78");
+    els.forEach((e,i)=>{
+      const y=ty+(i+1)*rowH, same=L[e]===Rr[e];
+      dot(tx-110,y-5,6,ACOL[e]||"#ccc",ink,1); label(tx-90,y,e,14,"start",ink);
+      label(tx,y,String(L[e]||0),15,"middle",same?teal:red); label(tx+90,y,String(Rr[e]||0),15,"middle",same?teal:red);
+    });
+    const mass=side=>side.reduce((s,[f,a],j)=>s+(side===R.l?k[j]:k[nl+j])*Object.entries(a).reduce((t,[el,c])=>t+AMASS[el]*c,0),0);
+    const eqn=R.l.map((s,j)=>(k[j]>1?k[j]:"")+s[0]).join(" + ")+" = "+R.r.map((s,j)=>(k[nl+j]>1?k[nl+j]:"")+s[0]).join(" + ");
+    result([eqn].concat(ok?["相对质量：左边 "+fmt(mass(R.l))+"，右边 "+fmt(mass(R.r))]:[]),
+      ok ? "配平了：反应前后每种原子的个数都没有变，所以总质量也不变（质量守恒定律）" :
+      "还没配平：红色的原子两边个数不一样。只能改化学式前面的系数，不能改化学式");
+    return null;
+  }
+
   // ---------- 杠杆：两边挂钩码，看 钩码数 × 格数 谁大，杠杆往哪边沉 ----------
   const LEVER = {lw:["left","weight","左边钩码"],la:["left","arm","左边力臂（格）"],rw:["right","weight","右边钩码"],ra:["right","arm","右边力臂（格）"]};
   const leverVal = k => k in state ? state[k] : spec[LEVER[k][0]][LEVER[k][1]];
@@ -2036,7 +2240,7 @@
 
   // 其余演示通过图形或滑块改变一个或多个参数。
   const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever,
-    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell}[spec.type];
+    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -2115,6 +2319,23 @@
       break;
     }
     case "concept": param("sel",0,spec.cards.length-1,0); break;
+    case "particles": {
+      const mode=spec.mode||"state";
+      if (mode==="diffuse") control("open","隔板",0,1,0,i=>i?"抽掉了":"插着");
+      if (mode==="gas") param("V",1,4,spec.volume||4,.5);
+      control("T","温度",mode==="state"?-40:0,mode==="state"?140:mode==="gas"?200:100,spec.temp ?? (mode==="state"?20:20),n=>fmt(n)+" ℃",mode==="state"?5:10);
+      break;
+    }
+    case "atom": {
+      const Z=spec.z||11, fx=k=>(spec.fixed||[]).includes(k);
+      if (!fx("z")) control("z","质子数（核电荷数）",1,20,Z);
+      if (!fx("n")) control("n","中子数",0,22,spec.n ?? NEUT[Z]);
+      if (!fx("e")) control("e","核外电子数",0,22,spec.e ?? Z);
+      break;
+    }
+    case "reaction":
+      species().forEach(([f],i)=>control("k"+i,f+" 前面的系数",1,9,spec.balanced ? rxn().k[i] : 1));
+      break;
     case "cell": {
       const animal=spec.kind==="animal";
       if (!(spec.fixed||[]).includes("kind")) control("kind","细胞",0,1,animal?1:0,i=>i?"动物细胞":"植物细胞");
