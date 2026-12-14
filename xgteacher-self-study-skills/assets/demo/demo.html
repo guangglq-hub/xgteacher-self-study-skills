@@ -1812,6 +1812,248 @@
     };
   }
 
+  // ---------- 遗传图解：棋盘法看子代的基因型和表型 ----------
+  const TRAIT={height:["D","高茎","矮茎"],color:["Y","黄色","绿色"],shape:["R","圆粒","皱粒"],eyelid:["A","双眼皮","单眼皮"]};
+  const GENO1=g=>[g+g,g+g.toLowerCase(),g.toLowerCase()+g.toLowerCase()];
+  const GENO2=["YYRR","YYRr","YYrr","YyRR","YyRr","Yyrr","yyRR","yyRr","yyrr"];
+  const XB="Xᴮ", Xb="Xᵇ";
+  const GENOM=[XB+XB,XB+Xb,Xb+Xb], GENOF=[XB+"Y",Xb+"Y"];
+  const gcd=(a,b)=>b?gcd(b,a%b):a;
+  function ratio(counts) { const g=counts.reduce((a,b)=>gcd(a,b)); return counts.map(c=>c/g).join(" : "); }
+  function genetics(w,h) {
+    const mode=spec.mode||"one", t=TRAIT[spec.trait||"height"];
+    let p1, p2, g1, g2, cellOf;
+    const sortPair=s=>s[0]!==s[1]&&s[0]===s[0].toLowerCase()?s[1]+s[0]:s;   // 显性基因写在前面
+    if (mode==="one") {
+      const G=GENO1(t[0]); p1=G[state.p1]; p2=G[state.p2];
+      g1=[p1[0],p1[1]]; g2=[p2[0],p2[1]];
+      cellOf=(a,b)=>{ const gt=sortPair(a+b); return {gt,ph:/[A-Z]/.test(gt)?t[1]:t[2]}; };
+    } else if (mode==="two") {
+      p1=GENO2[state.p1]; p2=GENO2[state.p2];
+      const gam=p=>[p[0]+p[2],p[0]+p[3],p[1]+p[2],p[1]+p[3]];
+      g1=gam(p1); g2=gam(p2);
+      cellOf=(a,b)=>{ const y=sortPair(a[0]+b[0]), r=sortPair(a[1]+b[1]);
+        return {gt:y+r,ph:(/Y/.test(y)?"黄色":"绿色")+(/R/.test(r)?"圆粒":"皱粒")}; };
+    } else {
+      p1=GENOM[state.p1]; p2=GENOF[state.p2];
+      g1=[p1.slice(0,2),p1.slice(2)]; g2=[p2.slice(0,2),"Y"];
+      cellOf=(a,b)=>{ if (b==="Y") return {gt:a+"Y",ph:a===XB?"正常男":"色盲男"};
+        const gt=a===Xb&&b===XB?b+a:a+b; return {gt,ph:gt.includes(XB)?(gt===XB+XB?"正常女":"携带者女"):"色盲女"}; };
+    }
+    const n=g1.length, head=mode==="two"?44:38, cs=Math.min((w-head-24)/n,(h-head-30)/n,mode==="two"?84:110);
+    const left=(w-head-n*cs)/2, top=Math.max(8,(h-head-n*cs)/2);
+    const phs=[], gts={}, phc={};
+    const pal=["#cfe8d6","#fde3a7","#f7c6c0","#cdd9f2","#e6d4f0"];
+    const cells=[];
+    for (let i=0;i<n;i++) for (let j=0;j<n;j++) {
+      const c=cellOf(g1[i],g2[j]); cells.push([i,j,c]);
+      gts[c.gt]=(gts[c.gt]||0)+1; if (!(c.ph in phc)) { phc[c.ph]=0; phs.push(c.ph); } phc[c.ph]++;
+    }
+    label(left+head/2,top+head/2-2,"♀\\♂",13,"middle","#6b7b8c");
+    for (let i=0;i<n;i++) {
+      svg("rect",{x:left+head+i*cs+2,y:top+2,width:cs-4,height:head-6,rx:8,fill:"#e8f0fb",stroke:"#9db7c9"});
+      label(left+head+i*cs+cs/2,top+head/2+3,g2[i],mode==="two"?15:17,"middle",ink);
+      svg("rect",{x:left+2,y:top+head+i*cs+2,width:head-6,height:cs-4,rx:8,fill:"#fbe8f0",stroke:"#d6a7bb"});
+      label(left+head/2-1,top+head+i*cs+cs/2+6,g1[i],mode==="two"?15:17,"middle",ink);
+    }
+    for (const [i,j,c] of cells) {
+      const x=left+head+j*cs, y=top+head+i*cs;
+      svg("rect",{x:x+2,y:y+2,width:cs-4,height:cs-4,rx:8,fill:pal[phs.indexOf(c.ph)%pal.length],stroke:"#8fa9b8"});
+      label(x+cs/2,y+cs/2-(cs>60?4:0),c.gt,mode==="two"?14:18,"middle",ink);
+      if (cs>60) label(x+cs/2,y+cs/2+16,c.ph,11,"middle","#4a5b6c");
+    }
+    const gk=Object.keys(gts).sort((a,b)=>{ const u=s=>-(s.match(/[A-Zᴮ]/g)||[]).length; return u(a)-u(b)||a.localeCompare(b); });
+    const tight=r=>r.replace(/ : /g,":");
+    const vals=[p1+" × "+p2,phs.join(":")+" = "+tight(ratio(phs.map(p=>phc[p])))];
+    if (gk.length<=4 && mode!=="sex") vals.splice(1,0,gk.join(":")+" = "+tight(ratio(gk.map(k=>gts[k]))));
+    const note={one:"每个亲本产生两种配子（各占 1/2），雌雄配子随机结合。只要有一个显性基因 "+t[0]+" 就表现显性性状「"+t[1]+"」，"+t[0].toLowerCase()+t[0].toLowerCase()+" 才表现隐性性状「"+t[2]+"」",
+      two:"两对基因自由组合：YyRr 产生 YR、Yr、yR、yr 四种配子，各占 1/4。YyRr × YyRr 的子代有 9 种基因型，表型比为 9 : 3 : 3 : 1",
+      sex:"红绿色盲基因 b 在 X 染色体上，Y 上没有它的等位基因。男孩的 X 一定来自母亲，所以母亲是携带者时，儿子有一半可能色盲"}[mode];
+    result(vals,(gk.length>4?"子代共 "+gk.length+" 种基因型。":"")+note);
+    return null;
+  }
+
+  // ---------- 溶液的酸碱度：pH、指示剂；中和滴定曲线 ----------
+  const PHC=["#e4232a","#ee4c28","#f68b2a","#f9b233","#fbd93e","#d6df3a","#a2cc3a","#4cb848","#2aa86f","#1a9ca2","#2d78b8","#3256a3","#47378e","#5a2a82","#4a1f6b"];
+  const PHX={1:"胃液",2:"柠檬汁",3:"食醋、苹果汁",4:"番茄汁",5:"酸雨（pH < 5.6）",6:"牛奶",7:"纯水、食盐水",8:"鸡蛋清、血液（约 7.4）",9:"牙膏",10:"肥皂水",11:"草木灰水",12:"石灰水",13:"炉具清洁剂",14:"氢氧化钠溶液"};
+  const indColor=(ind,ph)=>ind===0?(ph<5?"#d9534f":ph<=8?"#8e5ea2":"#3b6fc4"):ind===1?(ph<8.2?"#f3f7fa":"#e05fa0"):PHC[clamp(Math.round(ph),0,14)];
+  const indText=(ind,ph)=>ind===0?(ph<5?"紫色石蕊变红":ph<=8?"石蕊仍是紫色":"紫色石蕊变蓝"):ind===1?(ph<8.2?"酚酞不变色（无色）":"酚酞变红"):"pH 试纸显示 "+Math.round(ph);
+  function flask(x,y,s,color) {
+    svg("path",{d:`M${x-s*.18},${y-s} L${x-s*.18},${y-s*.55} L${x-s*.5},${y} L${x+s*.5},${y} L${x+s*.18},${y-s*.55} L${x+s*.18},${y-s} Z`,fill:"#fbfdff",stroke:ink,"stroke-width":2});
+    svg("path",{d:`M${x-s*.36},${y-s*.22} L${x-s*.5},${y} L${x+s*.5},${y} L${x+s*.36},${y-s*.22} Z`,fill:color,stroke:"none",opacity:.92});
+  }
+  function ph(w,h) {
+    if ((spec.mode||"scale")==="scale") {
+      const p=state.ph, ind=state.ind, L=22, R=w-22, bw=R-L, by=Math.min(h*.62,h-70), bh=26;
+      for (let i=0;i<15;i++) svg("rect",{x:L+i*bw/15,y:by,width:bw/15+.5,height:bh,fill:PHC[i]});
+      svg("rect",{x:L,y:by,width:bw,height:bh,fill:"none",stroke:ink,"stroke-width":1.5});
+      for (let i=0;i<15;i++) label(L+(i+.5)*bw/15,by+bh+16,String(i),12,"middle",ink);
+      label(L,by+bh+34,"← 酸性增强",12,"start","#a53b32"); label(R,by+bh+34,"碱性增强 →",12,"end","#3256a3");
+      label(L+7.5*bw/15,by+bh+34,"中性",12,"middle","#2a7a3a");
+      const mx=L+(p+.5)*bw/15;
+      svg("path",{d:`M${mx},${by-4} l-9,-14 l18,0 Z`,fill:ink});
+      const s=Math.min(by-40,150);
+      flask(w/2,by-30,s,indColor(ind,p));
+      label(w/2,by-30-s-6,PHX[p]||"",13,"middle","#4a5b6c");
+      result(["pH = "+p,p<7?"酸性":p>7?"碱性":"中性",indText(ind,p)],
+        "pH < 7 显酸性，pH 越小酸性越强；pH = 7 显中性；pH > 7 显碱性，pH 越大碱性越强。指示剂只能看出酸碱性，要知道酸碱度得用 pH 试纸或 pH 计");
+      return (x,y)=>y>by-10&&y<by+bh+10?{ph:clamp(Math.floor((x-L)/(bw/15)),0,14)}:null;
+    }
+    // 中和滴定：20 mL 0.1 mol/L 盐酸里逐滴加 0.1 mol/L NaOH 溶液
+    const V=state.V, phOf=v=>{ const nH=2-0.1*v, tot=20+v; if (Math.abs(nH)<1e-9) return 7;
+      return nH>0 ? -Math.log10(nH/tot/1000) : 14+Math.log10(-nH/tot/1000); };
+    const fw=Math.min(130,w*.26), L=fw+30, R=w-14, T=14, B=h-34, X=v=>L+v/40*(R-L), Y=p=>B-p/14*(B-T);
+    flask(fw/2+8,B,Math.min(fw*1.1,(B-T)*.6),indColor(1,phOf(V)));
+    label(fw/2+8,B-Math.min(fw*1.1,(B-T)*.6)-10,"盐酸 + 酚酞",12,"middle","#4a5b6c");
+    line(L,T,L,B,ink,1.5); line(L,B,R,B,ink,1.5);
+    for (let p=0;p<=14;p+=7) { label(L-6,Y(p)+4,String(p),11,"end","#6b7b8c"); line(L,Y(p),R,Y(p),"#e4ece9",1); }
+    for (let v=0;v<=40;v+=10) label(X(v),B+16,String(v),11,"middle","#6b7b8c");
+    label(R,B+30,"加入 NaOH 溶液 / mL",11,"end","#6b7b8c"); label(L+4,T+4,"pH",12,"start","#6b7b8c");
+    const pts=[]; for (let i=0;i<=400;i++) { const v=i/10; pts.push(X(v)+","+Y(phOf(v))); }
+    svg("polyline",{points:pts.join(" "),fill:"none",stroke:"#9db7c9","stroke-width":2});
+    const pv=[]; for (let i=0;i<=V*10;i++) { const v=i/10; pv.push(X(v)+","+Y(phOf(v))); }
+    svg("polyline",{points:pv.join(" "),fill:"none",stroke:teal,"stroke-width":3});
+    dot(X(V),Y(phOf(V)),6,gold,ink,1.5);
+    knob(X(V),Y(phOf(V)),"V","加入的 NaOH","毫升",false,8);
+    const p=phOf(V);
+    result(["V(NaOH) = "+V+" mL","pH "+eq(Math.round(p*100)/100),V<20?"盐酸过量":V===20?"恰好完全中和":"NaOH 过量"],
+      "HCl + NaOH = NaCl + H₂O。快到 20 mL 时，一滴就让 pH 从 4 左右跳到 10 左右（滴定突跃），酚酞在这里由无色变红，就是滴定终点");
+    return x=>({V:(x-L)/(R-L)*40});
+  }
+
+  // ---------- 溶液的浓度：溶质、溶剂、溶质质量分数；饱和；稀释 ----------
+  const SOLUTE={nacl:["氯化钠",36],kno3:["硝酸钾",31.6],sugar:["蔗糖",204]};
+  function solution(w,h) {
+    const [sname,S]=SOLUTE[spec.solute||"nacl"], dil=spec.mode==="dilute";
+    const m=dil?10:state.m, water=dil?40+state.add:state.water;
+    const dissolved=Math.min(m,S*water/100), rest=m-dissolved, sol=water+dissolved, pct=dissolved/sol*100;
+    const bw=Math.min(w*.5,220), bh=Math.min(h-40,280), bx=(w-bw)/2, bb=Math.min(h-14,(h+bh)/2+10);
+    const cap=dil?200:220, lh=Math.max(6,(bh-20)*water/cap), ly=bb-lh;
+    svg("rect",{x:bx,y:ly,width:bw,height:lh,fill:"#d6ecf7"});
+    svg("path",{d:`M${bx},${bb-bh} L${bx},${bb} L${bx+bw},${bb} L${bx+bw},${bb-bh}`,fill:"none",stroke:ink,"stroke-width":2.5});
+    for (let k=1;k<=4;k++) { const y=bb-(bh-20)*k*50/cap; if (y>bb-bh) { line(bx+bw-12,y,bx+bw,y,ink,1.2); label(bx+bw+6,y+4,(k*50)+" mL",10,"start","#6b7b8c"); } }
+    // 溶解了的溶质：颗粒均匀散在水里（溶液是均一的）
+    let seed=7; const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+    const nd=Math.round(dissolved*2.2);
+    for (let i=0;i<nd;i++) dot(bx+6+rnd()*(bw-12),ly+6+rnd()*Math.max(1,lh-14),2.4,"#e07a3a");
+    // 溶不了的晶体堆在杯底
+    const nr=Math.round(rest*2.2);
+    for (let i=0;i<nr;i++) { const c=i%Math.max(1,Math.floor(bw/7)), r=Math.floor(i/Math.max(1,Math.floor(bw/7)));
+      svg("rect",{x:bx+4+c*7,y:bb-6-r*6,width:5.5,height:5.5,fill:"#fffdf7",stroke:"#b9783f"}); }
+    const sat=rest>0 || Math.abs(dissolved-S*water/100)<1e-9;
+    const vals=dil?["溶质 10 g","加水 "+state.add+" g","溶液 "+fmt(sol)+" g","质量分数 "+eq(Math.round(pct*10)/10)+"%"]
+      :["溶质 "+fmt(dissolved)+" g","溶剂 "+water+" g"].concat(rest>0?["杯底剩 "+fmt(Math.round(rest*10)/10)+" g"]:[]).concat(["质量分数 "+eq(Math.round(pct*10)/10)+"%"]);
+    const note=dil?"稀释前后溶质的质量不变：50 g × 20% = (50 g + 加的水) × 稀释后的质量分数"
+      :"溶质质量分数 = 溶质质量 ÷ 溶液质量 × 100%，溶液质量 = 溶质质量 + 溶剂质量。20 ℃ 时 100 g 水最多溶解"+sname+" "+S+" g，"+(sat?"现在是饱和溶液，再加"+sname+"也溶不了":"现在是不饱和溶液，还能继续溶解"+sname);
+    result(vals,note);
+    return null;
+  }
+
+  // ---------- 有机物的结构：结构式、球棍模型，标出官能团，同分异构体 ----------
+  // 原子 [元素或基团, x, y, H 的方向（度，0 向右、90 向上，可省略）]，键 [i, j, 键数]
+  const ringAt=(cx,cy)=>[0,1,2,3,4,5].map(k=>{ const a=(90-60*k)*Math.PI/180; return ["C",cx+Math.cos(a),cy+Math.sin(a),[90-60*k]]; });
+  const kek=o=>[[o,o+1,2],[o+1,o+2,1],[o+2,o+3,2],[o+3,o+4,1],[o+4,o+5,2],[o+5,o,1]];
+  const chain=n=>({a:Array.from({length:n},(_,i)=>["C",i,0]),b:Array.from({length:n-1},(_,i)=>[i,i+1,1])});
+  const sub=(r,lab)=>{ const a=r.map(x=>x.slice()); a[0][3]=[]; a.push([lab,0,2]); return a; };
+  const MOL={
+    methane:["甲烷","CH₄",chain(1)], ethane:["乙烷","CH₃CH₃",chain(2)], propane:["丙烷","CH₃CH₂CH₃",chain(3)],
+    butane:["正丁烷","CH₃CH₂CH₂CH₃",chain(4)], isobutane:["异丁烷","CH₃CH(CH₃)CH₃",{a:[["C",0,0],["C",1,0],["C",2,0],["C",1,-1]],b:[[0,1,1],[1,2,1],[1,3,1]]}],
+    pentane:["正戊烷","CH₃(CH₂)₃CH₃",chain(5)], isopentane:["异戊烷","(CH₃)₂CHCH₂CH₃",{a:[["C",0,0],["C",1,0],["C",2,0],["C",3,0],["C",1,-1]],b:[[0,1,1],[1,2,1],[2,3,1],[1,4,1]]}],
+    neopentane:["新戊烷","C(CH₃)₄",{a:[["C",1,0],["C",0,0],["C",2,0],["C",1,1],["C",1,-1]],b:[[0,1,1],[0,2,1],[0,3,1],[0,4,1]]}],
+    ethylene:["乙烯","CH₂=CH₂",{a:[["C",0,0,[135,225]],["C",1,0,[45,-45]]],b:[[0,1,2]]},[[0,1],"碳碳双键"]],
+    propylene:["丙烯","CH₂=CHCH₃",{a:[["C",0,0,[135,225]],["C",1,0,[90]],["C",2,0]],b:[[0,1,2],[1,2,1]]},[[0,1],"碳碳双键"]],
+    acetylene:["乙炔","CH≡CH",{a:[["C",0,0],["C",1,0]],b:[[0,1,3]]},[[0,1],"碳碳三键"]],
+    butadiene:["1,3-丁二烯","CH₂=CH—CH=CH₂",{a:[["C",0,0,[135,225]],["C",1,0,[90]],["C",2,0,[-90]],["C",3,0,[45,-45]]],b:[[0,1,2],[1,2,1],[2,3,2]]},[[0,1,2,3],"两个碳碳双键"]],
+    cis2butene:["顺-2-丁烯","CH₃CH=CHCH₃",{a:[["CH₃",-.8,.8],["C",0,0,[225]],["C",1,0,[-45]],["CH₃",1.8,.8]],b:[[0,1,1],[1,2,2],[2,3,1]]},[[1,2],"碳碳双键"]],
+    trans2butene:["反-2-丁烯","CH₃CH=CHCH₃",{a:[["CH₃",-.8,.8],["C",0,0,[225]],["C",1,0,[45]],["CH₃",1.8,-.8]],b:[[0,1,1],[1,2,2],[2,3,1]]},[[1,2],"碳碳双键"]],
+    benzene:["苯","C₆H₆",{a:ringAt(0,0),b:kek(0)},[[0,1,2,3,4,5],"苯环"]],
+    toluene:["甲苯","C₆H₅—CH₃",{a:sub(ringAt(0,0),"CH₃"),b:kek(0).concat([[0,6,1]])},[[0,1,2,3,4,5],"苯环"]],
+    phenol:["苯酚","C₆H₅—OH",{a:sub(ringAt(0,0),"O"),b:kek(0).concat([[0,6,1]])},[[6],"羟基（—OH，连在苯环上：酚羟基）"]],
+    bromobenzene:["溴苯","C₆H₅Br",{a:sub(ringAt(0,0),"Br"),b:kek(0).concat([[0,6,1]])},[[0,6],"碳卤键（C—Br）"]],
+    nitrobenzene:["硝基苯","C₆H₅NO₂",{a:sub(ringAt(0,0),"NO₂"),b:kek(0).concat([[0,6,1]])},[[6],"硝基（—NO₂）"]],
+    methanol:["甲醇","CH₃OH",{a:[["C",0,0],["O",1,0]],b:[[0,1,1]]},[[1],"羟基（—OH）"]],
+    ethanol:["乙醇","CH₃CH₂OH",{a:[["C",0,0],["C",1,0],["O",2,0]],b:[[0,1,1],[1,2,1]]},[[2],"羟基（—OH）"]],
+    glycol:["乙二醇","HOCH₂CH₂OH",{a:[["O",0,0],["C",1,0],["C",2,0],["O",3,0]],b:[[0,1,1],[1,2,1],[2,3,1]]},[[0,3],"两个羟基"]],
+    glycerol:["丙三醇（甘油）","HOCH₂CH(OH)CH₂OH",{a:[["C",0,0],["C",1,0],["C",2,0],["O",0,-1],["O",1,-1],["O",2,-1]],b:[[0,1,1],[1,2,1],[0,3,1],[1,4,1],[2,5,1]]},[[3,4,5],"三个羟基"]],
+    formaldehyde:["甲醛","HCHO",{a:[["C",0,0,[135,225]],["O",1,0]],b:[[0,1,2]]},[[0,1],"醛基（—CHO）"]],
+    acetaldehyde:["乙醛","CH₃CHO",{a:[["C",0,0],["C",1,0,[0]],["O",1,1]],b:[[0,1,1],[1,2,2]]},[[1,2],"醛基（—CHO）"]],
+    acetone:["丙酮","CH₃COCH₃",{a:[["C",0,0],["C",1,0],["C",2,0],["O",1,1]],b:[[0,1,1],[1,2,1],[1,3,2]]},[[1,3],"酮羰基（C=O）"]],
+    acetic:["乙酸","CH₃COOH",{a:[["C",0,0],["C",1,0],["O",1,1],["O",2,0]],b:[[0,1,1],[1,2,2],[1,3,1]]},[[1,2,3],"羧基（—COOH）"]],
+    ester:["乙酸乙酯","CH₃COOCH₂CH₃",{a:[["C",0,0],["C",1,0],["O",1,1],["O",2,0],["C",3,0],["C",4,0]],b:[[0,1,1],[1,2,2],[1,3,1],[3,4,1],[4,5,1]]},[[1,2,3],"酯基（—COO—）"]],
+    chloromethane:["一氯甲烷","CH₃Cl",{a:[["C",0,0],["Cl",1,0]],b:[[0,1,1]]},[[0,1],"碳卤键（C—Cl）"]],
+    bromoethane:["溴乙烷","CH₃CH₂Br",{a:[["C",0,0],["C",1,0],["Br",2,0]],b:[[0,1,1],[1,2,1]]},[[1,2],"碳卤键（C—Br）"]],
+    glycine:["甘氨酸","H₂NCH₂COOH",{a:[["N",0,0,[135,225]],["C",1,0],["C",2,0],["O",2,1],["O",3,0]],b:[[0,1,1],[1,2,1],[2,3,2],[2,4,1]]},[[0,2,3,4],"氨基（—NH₂）和羧基（—COOH）"]],
+  };
+  const MOLFAM={alkane:["methane","ethane","propane","butane","isobutane","pentane","isopentane","neopentane"],
+    unsat:["ethylene","propylene","acetylene","butadiene","cis2butene","trans2butene"],
+    aromatic:["benzene","toluene","phenol","bromobenzene","nitrobenzene"],
+    oxygen:["methanol","ethanol","glycol","glycerol","phenol","formaldehyde","acetaldehyde","acetone","acetic","ester"],
+    halide:["chloromethane","bromoethane","bromobenzene"], amino:["glycine","acetic","ethanol"]};
+  const molFamily=()=>spec.family||Object.keys(MOLFAM).find(f=>MOLFAM[f].includes(spec.molecule||"ethanol"));
+  const VAL={C:4,O:2,N:3,Cl:1,Br:1};
+  const SUBD="₀₁₂₃₄₅₆₇₈₉";
+  const subs=n=>n===1?"":String(n).split("").map(d=>SUBD[d]).join("");
+  function organic(w,h) {
+    const key=MOLFAM[molFamily()][state.m], [name,cond,mol,grp]=MOL[key], ball=state.view===1;
+    const A=mol.a.map(a=>({el:a[0],x:a[1],y:a[2],hd:a[3]})), bonds=mol.b, Hs=[];
+    // 自动补氢：先用指定的方向，没指定就选没被键占用的上下左右，离已有的键越远越先用
+    A.forEach((a,i)=>{
+      const nb=bonds.filter(b=>b[0]===i||b[1]===i), used=nb.reduce((s,b)=>s+b[2],0), need=(VAL[a.el]||0)-used;
+      if (need<=0) return;
+      const dirs=nb.map(b=>{ const o=A[b[0]===i?b[1]:b[0]]; const d=Math.hypot(o.x-a.x,o.y-a.y); return [(o.x-a.x)/d,(o.y-a.y)/d]; });
+      let angs;
+      if (a.hd) angs=a.hd.map(d=>d*Math.PI/180);
+      else {
+        const sx=-dirs.reduce((s,d)=>s+d[0],0), sy=-dirs.reduce((s,d)=>s+d[1],0);
+        angs=[Math.PI/2,-Math.PI/2,Math.PI,0].filter(t=>!dirs.some(d=>Math.cos(t)*d[0]+Math.sin(t)*d[1]>.7))
+          .sort((p,q)=>(Math.cos(q)*sx+Math.sin(q)*sy)-(Math.cos(p)*sx+Math.sin(p)*sy));
+      }
+      angs.slice(0,need).forEach(t=>Hs.push({x:a.x+.7*Math.cos(t),y:a.y+.7*Math.sin(t),of:i}));
+    });
+    const all=A.concat(Hs), xs=all.map(p=>p.x), ys=all.map(p=>p.y);
+    const x0=Math.min(...xs), x1=Math.max(...xs), y0=Math.min(...ys), y1=Math.max(...ys);
+    const u=Math.min((w-50)/Math.max(x1-x0,1),(h-50)/Math.max(y1-y0,1),ball?84:92);
+    const ox=w/2-(x0+x1)/2*u, oy=h/2+(y0+y1)/2*u, P=p=>[ox+p.x*u,oy-p.y*u];
+    const COL={C:"#3d4349",O:"#d64a3b",N:"#3c66c4",Cl:"#3aa04a",Br:"#9b5a2e",H:"#ffffff"};
+    const grpAt=new Set(grp?grp[0]:[]);
+    // 官能团底色
+    if (grp) grp[0].forEach(i=>{ const [x,y]=P(A[i]); dot(x,y,ball?24:20,"#fde58a"); Hs.filter(q=>q.of===i&&A[i].el!=="C").forEach(q=>{ const [hx,hy]=P(q); dot(hx,hy,ball?18:16,"#fde58a"); }); });
+    const rad=p=>ball?(p.el==="H"||!p.el?9:p.el.length>2?17:14):(p.el&&p.el.length>2?16:10);
+    const bondLine=(p,q,order,rp,rq)=>{
+      const [x1,y1]=P(p),[x2,y2]=P(q), d=Math.hypot(x2-x1,y2-y1), ux=(x2-x1)/d, uy=(y2-y1)/d;
+      const ax=x1+ux*rp, ay=y1+uy*rp, bx=x2-ux*rq, by=y2-uy*rq, nx=-uy, ny=ux, col=ball?"#8a96a3":ink, wd=ball?4:2;
+      const offs=order===1?[0]:order===2?[-3.5,3.5]:[-5,0,5];
+      offs.forEach(o=>line(ax+nx*o,ay+ny*o,bx+nx*o,by+ny*o,col,order>1&&ball?3:wd));
+    };
+    bonds.forEach(([i,j,o])=>bondLine(A[i],A[j],o,ball?0:rad(A[i]),ball?0:rad(A[j])));
+    Hs.forEach(q=>bondLine(A[q.of],q,1,ball?0:rad(A[q.of]),ball?0:8));
+    const atom=(p,el)=>{
+      const [x,y]=P(p);
+      if (ball) { dot(x,y,rad({el}),COL[el]||"#7d6a9a","#33404d",1.5); if (el.length>2||el==="Cl"||el==="Br") label(x,y+4,el,11,"middle","#fff"); }
+      else label(x,y+6,el,el.length>2?16:18,"middle",["O","N","Cl","Br","NO₂"].includes(el)?"#b03a2e":ink);
+    };
+    A.forEach(a=>atom(a,a.el)); Hs.forEach(q=>atom(q,"H"));
+    // 分子式
+    const cnt={C:0,H:Hs.length,O:0,N:0,Cl:0,Br:0};
+    A.forEach(a=>{ if (a.el in cnt) cnt[a.el]++; else if (a.el==="CH₃") { cnt.C++; cnt.H+=3; } else if (a.el==="NO₂") { cnt.N++; cnt.O+=2; } });
+    const formula=["C","H","Br","Cl","N","O"].filter(k=>cnt[k]).map(k=>k+subs(cnt[k])).join("");
+    const same=Object.keys(MOL).filter(k=>k!==key&&MOLFAM[molFamily()].includes(k)&&MOL[k][2]&&molFormula(k)===formula).map(k=>MOL[k][0]);
+    const note=[grp?"官能团："+grp[1]+"（黄色底）":"烷烃：碳原子之间都以单键结合，碳的其余价键都和氢原子结合，通式 CₙH₂ₙ₊₂"];
+    if (same.length) note.push("和"+same.join("、")+"分子式相同、结构不同，互为同分异构体");
+    if (/2butene/.test(key)) note.push("两个甲基在双键同侧是顺式，在两侧是反式；双键不能自由旋转，所以它们是两种物质（顺反异构）");
+    note.push("每个碳原子总是形成 4 个共价键");
+    result([name,"分子式 "+formula,"结构简式 "+cond],note.join("。"));
+    return null;
+  }
+  function molFormula(key) {
+    const mol=MOL[key][2], cnt={C:0,H:0,O:0,N:0,Cl:0,Br:0};
+    mol.a.forEach((a,i)=>{
+      if (a[0] in VAL) { cnt[a[0]]++; const used=mol.b.filter(b=>b[0]===i||b[1]===i).reduce((s,b)=>s+b[2],0); cnt.H+=Math.max(0,VAL[a[0]]-used); }
+      else if (a[0]==="CH₃") { cnt.C++; cnt.H+=3; } else if (a[0]==="NO₂") { cnt.N++; cnt.O+=2; }
+    });
+    return ["C","H","Br","Cl","N","O"].filter(k=>cnt[k]).map(k=>k+subs(cnt[k])).join("");
+  }
+
   // ---------- 杠杆：两边挂钩码，看 钩码数 × 格数 谁大，杠杆往哪边沉 ----------
   const LEVER = {lw:["left","weight","左边钩码"],la:["left","arm","左边力臂（格）"],rw:["right","weight","右边钩码"],ra:["right","arm","右边力臂（格）"]};
   const leverVal = k => k in state ? state[k] : spec[LEVER[k][0]][LEVER[k][1]];
@@ -2459,7 +2701,7 @@
 
   // 其余演示通过图形或滑块改变一个或多个参数。
   const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever,
-    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field}[spec.type];
+    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field,genetics,ph,solution,organic}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -2543,6 +2785,30 @@
       if (mode==="diffuse") control("open","隔板",0,1,0,i=>i?"抽掉了":"插着");
       if (mode==="gas") param("V",1,4,spec.volume||4,.5);
       control("T","温度",mode==="state"?-40:0,mode==="state"?140:mode==="gas"?200:100,spec.temp ?? (mode==="state"?20:20),n=>fmt(n)+" ℃",mode==="state"?5:10);
+      break;
+    }
+    case "genetics": {
+      const mode=spec.mode||"one", asc=x=>x.replace(/XB/g,XB).replace(/Xb/g,Xb);
+      const G=mode==="one"?GENO1(TRAIT[spec.trait||"height"][0]):mode==="two"?GENO2:GENOM, G2=mode==="sex"?GENOF:G;
+      const d1=mode==="two"?"YyRr":G[1], d2=mode==="sex"?GENOF[0]:d1;
+      control("p1",mode==="sex"?"母亲":"亲本 1",0,G.length-1,G.indexOf(asc(spec.p1||d1)),i=>G[i]);
+      control("p2",mode==="sex"?"父亲":"亲本 2",0,G2.length-1,G2.indexOf(asc(spec.p2||d2)),i=>G2[i]);
+      break;
+    }
+    case "ph":
+      if ((spec.mode||"scale")==="scale") {
+        control("ph","pH",0,14,spec.ph ?? 7);
+        control("ind","指示剂",0,2,{litmus:0,phenol:1,paper:2}[spec.indicator||"litmus"],i=>["紫色石蕊","无色酚酞","pH 试纸"][i]);
+      } else control("V","加入 NaOH 溶液",0,40,spec.volume ?? 0,n=>n+" mL");
+      break;
+    case "solution":
+      if (spec.mode==="dilute") control("add","加水",0,150,0,n=>n+" g",10);
+      else { control("m",SOLUTE[spec.solute||"nacl"][0],0,60,spec.mass ?? 10,n=>n+" g"); control("water","水",50,200,spec.water ?? 100,n=>n+" g",10); }
+      break;
+    case "organic": {
+      const fam=MOLFAM[molFamily()];
+      control("m","换一个",0,fam.length-1,Math.max(0,fam.indexOf(spec.molecule||"ethanol")),i=>MOL[fam[i]][0]);
+      control("view","显示",0,1,spec.view==="ball"?1:0,i=>i?"球棍模型":"结构式");
       break;
     }
     case "wave": {

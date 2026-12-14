@@ -87,6 +87,10 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 | `wave` | `mode` 为 `sound`（默认：示波器上的声波，可选 `amplitude` 1–5 格、`frequency` 100–1000 Hz，`compare` 画一条对照虚线）、`rope`（绳上的横波，`amplitude` 1–4 cm、`wavelength` 5–40 cm）或 `spring`（弹簧振子和位移—时间图像，`amplitude` 1–5 cm） | 改振幅和频率看音调、响度；绳上的波在动，红点只上下振动不随波走，v = λf；振子来回振动，图像跟着画出正弦曲线 |
 | `magnet` | `mode` 为 `bar`（默认：条形磁体）、`solenoid`（通电螺线管）、`wire`（通电直导线）或 `induction`（磁铁插进线圈）；`lines: false` 一开始不显示磁感线 | 满画板小磁针都指着磁场方向，拖黄点挪那根大的；开关调转磁体或电流方向、显示磁感线；电磁感应时拖磁铁进出线圈，看电流表指针往哪偏 |
 | `field` | 可选 `q1`、`q2`：两个点电荷的电荷量，−3 到 3（默认 +2 和 −2） | 画出电场线，拖黄点挪电荷和试探电荷，看受力方向、同种电荷排斥异种吸引 |
+| `genetics` | `mode` 为 `one`（默认：一对相对性状，`trait` 选 `height` 高茎/矮茎、`color` 黄色/绿色、`shape` 圆粒/皱粒、`eyelid` 双眼皮/单眼皮）、`two`（两对相对性状，YyRr 这类）或 `sex`（红绿色盲，伴 X 隐性）；`p1`、`p2` 是两个亲本的基因型，如 `"Dd"`、`"YyRr"`、`"XBXb"`、`"XBY"` | 棋盘法：两边是配子，格子里是子代的基因型和表型，同一种表型同一个颜色；下面写出基因型比和表型比 |
+| `ph` | `mode` 为 `scale`（默认：`ph` 0–14，`indicator` 为 `litmus` 紫色石蕊、`phenol` 无色酚酞、`paper` pH 试纸）或 `titration`（20 mL 盐酸里滴 NaOH 溶液，`volume` 0–40 mL） | pH 色带、生活里常见物质的 pH、指示剂颜色；滴定时画出 pH 曲线，拖曲线上的黄点加 NaOH，看突跃和酚酞变色 |
+| `solution` | `mode` 为 `dissolve`（默认：`solute` 为 `nacl`、`kno3` 或 `sugar`，`mass` 溶质 0–60 g，`water` 水 50–200 g，每格 10）或 `dilute`（50 g 20% 氯化钠溶液加水稀释） | 烧杯里溶质颗粒均匀分布，超过 20 ℃ 的溶解度就堆在杯底；算出溶质质量分数，说是不是饱和溶液 |
+| `organic` | `molecule`：`methane`、`ethane`、`propane`、`butane`、`isobutane`、`pentane`、`isopentane`、`neopentane`、`ethylene`、`propylene`、`acetylene`、`butadiene`、`cis2butene`、`trans2butene`、`benzene`、`toluene`、`phenol`、`bromobenzene`、`nitrobenzene`、`methanol`、`ethanol`、`glycol`、`glycerol`、`formaldehyde`、`acetaldehyde`、`acetone`、`acetic`、`ester`、`chloromethane`、`bromoethane`、`glycine`；可选 `family`（`alkane`、`unsat`、`aromatic`、`oxygen`、`halide`、`amino`）、`view: "ball"` | 结构式或球棍模型，氢原子自动补齐，官能团涂黄；滑块在同一类分子里换，算出分子式，同分异构体会点出来 |
 | `concept` | 只写 `node`、`title`，卡片由图谱自动填。可选 `with`：最多 4 个同一学科的知识点编号，排在最前面做「对比」 | 知识关系图：中间是这一关，下面是它属于什么、同类、包括什么、组成部分、相关、先学后学（都没有时用同一节的知识点）。点卡片看定义、公式、例子和它与这一关的关系。**每一关都有这张图**：`kg.py node` 没有别的现成画板时就给它 |
 
 `kg.py node` 给的现成画板里，消化、血液循环、尿的形成、有丝分裂、减数分裂、基因表达、制取氧气、过滤、电解水这类过程已经按教材写好了逐步标注图；溶解度、种群增长、酶和温度、光照强度这类规律写好了数据图（内容见 `scripts/demo_presets.py`），可以直接用，也可以按要讲的内容改。
@@ -322,6 +326,30 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 
 ```json
 {"node":"physics_8a_rjb_cpt23","type":"magnet","title":"电磁感应","mode":"induction"}
+```
+
+**高中生物 · 分离定律**。在左侧问“F1 高茎自交，F2 里矮茎占几分之几？为什么矮茎又出现了？”
+
+```json
+{"node":"biology_bx2_rjb_cpt1","type":"genetics","title":"一对相对性状的杂交","p1":"Dd","p2":"Dd"}
+```
+
+**九年级化学 · 溶液的酸碱度**。在左侧问“把 pH 调到 10，紫色石蕊变成什么颜色？这是酸性还是碱性？”
+
+```json
+{"node":"chemistry_9a_rjb_cpt3","type":"ph","title":"溶液的酸碱度","ph":3,"indicator":"litmus"}
+```
+
+**九年级化学 · 溶质的质量分数**。在左侧问“100 g 水里最多能溶多少克氯化钠？再加氯化钠，质量分数还会变大吗？”
+
+```json
+{"node":"chemistry_9a_rjb_cpt3","type":"solution","title":"饱和溶液","mass":30,"water":100}
+```
+
+**高中化学 · 乙醇**。在左侧问“乙醇和甲醚分子式一样吗？乙醇的官能团是哪一部分？”
+
+```json
+{"node":"chemistry_9a_rjb_cpt3","type":"organic","title":"乙醇的结构","molecule":"ethanol"}
 ```
 
 **高中物理 · 库仑定律**。在左侧问“把电荷 2 改成正电荷，两个电荷之间的电场线会变成什么样？”

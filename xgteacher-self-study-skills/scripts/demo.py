@@ -54,7 +54,26 @@ FIELDS = {
     "wave": {"mode", "amplitude", "frequency", "wavelength", "compare"},
     "magnet": {"mode", "lines"},
     "field": {"q1", "q2"},
+    "genetics": {"mode", "trait", "p1", "p2"},
+    "ph": {"mode", "ph", "indicator", "volume"},
+    "solution": {"mode", "solute", "mass", "water"},
+    "organic": {"molecule", "family", "view"},
 }
+TRAITS = {"height": "D", "color": "Y", "shape": "R", "eyelid": "A"}
+MOLECULES = {"alkane": ("methane", "ethane", "propane", "butane", "isobutane", "pentane", "isopentane", "neopentane"),
+             "unsat": ("ethylene", "propylene", "acetylene", "butadiene", "cis2butene", "trans2butene"),
+             "aromatic": ("benzene", "toluene", "phenol", "bromobenzene", "nitrobenzene"),
+             "oxygen": ("methanol", "ethanol", "glycol", "glycerol", "phenol", "formaldehyde", "acetaldehyde", "acetone", "acetic", "ester"),
+             "halide": ("chloromethane", "bromoethane", "bromobenzene"), "amino": ("glycine", "acetic", "ethanol")}
+# 知识点名字里的关键词 → 先画哪个分子（先对上的先用）
+MOLECULE_WORDS = [("甘氨酸|氨基酸|氨基", "glycine"), ("新戊烷", "neopentane"), ("异戊烷", "isopentane"), ("戊烷|同分异构", "pentane"),
+                  ("异丁烷", "isobutane"), ("丁烷", "butane"), ("丙烷|烷基|甲基|乙基|丙基", "propane"), ("乙烷", "ethane"),
+                  ("甲烷|烷烃|饱和烃|取代反应", "methane"), ("顺式|顺反", "cis2butene"), ("反式", "trans2butene"), ("丁二烯|二烯", "butadiene"),
+                  ("丙烯", "propylene"), ("炔", "acetylene"), ("乙烯|烯|双键|加成|聚合", "ethylene"), ("甲苯", "toluene"),
+                  ("硝基", "nitrobenzene"), ("溴苯", "bromobenzene"), ("酚", "phenol"), ("苯|芳香", "benzene"), ("乙二醇", "glycol"),
+                  ("丙三醇|甘油", "glycerol"), ("甲醇", "methanol"), ("甲醛", "formaldehyde"), ("醛|银镜", "acetaldehyde"),
+                  ("酮|羰基", "acetone"), ("酯|酯化", "ester"), ("乙酸|醋酸|羧", "acetic"), ("溴乙烷|卤代|卤素原子|消去", "bromoethane"),
+                  ("氯甲烷", "chloromethane"), ("乙醇|醇|羟基", "ethanol")]
 REACTIONS = ("h2o", "co2", "co", "p2o5", "mgo", "fe3o4", "ch4", "c2h5oh", "h2o2", "kclo3", "kmno4", "electrolysis",
              "caco3", "fe2o3", "fecuso4", "neutral", "nah2o", "cl2naoh", "nh3")
 # 知识点名字里的关键词 → 用哪个反应来配平（先对上的先用）
@@ -380,6 +399,46 @@ def validate(spec):
         for key in ("q1", "q2"):
             if key in spec:
                 integer(key, -3, 3)
+    elif kind == "genetics":
+        option("mode", ("one", "two", "sex"))
+        option("trait", tuple(TRAITS))
+        mode = spec.get("mode", "one")
+        if "trait" in spec and mode != "one":
+            raise ValueError("trait 只用在 mode: one（一对相对性状）")
+        g = TRAITS[spec.get("trait", "height")]
+        allowed = {"one": ([g + g, g + g.lower(), g.lower() * 2],) * 2,
+                   "two": (["YYRR", "YYRr", "YYrr", "YyRR", "YyRr", "Yyrr", "yyRR", "yyRr", "yyrr"],) * 2,
+                   "sex": (["XBXB", "XBXb", "XbXb"], ["XBY", "XbY"])}[mode]
+        for key, ok in zip(("p1", "p2"), allowed):
+            if key in spec and spec[key] not in ok:
+                raise ValueError(f"{key} 可用 " + " / ".join(ok))
+    elif kind == "ph":
+        option("mode", ("scale", "titration"))
+        option("indicator", ("litmus", "phenol", "paper"))
+        if "ph" in spec:
+            integer("ph", 0, 14)
+        if "volume" in spec:
+            integer("volume", 0, 40)
+        if spec.get("mode", "scale") == "scale" and "volume" in spec or spec.get("mode") == "titration" and {"ph", "indicator"} & set(spec):
+            raise ValueError("ph、indicator 用在 mode: scale；volume 用在 mode: titration")
+    elif kind == "solution":
+        option("mode", ("dissolve", "dilute"))
+        option("solute", ("nacl", "kno3", "sugar"))
+        if "mass" in spec:
+            integer("mass", 0, 60)
+        if "water" in spec:
+            integer("water", 50, 200)
+            if spec["water"] % 10:
+                raise ValueError("water（水的质量，g）每格 10")
+        if spec.get("mode") == "dilute" and {"mass", "water", "solute"} & set(spec):
+            raise ValueError("mode: dilute 固定是 50 g 20% 的氯化钠溶液，不写 mass、water、solute")
+    elif kind == "organic":
+        option("family", tuple(MOLECULES))
+        names = sorted({m for ms in MOLECULES.values() for m in ms})
+        option("molecule", tuple(names))
+        if "family" in spec and spec.get("molecule", MOLECULES[spec["family"]][0]) not in MOLECULES[spec["family"]]:
+            raise ValueError("molecule 要在 family 这一组里")
+        option("view", ("formula", "ball"))
     elif kind == "energy":
         if type(spec.get("height", 2)) is not int or spec.get("height", 2) not in (1, 2, 3):
             raise ValueError("height（释放高度，米）写 1、2 或 3")
@@ -509,6 +568,16 @@ SUGGEST = [
     ("physics", (), r"分子|扩散|热运动|内能|物态的微观|固态|液态|气态|布朗运动", "particles", "改温度，看分子怎么运动、间距怎么变"),
     ("physics", (), r"气体的压强|气体压强|理想气体|查理定律|盖-吕萨克|等容|等压|气体实验定律", "particles", "推活塞、改温度，看分子撞器壁的快慢和压强",
      {"mode": "gas"}),
+    ("biology", ("biology_8", "biology_bx2"), r"遗传|基因型|表型|表现型|显性|隐性|相对性状|杂交|自交|测交|分离定律|自由组合|孟德尔|伴性|伴X|色盲|血友病|纯合|杂合|等位基因|性状分离|配子|F1|F2|子一代|子二代",
+     "genetics", "改亲本的基因型，看子代基因型和表型的比例"),
+    ("chemistry", (), r"滴定", "ph", "滴加 NaOH 溶液，看 pH 曲线和酚酞变色"),
+    ("chemistry", (), r"有机|烷|烯|炔|苯|芳香|醇|酚|醛|酮|羧|酯|卤代|官能团|结构式|结构简式|同分异构|甲基|乙基|羟基|羰基|氨基酸|取代反应|加成反应|消去反应",
+     "organic", "换分子、换球棍模型，看结构和官能团"),
+    ("chemistry", (), r"酸碱性|酸碱度|pH|指示剂|石蕊|酚酞|中和|酸性|碱性|酸雨|常见的酸|常见的碱|酸$|碱$|盐酸|硫酸|氢氧化钠|氢氧化钙", "ph",
+     "改 pH、换指示剂，看颜色和酸碱性"),
+    ("chemistry", (), r"溶液|溶质|溶剂|质量分数|饱和|稀释|浓溶液|稀溶液|溶解性|溶解|配制|乳化|乳浊液|悬浊液", "solution",
+     "改溶质和水的质量，看质量分数和饱和"),
+    ("biology", (), r"酸雨|pH", "ph", "改 pH，看酸碱性"),
     ("math", (), r"函数", "function", "改一个参数看图像怎么变"),
     ("math", (), r"分数|分母|分子|几分之", "fraction", "在纸带或圆饼上涂一涂"),
     ("math", (), r"数轴|相反数|绝对值|负数|有理数", "numberline", "在数轴上走一走"),
@@ -531,7 +600,8 @@ LABELS = {"fraction": "分数", "array": "点阵", "numberline": "数轴", "moti
           "buoyancy": "浮力", "pulley": "滑轮", "optics": "光的反射和折射", "lens": "凸透镜成像",
           "ohm": "欧姆定律", "energy": "动能和势能", "concept": "知识关系图", "cell": "细胞结构",
           "particles": "分子运动", "atom": "原子结构", "reaction": "化学方程式配平",
-          "wave": "波和振动", "magnet": "磁场", "field": "电场"}
+          "wave": "波和振动", "magnet": "磁场", "field": "电场",
+          "genetics": "遗传图解", "ph": "酸碱度", "solution": "溶液的浓度", "organic": "有机物结构"}
 # 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
 EXAMPLES = {
     "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
@@ -565,6 +635,10 @@ EXAMPLES = {
     "wave": {"type": "wave", "title": "声音的波形", "mode": "sound"},
     "magnet": {"type": "magnet", "title": "条形磁体的磁场", "mode": "bar"},
     "field": {"type": "field", "title": "两个点电荷的电场", "q1": 2, "q2": -2},
+    "genetics": {"type": "genetics", "title": "一对相对性状的杂交", "p1": "Dd", "p2": "Dd"},
+    "ph": {"type": "ph", "title": "溶液的酸碱度", "ph": 7},
+    "solution": {"type": "solution", "title": "溶质的质量分数", "mass": 10, "water": 100},
+    "organic": {"type": "organic", "title": "乙醇的结构", "molecule": "ethanol"},
 }
 
 
@@ -662,6 +736,21 @@ def suggest(graph, node):
                 elif kind == "reaction":
                     word = next((r for w, r in REACTION_WORDS if re.search(w, n.get("name", ""))), "h2o")
                     example["reaction"] = word
+                elif kind == "organic":
+                    example["molecule"] = next((m for w, m in MOLECULE_WORDS if re.search(w, n.get("name", ""))), "methane")
+                    example["title"] = n.get("name", "")[:20] or example["title"]
+                elif kind == "genetics":
+                    name = n.get("name", "")
+                    if re.search(r"伴性|伴X|色盲|血友病|性染色体", name):
+                        example = {"type": "genetics", "title": "红绿色盲的遗传", "mode": "sex", "p1": "XBXb", "p2": "XBY"}
+                    elif re.search(r"两对|自由组合|9\s*[:：]\s*3|非等位|重组", name) or "ch1_s2" in n.get("section", ""):
+                        example = {"type": "genetics", "title": "两对相对性状的杂交", "mode": "two", "p1": "YyRr", "p2": "YyRr"}
+                    elif re.search(r"测交", name):
+                        example["p2"] = "dd"
+                elif kind == "ph" and re.search(r"滴定|中和", n.get("name", "")):
+                    example = {"type": "ph", "title": "酸碱中和滴定", "mode": "titration", "volume": 10}
+                elif kind == "solution" and re.search(r"稀释", n.get("name", "")):
+                    example = {"type": "solution", "title": "溶液的稀释", "mode": "dilute"}
                 elif kind == "particles" and "扩散" in n.get("name", ""):
                     example.update(mode="diffuse", title="扩散")
                 elif kind == "atom":
@@ -736,6 +825,10 @@ ACTIONS = {
     "wave": "用下面的滑块改振幅、频率（或波长、周期），看波形怎么变",
     "magnet": "拖黄点挪小磁针，看各处磁场的方向；下面的开关调转磁体或电流方向、显示磁感线",
     "field": "拖黄点挪电荷和试探电荷，下面的滑块改电荷的正负和大小，看电场线和受力",
+    "genetics": "用下面的滑块改两个亲本的基因型，看棋盘里子代的基因型和表型比例",
+    "ph": "用下面的滑块改 pH 和指示剂（或滴加的 NaOH 溶液），看颜色和酸碱性",
+    "solution": "用下面的滑块改溶质和水的质量，看溶质质量分数，加多了会溶不了",
+    "organic": "用下面的滑块换分子、换成球棍模型，看分子式、结构简式和官能团",
 }
 
 

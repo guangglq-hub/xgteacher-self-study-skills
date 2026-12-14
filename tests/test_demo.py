@@ -400,6 +400,20 @@ class Demo(unittest.TestCase):
                          dict(type="field", q1=4), dict(type="magnet", lines="yes")):
             with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
                 demo.validate(dict({"node": "physics_8a_rjb_cpt23", "title": "试一试"}, **bad_spec))
+        # 遗传图解、酸碱度、溶液、有机物结构
+        for subject, name, kind, field, want in (("biology", "性状分离", "genetics", "p1", "Dd"), ("biology", "红绿色盲（X连锁隐性遗传病）", "genetics", "mode", "sex"),
+                                                 ("chemistry", "中和滴定", "ph", "mode", "titration"), ("chemistry", "溶液稀释时溶质质量不变", "solution", "mode", "dilute"),
+                                                 ("chemistry", "苯酚", "organic", "molecule", "phenol"), ("chemistry", "新戊烷", "organic", "molecule", "neopentane")):
+            g = demo.graph(subject)
+            node = next(i for i, n in g.nodes.items() if n["name"] == name and n["kind"] in ("concept", "skill"))
+            spec = next(x["spec"] for x in demo.suggest(g, node) if x["type"] == kind)
+            self.assertEqual(spec.get(field), want, name)
+        for bad_spec in (dict(type="genetics", p1="DD", trait="color"), dict(type="genetics", mode="two", trait="height"),
+                         dict(type="genetics", mode="sex", p2="XBXb"), dict(type="ph", ph=15), dict(type="ph", mode="titration", ph=3),
+                         dict(type="solution", water=55), dict(type="solution", mode="dilute", mass=10),
+                         dict(type="organic", molecule="dna"), dict(type="organic", family="alkane", molecule="ethanol")):
+            with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
+                demo.validate(dict({"node": "chemistry_9a_rjb_cpt3", "title": "试一试"}, **bad_spec))
         # 过程类现成的逐步标注图、规律类现成的数据图
         for node, kind, title in (("biology_bx1_rjb_cpt212", "steps", "有丝分裂"), ("chemistry_9a_rjb_cpt3", "concept", None)):
             got = [s["spec"] for s in demo.suggest(demo.graph(X.subject_of(node)), node) if s["spec"]]
