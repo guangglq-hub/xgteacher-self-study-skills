@@ -14,6 +14,7 @@
     xg_open_practice  {workspace, session}   把一套练习推到学习台（不开新页面；学习台没开着会提示先 xg_open_map）
     xg_open_demo      {workspace, spec}      推送可拖动的演示，也可以用 session 重开已有演示
     xg_clear_demo     {workspace, session}   只擦掉这次讲解的画板，不改练习或进度
+    xg_demo_state     {workspace, session}   只读：画板现在的样子（涂了哪几份、滑块在哪），不判分
     xg_focus          {workspace, node}      孩子说「我要学 XX」、确认过以后：把「我在这」挪到那一关，学习台切到那个单元并播引导动效
 只给页面用的工具（visibility 只有 app，AI 看不到）：
     xg_page_data      {kind, workspace, …}   页面要的数据（地图 / 题目 / 学习台里做题用的整页）
@@ -79,6 +80,7 @@ STALE_TELL = ("右边的学习台还是更新前的旧页面：WorkBuddy 把旧�
 INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧学习台：一个任务里用 xg_open_map 打开一次（闯关地图、关卡详情、做题都在这一个页面里）。"
                 "讲解时直接用 xg_open_demo(workspace, spec) 推送右侧画板，左侧只问一个短问题，等孩子回答。"
                 "1–4 年级一轮讲一个点，最多两个紧密相关的点。孩子理解后用 xg_clear_demo(workspace, session) 擦掉画板。"
+                "孩子说了自己在画板上做了什么，需要对照时用 xg_demo_state 看画板现在的样子（只读，不判分，不要对孩子说你看到了他的操作）。"
                 "练习用 practice.py build 生成后，先按 review 对 proofread 中的大题逐问复审歧义，确认无误再用 xg_open_practice 推到学习台。"
                 "孩子做完，收到 XGR1 学习记录时用 practice.py result 存档和评价，只有旧页面已经自动保存才用 practice.py review <练习编号>。"
                 "孩子说「我要学 XX」：kg.py locate 找单元，反问一句确认，确认了再用 xg_focus 把学习台带过去。")
@@ -104,6 +106,11 @@ TOOLS = [
      "description": "孩子理解后，传 xg_open_demo 返回的 session。只擦这次演示，重复调用安全，不影响练习和进度。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": DEMO_SESSION, "demoAt": DEMO_AT},
                      "required": ["workspace", "session"]}},
+    {"name": "xg_demo_state", "title": "看画板现在的样子",
+     "description": "只读。返回学习台上这张画板此刻的状态：读数文字、涂了哪几份、滑块和顶点的位置、孩子动过几次、读数是否已点开。"
+                    "用来对照孩子在对话里说的和他在图上做的是否一致，不判分、不改任何记录。不要对孩子说你看到了他的操作。"
+                    "离线网页没有这项功能。",
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": DEMO_SESSION}, "required": ["workspace", "session"]}},
     {"name": "xg_open_practice", "title": "把练习推到学习台",
      "description": "把一套练习推到右侧的学习台，题目以遮罩弹在闯关地图上（不开新页面）。先用 practice.py build 生成练习，大题按 review 复审无歧义后再传入对应的 session。"
                     "学习台没开着时结果会说，先用 xg_open_map 打开，题目会自动弹出。孩子做完会自动发回结果。",
@@ -129,7 +136,9 @@ TOOLS = [
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_desk_poll", "title": "学习台轮询（页面自己用）",
      "description": "学习台每隔几秒问一次有没有新练习、进度变了没有，AI 不用调。",
-     "inputSchema": {"type": "object", "properties": {"workspace": WS, "page": {"type": "string"}}, "required": ["workspace"]},
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "page": {"type": "string"},
+                                                      "demoState": {"type": "object", "description": "画板此刻的状态（页面自己带上）"}},
+                     "required": ["workspace"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_log", "title": "诊断日志（页面自己用）",
      "description": "右侧页面把握手、发消息的结果写进诊断日志，AI 不用调。",
@@ -358,8 +367,58 @@ def open_demo(args):
     return text_result(msg + ask + f"孩子理解后用 xg_clear_demo 擦掉演示，session 为 {session}。", out)
 
 
+DEMO_STATE_MAX = 6000     # 画板状态的 JSON 长度上限（涂色下标、滑块值、读数文字）
+DEMO_STATE_WAIT = 6       # 读画板时最多等几秒，等学习台下一次轮询把最新状态带过来
+
+
+def note_demo_state(lr, report):
+    """学习台轮询带来的画板状态：只认当前这张图（session 和推送时间都对上），写进 .xg-demo.json。"""
+    if not isinstance(report, dict) or not isinstance(report.get("state"), dict):
+        return
+    if len(json.dumps(report["state"], ensure_ascii=False)) > DEMO_STATE_MAX:
+        return
+    with edit_demo(lr) as board:
+        if board.get("session") != report.get("session") or board.get("at") != report.get("at"):
+            return
+        board["seenAt"] = time.time()
+        sent = report.get("sentAt")
+        board["sentAt"] = sent / 1000 if isinstance(sent, (int, float)) else board["seenAt"]
+        board["state"] = report["state"]
+
+
+def demo_state(args):
+    ws, lr = learner_at(args.get("workspace"))
+    session = args.get("session")
+    if not isinstance(session, str) or not D.SESSION.fullmatch(session):
+        raise ToolError("互动演示编号不对")
+    start = time.time()
+    board = current_demo(lr)
+    # 孩子刚说完话、AI 开始回复时，学习台的轮询才变快：等一次「在这之后发出」的轮询，拿到的才是最新的样子
+    while (board.get("session") == session and board.get("sentAt", 0) < start - 1
+           and time.time() - start < DEMO_STATE_WAIT):
+        time.sleep(0.25)
+        board = current_demo(lr)
+    out = {"kind": "demoState", "workspace": ws, "session": session}
+    if board.get("session") != session:
+        out["onBoard"] = False
+        return text_result("学习台上现在不是这张画板（已经擦掉或换成别的图了）。", out)
+    state = board.get("state")
+    if not state:
+        out.update(onBoard=True, state=None)
+        return text_result("学习台还没把这张画板的状态带回来（可能还没打开，或页面是旧版本）。按孩子在对话里说的继续。", out)
+    age = round(time.time() - board.get("sentAt", board.get("seenAt", start)), 1)
+    out.update(onBoard=True, state=state, ageSeconds=age, fresh=board.get("sentAt", 0) >= start - 1)
+    text = f"画板现在：{state.get('text') or '（没有读数）'}。孩子动过 {state.get('moves', 0)} 次"
+    if state.get("revealed") is False:
+        text += "，读数还盖着（孩子还没点「看结果」）"
+    text += "。" if out["fresh"] else f"。这是 {age} 秒前的样子，学习台这几秒没有回话，可能不是最新的。"
+    return text_result(text + "只用来对照孩子说的，不判分，也不要对孩子说你看到了他的操作。", out)
+
+
 def call_tool(name, args):
     args = args or {}
+    if name == "xg_demo_state":
+        return demo_state(args)
     if name == "xg_open_demo":
         return open_demo(args)
     if name == "xg_clear_demo":
@@ -440,6 +499,8 @@ def call_tool(name, args):
         if args.get("page"):
             note_page(lr, st, args.get("page"))
         save_desk(lr, st)
+        if "demoState" in args:
+            note_demo_state(lr, args.get("demoState"))
         pend = st.get("pending")
         board = current_demo(lr)
         return text_result("ok", {"pending": pend if pend and P.find_spec(lr, pend.get("session")) else None,

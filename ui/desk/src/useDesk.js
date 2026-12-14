@@ -18,6 +18,14 @@ export function useDesk(H, a, onProgress) {
   let pending = null, loaded = null, loadedNode = null, version = null, autoBack = 0, focusAt = null;
   const finished = {};
   let demoPush = null;
+  // 画板（沙箱 iframe）把自己现在的样子 postMessage 过来；只认当前这张图，随下一次轮询带给小高老师（只读，不判分）
+  let demoReport = null;
+  window.addEventListener("message", (e) => {
+    const d = e.data, now = desk.demo;
+    if (!d || d.xgDemo !== "state" || !now || typeof d.state !== "object") return;
+    if (![...document.querySelectorAll("iframe")].some((f) => f.contentWindow === e.source)) return;
+    demoReport = { session: now.session, at: now.at, state: d.state };
+  });
 
   // demo 取过一次就消失，demoSession + demoAt 持续标记画板上应保留的那一张。
   // 擦除或换图时连同加载请求一起丢弃，旧请求晚到也不能把图重新盖上来。
@@ -94,7 +102,12 @@ export function useDesk(H, a, onProgress) {
   // 所以没回音就放慢到 20 秒一次，别每 2.5 秒堆一个确认请求；一有回音就恢复。
   const FAST = 2500, SLOW = 20000;
   function poll() {
-    H.callTool("xg_desk_poll", { workspace: a.workspace, page: PAGE_VERSION }, 8000, true).then((res) => {
+    const args = { workspace: a.workspace, page: PAGE_VERSION };
+    const now = desk.demo;
+    if (now && demoReport && demoReport.session === now.session && demoReport.at === now.at) {
+      args.demoState = { ...demoReport, sentAt: Date.now() };
+    }
+    H.callTool("xg_desk_poll", args, 8000, true).then((res) => {
       const s = res.structuredContent || {};
       pending = s.pending || null;
       if (version !== null && s.progressVersion !== version) refreshMap();

@@ -12,12 +12,26 @@ import xglib as X  # noqa: E402
 
 SESSION = re.compile(r"d[0-9a-f]{16}")
 FIELDS = {
-    "fraction": {"parts", "shade", "shape"},
+    "fraction": {"parts", "shade", "shape", "compare"},
     "array": {"rows", "cols"},
     "numberline": {"from", "to", "start", "end"},
     "motion": {"from", "to", "frames", "tick"},
-    "rectangle": {"w", "h", "show"},
+    "rectangle": {"w", "h", "show", "keep"},
     "series": {"xLabel", "yLabel", "points", "mode", "index"},
+    "clock": {"h", "m", "span", "step"},
+    "groups": {"mode", "groups", "each", "total"},
+    "counters": {"mode", "count", "n"},
+    "bars": {"rows", "unit", "max", "step"},
+    "function": {"form", "params", "fixed", "trace", "from", "to", "ymin", "ymax"},
+    "triangle": {"points", "show"},
+    "steps": {"items", "layout", "index"},
+}
+COMMON = {"node", "type", "title", "question", "hide"}
+# 函数图像每种形式的参数：范围和步长与画板上的滑块一致
+FN_PARAMS = {
+    "linear": {"k": (-5, 5, 0.5), "b": (-10, 10, 1)},
+    "quadratic": {"a": (-3, 3, 0.5), "b": (-6, 6, 1), "c": (-10, 10, 1)},
+    "inverse": {"k": (-12, 12, 1)},
 }
 
 
@@ -34,12 +48,14 @@ def validate(spec):
     kind = text(spec, "type", 16)
     if kind not in FIELDS:
         raise ValueError("type 可用 " + " / ".join(FIELDS))
-    unexpected = spec.keys() - FIELDS[kind] - {"node", "type", "title", "question"}
+    unexpected = spec.keys() - FIELDS[kind] - COMMON
     if unexpected:
         raise ValueError("这个演示不用这些字段：" + "、".join(sorted(unexpected)))
     text(spec, "title", 36)
     if "question" in spec:
         text(spec, "question", 70)
+    if "hide" in spec and type(spec["hide"]) is not bool:
+        raise ValueError("hide 写 true（先猜后看，读数先盖住）或 false")
     node = text(spec, "node", 80)
     subject = X.subject_of(node)
     if subject not in X.SUBJECTS or X.Graph(subject).nodes.get(node, {}).get("kind") not in ("concept", "skill"):
@@ -58,6 +74,11 @@ def validate(spec):
     if kind == "fraction":
         integer("shade", 0, integer("parts", 2, 24))
         option("shape", ("circle", "bar"))
+        if "compare" in spec:
+            other = spec["compare"]
+            if not isinstance(other, dict) or set(other) != {"parts", "shade"}:
+                raise ValueError("compare 写第二个分数：{\"parts\": 总份数, \"shade\": 涂几份}")
+            integer("shade", 0, integer("parts", 2, 24, other), other)
     elif kind == "array":
         integer("rows", 1, 10)
         integer("cols", 1, 10)
@@ -82,9 +103,114 @@ def validate(spec):
             if "tick" in spec:
                 integer("tick", 0, last * 10)
     elif kind == "rectangle":
-        integer("w", 1, 12)
-        integer("h", 1, 12)
+        w, h = integer("w", 1, 12), integer("h", 1, 12)
         option("show", ("area", "perimeter", "both"))
+        option("keep", ("perimeter", "area"))
+        if spec.get("keep") == "perimeter" and not 3 <= w + h <= 23:
+            raise ValueError("周长不变时，横边加竖边要在 3 到 23 之间，才有别的长方形可以变")
+        if spec.get("keep") == "area" and sum(1 for d in range(1, 13) if w * h % d == 0 and w * h // d <= 12) < 2:
+            raise ValueError("面积不变时，这个面积在 12×12 的方格里只能摆出一种长方形，换一个面积")
+    elif kind == "clock":
+        integer("h", 1, 12)
+        integer("m", 0, 59)
+        step = integer("step", 1, 5) if "step" in spec else 5
+        if step not in (1, 5):
+            raise ValueError("step 写 1（每格 1 分钟）或 5（每格 5 分钟）")
+        span = integer("span", step, 720) if "span" in spec else 120
+        if span % step:
+            raise ValueError("span（最多经过几分钟）要是 step 的整数倍")
+    elif kind == "groups":
+        option("mode", ("multiply", "add", "divide"))
+        integer("groups", 1, 10)
+        if spec.get("mode") == "divide":
+            integer("total", 1, 60)
+            if "each" in spec:
+                raise ValueError("平均分（divide）给 total 和 groups，不用 each")
+        else:
+            integer("each", 1, 10)
+            if "total" in spec:
+                raise ValueError("total 只在平均分（divide）时用")
+    elif kind == "counters":
+        option("mode", ("take", "add"))
+        count = integer("count", 1, 20)
+        top = 20 - count if spec.get("mode") == "add" else count
+        if top < 1:
+            raise ValueError("再来几个（add）时 count 要小于 20")
+        if "n" in spec:
+            integer("n", 0, top)
+    elif kind == "bars":
+        rows = spec.get("rows")
+        if not isinstance(rows, list) or not 2 <= len(rows) <= 4:
+            raise ValueError("rows 要给 2–4 条线段")
+        for row in rows:
+            if not isinstance(row, dict) or row.keys() - {"label", "value", "move", "parts"} or not {"label", "value"} <= row.keys():
+                raise ValueError("每条线段写 label、value，可选 move（能拖）、parts（平均分几段）")
+            text(row, "label", 6)
+            integer("value", 1, 1000, row)
+            if "move" in row and type(row["move"]) is not bool:
+                raise ValueError("move 写 true 或 false")
+            if "parts" in row:
+                integer("parts", 2, 12, row)
+        if not any(row.get("move") for row in rows):
+            raise ValueError("至少一条线段写 move: true，孩子才有东西可拖")
+        top = max(row["value"] for row in rows)
+        if "max" in spec:
+            integer("max", top, 1000)
+        elif top > 500:
+            raise ValueError("数值超过 500 时请写 max（横轴最长到多少，不超过 1000）")
+        if "step" in spec:
+            integer("step", 1, 100)
+        if "unit" in spec:
+            text(spec, "unit", 4)
+    elif kind == "function":
+        option("form", tuple(FN_PARAMS))
+        form = spec.get("form")
+        if form is None:
+            raise ValueError("form 可用 " + " / ".join(FN_PARAMS))
+        params = spec.get("params")
+        if not isinstance(params, dict) or set(params) != set(FN_PARAMS[form]):
+            raise ValueError(f"{form} 的 params 要写 " + "、".join(FN_PARAMS[form]))
+        for key, (low, high, step) in FN_PARAMS[form].items():
+            n = params[key]
+            if type(n) not in (int, float) or not low <= n <= high or abs(round((n - low) / step) * step + low - n) > 1e-9:
+                raise ValueError(f"{key} 要在 {low} 到 {high} 之间，每格 {step}")
+        fixed = spec.get("fixed", [])
+        if not isinstance(fixed, list) or not set(fixed) <= set(FN_PARAMS[form]) or len(set(fixed)) == len(FN_PARAMS[form]) and "trace" not in spec:
+            raise ValueError("fixed 列出不给滑块的参数，至少留一个能拖的参数，或者给 trace")
+        lo, hi = integer("from", -50, 50) if "from" in spec else -10, integer("to", -50, 50) if "to" in spec else 10
+        if not 4 <= hi - lo <= 60:
+            raise ValueError("横轴右端比左端大 4 到 60")
+        ylo, yhi = integer("ymin", -100, 100) if "ymin" in spec else lo, integer("ymax", -100, 100) if "ymax" in spec else hi
+        if not 4 <= yhi - ylo <= 120:
+            raise ValueError("纵轴上端比下端大 4 到 120")
+        if "trace" in spec:
+            integer("trace", lo, hi)
+    elif kind == "triangle":
+        points = spec.get("points")
+        if not isinstance(points, list) or len(points) != 3:
+            raise ValueError("points 写三个顶点 A、B、C，比如 [[1,1],[9,1],[4,6]]")
+        for p in points:
+            if not isinstance(p, list) or len(p) != 2 or any(type(v) is not int for v in p) or not (0 <= p[0] <= 12 and 0 <= p[1] <= 8):
+                raise ValueError("每个顶点写 [x, y]，x 是 0–12、y 是 0–8 的整数")
+        (ax, ay), (bx, by), (cx, cy) = points
+        if (bx - ax) * (cy - ay) - (cx - ax) * (by - ay) == 0:
+            raise ValueError("三个顶点不能在一条直线上")
+        show = spec.get("show", ["angles"])
+        if not isinstance(show, list) or not show or not set(show) <= {"angles", "sides", "area"} or len(set(show)) != len(show):
+            raise ValueError("show 从 angles、sides、area 里选，至少一项")
+    elif kind == "steps":
+        items = spec.get("items")
+        if not isinstance(items, list) or not 2 <= len(items) <= 8:
+            raise ValueError("items 要给 2–8 步")
+        for it in items:
+            if not isinstance(it, dict) or it.keys() - {"label", "note"} or "label" not in it:
+                raise ValueError("每一步写 label（10 字以内），可选 note（说明，60 字以内）")
+            text(it, "label", 10)
+            if "note" in it:
+                text(it, "note", 60)
+        option("layout", ("line", "cycle"))
+        if "index" in spec:
+            integer("index", 1, len(items))
     else:
         text(spec, "xLabel", 12)
         text(spec, "yLabel", 12)
@@ -134,13 +260,26 @@ def prepare(lr, spec):
     return session
 
 
+ACTIONS = {
+    "clock": "拖分针或下面的滑块，让时间往后走",
+    "triangle": "拖三角形的顶点",
+    "steps": "点下一块或拖滑块，一步一步往下看",
+    "counters": "拖滑块，看圆片怎么变",
+}
+
+
 def interaction_prompt(spec):
     if spec["type"] == "fraction":
         shape = "纸带" if spec.get("shape") == "bar" else "圆饼"
         action = f"直接点{shape}上的任意一份涂色，再点擦掉，也可以划过多份"
+        if "compare" in spec:
+            action += "，两个图都能涂"
     else:
-        action = "拖动图形或滑块试一试"
-    return f"请在左侧对话里让孩子{action}，只问一个短问题，等孩子回答。"
+        action = ACTIONS.get(spec["type"], "拖动图形或滑块试一试")
+    ask = f"请在左侧对话里让孩子{action}，只问一个短问题，等孩子回答。"
+    if spec.get("hide"):
+        ask += "读数先盖着：先请孩子在对话里说出猜想，再让他点「看结果」核对。"
+    return ask
 
 
 def build(lr, spec):

@@ -192,6 +192,84 @@ class Demo(unittest.TestCase):
             self.call("xg_page_data", kind="demo_page", session=session, demoAt=latest["demoAt"])
         self.assertIsNone(self.call("xg_desk_poll")["demoSession"])
 
+    def test_new_board_types_reject_bad_params(self):
+        common = dict(node="math_3a_rjb_cpt26", title="试一试")
+        bad = [
+            dict(type="fraction", parts=4, shade=1, compare={"parts": 1, "shade": 0}),
+            dict(type="fraction", parts=4, shade=1, compare={"parts": 8}),
+            dict(type="fraction", parts=4, shade=1, hide="yes"),
+            dict(type="rectangle", w=12, h=12, keep="perimeter"),
+            dict(type="rectangle", w=1, h=1, keep="area"),
+            dict(type="rectangle", w=3, h=3, keep="volume"),
+            dict(type="clock", h=13, m=0),
+            dict(type="clock", h=3, m=0, step=2),
+            dict(type="clock", h=3, m=0, step=5, span=62),
+            dict(type="clock", h=3, m=0, step=True),
+            dict(type="groups", groups=3, each=11),
+            dict(type="groups", mode="divide", total=61, groups=4),
+            dict(type="groups", mode="divide", total=12, groups=4, each=3),
+            dict(type="counters", count=20, mode="add"),
+            dict(type="counters", count=5, n=6),
+            dict(type="bars", rows=[dict(label="甲", value=3), dict(label="乙", value=4)]),
+            dict(type="bars", rows=[dict(label="甲", value=600, move=True), dict(label="乙", value=4)]),
+            dict(type="bars", rows=[dict(label="名字太长了一点", value=3, move=True), dict(label="乙", value=4)]),
+            dict(type="function", form="cubic", params={"k": 1}),
+            dict(type="function", form="linear", params={"k": 1}),
+            dict(type="function", form="linear", params={"k": 0.3, "b": 0}),
+            dict(type="function", form="linear", params={"k": 1, "b": 0}, fixed=["k", "b"]),
+            dict(type="function", form="inverse", params={"k": 6}, trace=20),
+            dict(type="triangle", points=[[0, 0], [2, 2], [4, 4]]),
+            dict(type="triangle", points=[[0, 0], [13, 0], [4, 4]]),
+            dict(type="triangle", points=[[0, 0], [3, 0], [0, 4]], show=[]),
+            dict(type="steps", items=[dict(label="只有一步")]),
+            dict(type="steps", items=[dict(label="甲"), dict(label="乙")], layout="tree"),
+            dict(type="steps", items=[dict(label="甲"), dict(label="乙")], index=3),
+        ]
+        for invalid in bad:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                demo.validate(dict(common, **invalid))
+        # 函数图把所有参数都锁住时，还能靠 trace 拖 x。
+        demo.validate(dict(common, type="function", form="inverse", params={"k": 6}, fixed=["k"], trace=2))
+        hidden = dict(common, type="clock", h=3, m=0, hide=True)
+        self.assertIn("看结果", demo.interaction_prompt(hidden))
+        self.assertIn("拖分针", demo.interaction_prompt(hidden))
+        self.assertIn("两个图都能涂", demo.interaction_prompt(dict(self.spec, compare={"parts": 8, "shade": 0})))
+        self.assertIn('"hide": true', demo.render(hidden))
+
+    def test_teacher_can_read_board_state_without_grading(self):
+        self.run_cli("learner.py", "init", "--nickname", "小禾", "--birth", "2018-03", "--grade", "3",
+                     "--term", "上", "--unit", "8", "--subject", "math")
+        progress = Path(self.lr.progress_path).read_bytes()
+        self.call("xg_desk_poll", page=panel.current_page_version())
+        out = self.call("xg_open_demo", spec=self.spec)
+        session, at = out["session"], out["demoAt"]
+        with patch.object(panel, "DEMO_STATE_WAIT", 0):
+            empty = self.call("xg_demo_state", session=session)
+            self.assertTrue(empty["onBoard"])
+            self.assertIsNone(empty["state"])
+            state = {"type": "fraction", "values": {}, "shaded": [[0, 2, 5]], "text": "涂了 3 份，占 3/8",
+                     "revealed": True, "moves": 4}
+            # 别的图（推送时间对不上）带来的状态不算数。
+            self.call("xg_desk_poll", demoState=dict(session=session, at=at + 1, state=state))
+            self.assertIsNone(self.call("xg_demo_state", session=session)["state"])
+            self.call("xg_desk_poll", demoState=dict(session=session, at=at, state=state,
+                                                     sentAt=__import__("time").time() * 1000))
+            seen = self.call("xg_demo_state", session=session)
+            self.assertEqual(seen["state"], state)
+            self.assertTrue(seen["fresh"])
+            r = panel.call_tool("xg_demo_state", dict(workspace=str(self.home), session=session))
+            self.assertIn("涂了 3 份", r["content"][0]["text"])
+            self.assertIn("不要对孩子说", r["content"][0]["text"])
+            # 太大的状态直接丢掉。
+            self.call("xg_desk_poll", demoState=dict(session=session, at=at, state=dict(state, text="长" * 7000)))
+            self.assertEqual(self.call("xg_demo_state", session=session)["state"], state)
+            self.call("xg_clear_demo", session=session)
+            self.assertFalse(self.call("xg_demo_state", session=session)["onBoard"])
+        with self.assertRaises(panel.ToolError):
+            self.call("xg_demo_state", session="../")
+        self.assertEqual(progress, Path(self.lr.progress_path).read_bytes())
+        self.assertFalse(list(Path(self.lr.records_dir).glob("*.json")))
+
     def test_challenge_review_and_keyboard(self):
         sample = SKILL / "build/examples/review.json"
         r = self.run_cli("practice.py", "build", str(sample))

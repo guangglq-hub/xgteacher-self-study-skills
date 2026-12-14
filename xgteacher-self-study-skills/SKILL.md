@@ -97,7 +97,7 @@ python3 <skill>/scripts/learner.py status
   - 一个任务里先用 `xg_open_map` 打开学习台一次（`workspace` 填孩子工作空间的绝对路径），之后不要反复打开。
   - 画图时优先给 `xg_open_demo` 直接传 `{workspace, spec}`，从[内置图形](build/demo.md)选类型和参数，记下返回的 `session`。无需先生成文件或写页面。仅在 `deskOpen:false` 且面板可用时补开一次 `xg_open_map`。
   - 让孩子在原图上试。分数图直接点纸带或圆饼上的一份涂色，再点擦掉，可以隔着选或按住划过多份。分数图没有滑块。其他图可以拖动滑块。每次只问一个短问题，等孩子回答。
-  - 从孩子的回答确认他理解了这张图要说明的变化，或孩子要求擦掉时，调用 `xg_clear_demo {workspace, session}`。同一张图还有疑问就保留。画板不回传操作，不等交卷，擦图不加星。没接学习台或页面过旧时才用 `demo.py build` 的离线网页，独立网页由孩子自行关闭。
+  - 从孩子的回答确认他理解了这张图要说明的变化，或孩子要求擦掉时，调用 `xg_clear_demo {workspace, session}`。同一张图还有疑问就保留。要对照孩子说的和图上做的，用 `xg_demo_state {workspace, session}` 只读地看一眼（不判分，不对孩子提）。不等交卷，擦图不加星。没接学习台或页面过旧时才用 `demo.py build` 的离线网页，独立网页由孩子自行关闭。
   - 出题：`practice.py build` 生成并复审后，用 `xg_open_practice`（参数用 build 输出里的 `panel.args`）把题**推到学习台**，题目会以遮罩盖在地图上弹出。结果里 `deskOpen` 是 false（学习台没开着）就调一次 `xg_open_map`，题目会自动弹出，不用再推一次。
   - 孩子做完，学习台自动发来"我做完练习了……（练习编号 p…）"和"学习记录：XGR1.…"，你用 `practice.py result "XGR1.…"` 存档、读评价。**不用再让孩子复制粘贴。**
   - 你用 `learner.py set` 记了新状态后，学习台上的地图会自己刷新，不用重新打开。
@@ -117,7 +117,7 @@ python3 <skill>/scripts/learner.py status
 | 改一关的状态（自动刷新地图） | `learner.py set <编号> explained\|practiced\|mastered\|none` |
 | 应用摸底结果 | `learner.py apply-diagnosis --book … --unit … --failed … --asked …` |
 | 存一条学习记录 | `learner.py record --kind retell\|remedy\|deepdive --node <编号> --json '{…}'` |
-| 演示画板 / 擦除 | `xg_open_demo {workspace, spec}` / `xg_clear_demo {workspace, session}`，离线可用 `demo.py build --file 演示.json` |
+| 演示画板 / 看现在的样子 / 擦除 | `xg_open_demo {workspace, spec}` / `xg_demo_state {workspace, session}`（只读）/ `xg_clear_demo {workspace, session}`，离线可用 `demo.py build --file 演示.json` |
 | 查询本单元及此前的出题范围 | `kg.py scope <单元编号>` |
 | 单元小结：复习过 / 难题过关（徽章） | `learner.py unit <单元编号> reviewed\|explored --evidence records/…` |
 | 预习下一册 / 孩子不想预习 / 关掉 | `learner.py preview --subject <学科> [--decline\|--off]` |
