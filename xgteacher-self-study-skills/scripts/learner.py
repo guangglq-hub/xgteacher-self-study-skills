@@ -15,7 +15,7 @@
     python3 learner.py map [--subject math]                     重新生成闯关地图页面
     python3 learner.py current math_3a_rjb_cpt26                标记"正在学"的关卡
     python3 learner.py unit math_3a_rjb_ch8 explored --evidence records/xg-…json
-                                                                单元小结：单元复习过了（reviewed）/ 深入探究过了（explored，得探究徽章）
+                                                                单元小结：单元复习过了（reviewed）/ 一道难题过了（explored，得难题徽章）
     python3 learner.py preview --subject math [--decline | --off]
                                                                 预习下一册：开（下一关推荐接上下一册）/ 只记「问过了」/ 关
     python3 learner.py new-term [--book physics=physics_bx2_rjb …] [--skip]
@@ -182,6 +182,11 @@ def summary(lr):
     p = lr.profile
     out["profile"] = {"nickname": p["nickname"], "age": lr.age(), "grade": grade_text(p["grade"]),
                       "input": p.get("input", "voice"), "subjects": {}}
+    if 1 <= p["grade"] <= 4:
+        out["explainPace"] = ("每轮只讲 1 个点，最多 2 个紧密相关的点。用 1–3 句短句，"
+                              "在对话里只问 1 个小问题就停下，等孩子回答再继续。"
+                              "右侧只演示，可用 xg_open_demo 直接传参数，离线才用 demo.py。"
+                              "从孩子的话听出已理解当前变化，就用 xg_clear_demo 擦掉对应的图。")
     items = lr.progress["items"]
     for subj, info in p["subjects"].items():
         g = X.Graph(subj)
@@ -235,7 +240,7 @@ def map_data(lr, subject):
         "defaultBooks": lr.progress.get("defaultBooks", []),
         "current": lr.progress.get("current") if X.subject_of(lr.progress.get("current") or "") == subject else None,
         "items": {k: {"state": v["state"]} for k, v in lr.progress["items"].items() if X.subject_of(k) == subject},
-        # 单元小结：复习过、深入探究过（探究徽章）的单元。不算星，只在地图终点那一站显示
+        # 单元小结：复习过、完成一道难题（难题徽章）的单元。不算星，只在地图终点那一站显示
         "units": {k: {m: v[m] for m in UNIT_MARKS if v.get(m)} for k, v in (lr.progress.get("units") or {}).items() if X.subject_of(k) == subject},
         "preview": info.get("preview"),
         "diagnosed": is_diagnosed(info),
@@ -446,11 +451,11 @@ UNIT_MARKS = ("reviewed", "explored")
 
 
 def cmd_unit(a, lr):
-    """单元小结：单元复习（reviewed）、深入探究（explored）过了就记一笔。不改关卡的星星。"""
+    """单元小结：单元复习（reviewed）、一道难题（explored）过了就记一笔。不改关卡的星星。"""
     if not lr.exists:
         X.fail("还没有学习档案")
     if a.mark not in UNIT_MARKS:
-        X.fail("只能记 reviewed（单元复习过了）或 explored（深入探究过了）")
+        X.fail("只能记 reviewed（单元复习过了）或 explored（一道难题过了）")
     g = X.Graph(X.subject_of(a.chapter))
     if g.nodes.get(a.chapter, {}).get("kind") != "chapter":
         X.fail(f"这不是单元编号：{a.chapter}（单元编号像 math_3a_rjb_ch8）")
@@ -606,7 +611,7 @@ def main():
     s["map"].add_argument("--subject")
     s["current"].add_argument("node")
     s["unit"].add_argument("chapter", help="单元编号，例如 math_3a_rjb_ch8")
-    s["unit"].add_argument("mark", help="reviewed 单元复习过了 / explored 深入探究过了")
+    s["unit"].add_argument("mark", help="reviewed 单元复习过了 / explored 一道难题过了")
     s["unit"].add_argument("--evidence")
     s["unit"].add_argument("--note")
     s["preview"].add_argument("--subject", required=True)

@@ -5,6 +5,7 @@ import { PAGE_VERSION } from "./bridge.js";
 
 export function useDesk(H, a, onProgress) {
   const desk = reactive({
+    demo: null,           // 讲解演示独立于练习，打开时保留孩子已经填写的答案
     open: false,          // 遮罩开着
     html: "",             // 遮罩里的练习页
     closeLabel: "先回地图",
@@ -16,6 +17,35 @@ export function useDesk(H, a, onProgress) {
   });
   let pending = null, loaded = null, loadedNode = null, version = null, autoBack = 0, focusAt = null;
   const finished = {};
+  let demoPush = null;
+
+  // demo 取过一次就消失，demoSession + demoAt 持续标记画板上应保留的那一张。
+  // 擦除或换图时连同加载请求一起丢弃，旧请求晚到也不能把图重新盖上来。
+  function syncDemo(s, switched) {
+    const tracked = "demoSession" in s;
+    const active = (p) => p && p.session === s.demoSession && p.at === s.demoAt;
+    if (tracked ? !active(demoPush?.page) : switched) {
+      demoPush = null;
+      desk.demo = null;
+    }
+    const p = s.demo;
+    if (p && (!tracked || active(p)) && (p.session !== demoPush?.page.session || p.at !== demoPush?.page.at)) {
+      demoPush = { page: p, loading: false };
+      desk.demo = null;
+    }
+    const push = demoPush;
+    if (!push || push.loading || desk.demo) return;
+    push.loading = true;
+    const args = { kind: "demo_page", workspace: a.workspace, session: push.page.session };
+    if (tracked) args.demoAt = push.page.at;
+    H.callTool("xg_page_data", args).then((res) => {
+      if (push === demoPush) desk.demo = { ...push.page, html: res.structuredContent.html, open: true };
+    }).catch((e) => {
+      if (push !== demoPush) return;
+      push.loading = false;   // 网络出错，下一次轮询仍是这张图才重试
+      H.log("演示页没拿到：" + (e && e.message));
+    });
+  }
 
   function show() { desk.open = true; desk.chip = ""; }
   function hide() {
@@ -73,9 +103,12 @@ export function useDesk(H, a, onProgress) {
       const w = desk.waiting, r = w && s.results && s.results[w.session];
       if (r && w.passed === null) desk.waiting = { ...w, passed: r.passed !== false, gradedAt: Date.now() };
       // 小高老师刚指了一关（孩子说「我要学 XX」、确认过）：同一次只播一次引导
-      if (s.focus && s.focus.at !== focusAt) { focusAt = s.focus.at; desk.focus = { ...s.focus }; }
+      const newFocus = s.focus && s.focus.at !== focusAt;
+      if (newFocus) { focusAt = s.focus.at; desk.focus = { ...s.focus }; }
       // 新推来的一套（不是正在做、也没做完的）：直接盖上来
-      if (pending && !finished[pending.session] && loaded !== pending.session) open(pending);
+      const newPractice = pending && !finished[pending.session] && loaded !== pending.session;
+      syncDemo(s, newFocus || newPractice);
+      if (newPractice) open(pending);
       return FAST;
     }, () => SLOW).then((next) => { setTimeout(poll, next); });
   }

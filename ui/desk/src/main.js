@@ -8,7 +8,7 @@ import { PAGE_VERSION } from "./bridge.js";
 import { useDesk } from "./useDesk.js";
 import "./desk.css";
 
-window.XGFrame.init({ minWidth: 340, squareAt: 620, wideAt: 980, preferHeight: (shape) => (shape === "wide" ? 680 : 900) });
+window.XGFrame.init({ minWidth: 320, squareAt: 620, wideAt: 980, preferHeight: (shape) => (shape === "wide" ? 680 : 900) });
 
 // 地图数据很大，只在整份换掉时更新页面（markRaw：不做深层响应式）
 const boot = shallowReactive({ message: "", xg: null, inPanel: false, desk: null, loadingSubject: null, switchSubject: null, mistake: null, savePhoto: null });

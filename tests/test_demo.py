@@ -1,0 +1,216 @@
+"""讲解演示、单元样题和学习台的集成检查。只读样例，学习档案使用临时目录。"""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SKILL = Path(__file__).resolve().parents[1] / "xgteacher-self-study-skills"
+SCRIPTS = SKILL / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import demo
+import mcp_server as panel
+import practice
+import xglib as X
+
+
+class Demo(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.home = Path(t.name).resolve()
+        env = patch.dict(os.environ, XG_LOG_DIR=str(self.home / "logs"), XG_UPDATE_OFF="1",
+                         XG_MCP_CONFIG=str(self.home / "no-config"))
+        env.start()
+        self.addCleanup(env.stop)
+        self.lr = X.Learner(str(self.home))
+        self.spec = dict(node="math_3a_rjb_cpt26", title="八等份", question="涂了几份？",
+                         type="fraction", parts=8, shade=1)
+
+    def run_cli(self, script, *args):
+        r = subprocess.run([sys.executable, str(SCRIPTS / script), *args, "--home", str(self.home)],
+                           text=True, capture_output=True, cwd=self.home)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return json.loads(r.stdout)
+
+    def call(self, name, **args):
+        r = panel.call_tool(name, dict(workspace=str(self.home), **args))
+        return r["structuredContent"]
+
+    def test_offline_page_and_examples(self):
+        out = self.run_cli("demo.py", "build", "--json", json.dumps(self.spec))
+        self.assertIn("点圆饼", out["next"])
+        self.assertNotIn("滑块", out["next"])
+        self.assertIn("点纸带", demo.interaction_prompt(dict(self.spec, shape="bar")))
+        self.assertIn("滑块", demo.interaction_prompt(dict(type="motion")))
+        self.assertEqual(out["panel"]["tool"], "xg_open_demo")
+        self.assertEqual(out["panel"]["args"]["workspace"], str(self.home))
+        html = Path(out["page"]).read_text()
+        self.assertIn("window.XG_DEMO =", html)
+        self.assertNotIn("/*__XG_DEMO__*/", html)
+        self.assertIn("data:image/jpeg;base64,", html)
+        self.assertEqual(self.spec, demo.load(self.lr, out["session"]))
+        self.assertFalse(Path(self.lr.progress_path).exists())
+        docs = (SKILL / "build/demo.md").read_text()
+        examples = [json.loads(s) for s in re.findall(r"```json\s+(.*?)```", docs, re.S)]
+        for example in examples:
+            demo.validate(example)
+        self.assertEqual({spec["type"] for spec in examples} | {self.spec["type"]}, set(demo.FIELDS))
+
+    def test_questions_stay_in_agent_chat_for_new_and_existing_boards(self):
+        legacy = demo.build(self.lr, self.spec)
+        no_question = {k: v for k, v in self.spec.items() if k != "question"}
+        html = Path(legacy["page"]).read_text()
+        self.assertEqual(legacy["question"], self.spec["question"])
+        self.assertEqual(html, demo.render(no_question))
+        self.assertNotIn('id="question"', html)
+        self.assertNotRegex(html, r"<(?:textarea|form)\b|XGHost\.say|xg_save_practice")
+        self.assertIn('id="board"', html)
+        self.assertIn('id="reset"', html)
+
+    def test_invalid_specs_and_text(self):
+        params = [
+            dict(shade=9), dict(shade=False), dict(parts=1), dict(shape="pie"), dict(extra=8),
+            dict(node="math_3a_rjb_ch8"), dict(node="no_subject"), dict(title=""), dict(question=" ")]
+        for invalid in params:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                demo.validate(dict(self.spec, **invalid))
+        common = dict(node=self.spec["node"], title="试一试", question="哪里变了？")
+        for invalid in [dict(type="array", rows=11, cols=2), dict(type="rectangle", w=0, h=1),
+                        {"type":"numberline", "from":-10, "to":6, "start":7, "end":4},
+                        dict(type="series", xLabel="甲", yLabel="乙", points=[dict(x=0,y=1),dict(x=0,y=2)]),
+                        dict(type="series", xLabel="甲", yLabel="乙", points=[dict(x=0,y=1),dict(x=1,y=float("nan"))])]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                demo.validate(dict(common, **invalid))
+        motion = {**common, "type":"motion", "from":-6, "to":6,
+                  "frames":[dict(t=0,p=-6,q=6),dict(t=4,p=6,q=2),dict(t=12,p=-2,q=-6)]}
+        demo.validate(motion)
+        for bad in [dict(tick=121), dict(to=3), dict(frames=list(reversed(motion["frames"])))]:
+            with self.assertRaises(ValueError):
+                demo.validate(dict(motion, **bad))
+        rendered = demo.render(dict(self.spec, title="</script><b>"))
+        self.assertNotIn("</script><b>", rendered)
+        with self.assertRaises(panel.ToolError):
+            self.call("xg_open_demo", session="absent")
+
+    def test_demo_delivery_preserves_exercise_and_stars(self):
+        self.run_cli("learner.py", "init", "--nickname", "小禾", "--birth", "2018-03", "--grade", "3",
+                     "--term", "上", "--unit", "8", "--subject", "math")
+        progress = Path(self.lr.progress_path).read_bytes()
+        sample = SKILL / "build/examples/primary.json"
+        lesson = self.run_cli("practice.py", "build", str(sample))
+        exercise = self.call("xg_open_practice", session=lesson["session"])
+        self.assertEqual(exercise["items"], 1)
+        demo_out = demo.build(self.lr, self.spec)
+        session = demo_out["session"]
+        self.call("xg_desk_poll", page=panel.current_page_version())
+        self.assertTrue(self.call("xg_open_demo", session=session)["deskOpen"])
+        s = self.call("xg_desk_poll")
+        self.assertEqual(s["demo"]["session"], session)
+        self.assertEqual(s["pending"]["session"], lesson["session"])
+        html = self.call("xg_page_data", kind="demo_page", session=session)["html"]
+        self.assertEqual(html, Path(demo_out["page"]).read_text())
+        active = self.call("xg_desk_poll")
+        self.assertIsNone(active["demo"])
+        self.assertEqual((active["demoSession"], active["demoAt"]), (session, s["demo"]["at"]))
+        before = panel.desk_state(self.lr)
+        for _ in range(2):
+            self.assertTrue(self.call("xg_clear_demo", session=session)["cleared"])
+        self.assertEqual(panel.desk_state(self.lr), before)
+        for _ in range(2):
+            cleared = self.call("xg_desk_poll")
+            self.assertEqual([cleared[k] for k in ("demo", "demoSession", "demoAt")], [None] * 3)
+            self.assertEqual(cleared["pending"], s["pending"])
+            self.assertEqual(cleared["progressVersion"], s["progressVersion"])
+        self.call("xg_open_demo", session=session)
+        self.call("xg_open_practice", session=lesson["session"])
+        self.assertIsNone(self.call("xg_desk_poll")["demoSession"])
+        self.call("xg_desk_poll", page="v1.6.2")
+        old = self.call("xg_open_demo", session=session)
+        self.assertTrue(old["stalePage"])
+        self.assertEqual(old["page"], demo_out["page"])
+        offline = self.call("xg_open_demo", spec=self.spec)
+        self.assertTrue(offline["stalePage"] and Path(offline["page"]).is_file())
+        self.assertIsNone(self.call("xg_desk_poll")["demo"])
+        self.assertEqual(progress, Path(self.lr.progress_path).read_bytes())
+        self.assertFalse(list(Path(self.lr.records_dir).glob("*.json")))
+
+    def test_direct_demo_only_renders_on_demand(self):
+        spec = self.spec.copy()
+        spec.pop("question")
+        # 还没建档时也可以使用离线画板。
+        offline = self.call("xg_open_demo", spec=spec)
+        self.assertTrue(Path(offline["page"]).is_file())
+        self.assertFalse(Path(self.lr.progress_path).exists())
+        self.run_cli("learner.py", "init", "--nickname", "小禾", "--birth", "2018-03", "--grade", "3",
+                     "--term", "上", "--unit", "8", "--subject", "math")
+        self.call("xg_desk_poll", page=panel.current_page_version())
+        with patch.object(demo, "render", wraps=demo.render) as render:
+            out = self.call("xg_open_demo", spec=spec)
+            self.assertTrue(out["deskOpen"])
+            self.assertIsNone(out["question"])
+            session = out["session"]
+            self.assertEqual(demo.load(self.lr, session), spec)
+            self.assertFalse((Path(self.lr.dir) / "讲解演示" / (session + ".html")).exists())
+            pending = self.call("xg_desk_poll")
+            self.assertEqual((pending["demoSession"], pending["demoAt"]), (session, out["demoAt"]))
+            render.assert_not_called()
+            html = self.call("xg_page_data", kind="demo_page", session=session, demoAt=out["demoAt"])["html"]
+            self.assertIn("window.XG_DEMO =", html)
+            render.assert_called_once_with(spec)
+        for args in [{}, dict(spec=spec, session=session), dict(spec=dict(spec, shade=99))]:
+            with self.subTest(args=args), self.assertRaises(panel.ToolError):
+                self.call("xg_open_demo", **args)
+        with self.assertRaises(panel.ToolError):
+            self.call("xg_clear_demo", session="../")
+        self.assertEqual(self.call("xg_desk_poll")["demoSession"], session)
+        self.assertNotIn(self.spec["question"], panel.brief({"spec": self.spec}))
+
+    def test_stale_demo_requests_cannot_erase_or_consume_a_new_board(self):
+        self.run_cli("learner.py", "init", "--nickname", "小禾", "--birth", "2018-03", "--grade", "3",
+                     "--term", "上", "--unit", "8", "--subject", "math")
+        first = self.call("xg_open_demo", spec=self.spec)
+        second = self.call("xg_open_demo", spec=dict(self.spec, shade=2))
+        session = second["session"]
+        latest = self.call("xg_open_demo", session=session)
+        self.assertFalse(self.call("xg_clear_demo", session=first["session"])["cleared"])
+        self.assertFalse(self.call("xg_clear_demo", session=session, demoAt=second["demoAt"])["cleared"])
+        for stale in [first, second]:
+            with self.assertRaises(panel.ToolError):
+                self.call("xg_page_data", kind="demo_page", session=stale["session"], demoAt=stale["demoAt"])
+        pending = self.call("xg_desk_poll")["demo"]
+        self.assertEqual((pending["session"], pending["at"]), (session, latest["demoAt"]))
+        # 页面数据还在渲染时老师擦掉了画板，返回的旧图不能再次弹出。
+        def clear_during_render(spec):
+            self.call("xg_clear_demo", session=session)
+            return "late"
+        with patch.object(demo, "render", clear_during_render), self.assertRaises(panel.ToolError):
+            self.call("xg_page_data", kind="demo_page", session=session, demoAt=latest["demoAt"])
+        self.assertIsNone(self.call("xg_desk_poll")["demoSession"])
+
+    def test_challenge_review_and_keyboard(self):
+        sample = SKILL / "build/examples/review.json"
+        r = self.run_cli("practice.py", "build", str(sample))
+        self.assertEqual((r["groups"], r["items"]), (3, 5))
+        self.assertFalse(r["warnings"])
+        spec = practice.find_spec(self.lr, r["session"])
+        self.assertTrue(all(it["level"] == 3 for it in spec["items"]))
+        spec["items"][0]["node"] = "math_5a_rjb_cpt24"
+        self.assertEqual(practice.page_data(spec)["items"][0]["stage"], "junior")
+
+    def test_original_capstones(self):
+        for level in ("primary", "junior", "senior"):
+            with self.subTest(level=level):
+                sample = SKILL / "build/examples" / (level + ".json")
+                r = self.run_cli("practice.py", "build", str(sample))
+                self.assertEqual(r["warnings"], [])
+                self.assertEqual((r["groups"], r["items"]), (1, 4))
+                spec = practice.find_spec(self.lr, r["session"])
+                self.assertEqual([q["qid"] for q in spec["items"]], ["q1a", "q1b", "q1c", "q1d"])
+                self.assertEqual(len({q["scene"] for q in spec["items"]}), 1)
+                if level != "primary":
+                    self.assertTrue(any(q["type"] == "solve" for q in spec["items"]))

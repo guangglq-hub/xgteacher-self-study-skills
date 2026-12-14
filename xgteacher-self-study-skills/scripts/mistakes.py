@@ -27,7 +27,7 @@ CAUSE_BY_NAME = {v: k for k, v in CAUSES.items()}
 STATUS = {"open": "待消", "ready": "可以消", "cleared": "已消"}
 # 收哪些阶段的错题：摸底不收（答错只说明还没学），消错题的同类题不收（原题还在本子里）
 COLLECT_STEPS = {"practice", "transfer", "skip", "review", "explore"}
-STEP_NAME = {"practice": "练习", "transfer": "举一反三", "skip": "跳关挑战", "review": "单元复习", "explore": "深入探究"}
+STEP_NAME = {"practice": "练习", "transfer": "举一反三", "skip": "跳关挑战", "review": "单元复习", "explore": "一道难题"}
 Q_KEYS = ("type", "scene", "q", "options", "answer", "explain", "hint", "svg", "visual", "pairs", "items", "steps", "unit", "part", "parts", "no")
 RUSHED_MS = 3000
 # 大题、难题（拍照识别、几何压轴、多步推理）建议换的高等级模型；flash 一类的快速模型容易看错题、算错。学习台和文档都从这里取
@@ -335,6 +335,11 @@ def add_paper(lr, subject, body):
 def for_page(lr, subject):
     """学习台要的：这一科的全部错题（新的在前）+ 错因表。"""
     items = sorted(reversed(load(lr, subject)["items"]), key=lambda it: it.get("addedAt") or "", reverse=True)   # 同一天的后收的在前
+    # 旧错题的来源曾写入当时的按钮名。显示时跟随当前名称，保留原始档案。
+    for item in items:
+        origin = item.get("from") or {}
+        if origin.get("step") == "explore":
+            origin["label"] = STEP_NAME["explore"]
     return {"items": items, "causes": CAUSES, "models": STRONG_MODELS}
 
 

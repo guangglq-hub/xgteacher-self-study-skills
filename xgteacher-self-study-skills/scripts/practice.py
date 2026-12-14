@@ -7,7 +7,7 @@
     python3 practice.py review p2026…          右侧练习页做完自动发回、已经存好的记录 → 评价
 
 题目数据格式见 build/practice-templates.md。阶段 step：practice 练习 / transfer 举一反三 / diagnose 摸底 / skip 跳关挑战 /
-review 单元复习 / explore 深入探究（后两个是单元小结里的，node 写单元编号）。
+review 单元复习 / explore 一道难题（后两个是单元小结里的，node 写单元编号）。
 """
 import argparse
 import glob
@@ -28,15 +28,15 @@ import mistakes as M  # noqa: E402
 TYPES = {"choice", "multi", "truefalse", "fill", "match", "order", "apply", "solve"}
 PART_TYPES = {"choice", "multi", "truefalse", "fill", "match", "order"}   # 应用题的小问能用的题型
 STEPS = {"practice": "练习", "transfer": "举一反三", "diagnose": "摸底", "skip": "跳关挑战",
-         "review": "单元复习", "explore": "深入探究", "redo": "消错题"}
+         "review": "单元复习", "explore": "一道难题", "redo": "消错题"}
 UNIT_STEPS = ("review", "explore")   # 单元小结里的两项：node 写单元（章）编号，不算星
 # 通过线：练习 最终答对 ≥ 80% 且一次答对 ≥ 60%；举一反三更难，放宽一点；摸底按知识点看一次答对；
 # 跳关挑战（孩子说「我已经会了」）要更稳：最终 ≥ 90%、一次答对 ≥ 80%，而且一次提示都没看；
-# 单元复习和练习一样；深入探究是拓展，自动判分的题最终答对 ≥ 60% 就行，解答题的过程由 AI 看
+# 单元复习沿用练习通过线；一道难题按小问评分，自动判分的部分最终答对 ≥ 60%，解答过程由 AI 批改
 PASS = {"practice": (0.8, 0.6), "transfer": (0.7, 0.5), "skip": (0.9, 0.8), "review": (0.8, 0.6), "explore": (0.6, 0.0)}
 # 消错题（redo）：每道错题出 2 道同类题，按错题分开判——一道错题的同类题全部一次答对，它就可以消了（mistakes.apply_redo）
 # 难度：1 基础 / 2 中等（两步以上、反过来问、找错、换情境）/ 3 挑战（综合几个知识点、真实问题、多步）
-LEVEL_DEFAULT = {"practice": 1, "diagnose": 1, "review": 1, "skip": 2, "transfer": 2, "explore": 3, "redo": 1}
+LEVEL_DEFAULT = {"practice": 1, "diagnose": 1, "review": 3, "skip": 2, "transfer": 2, "explore": 3, "redo": 1}
 APPLY_TYPES = ("apply", "solve")
 # 每题几次机会（按能不能蒙对给）：判断题只有对错两种，1 次；其余 2 次。tries 可以单独改小，不能超过 3
 TRIES = {"truefalse": 1}
@@ -51,10 +51,10 @@ def tries_of(it):
 def check_one(it, where, step, errs):
     """一道（扁平的）题：题型自己的格式。应用题的小问也走这里。"""
     t = it.get("type")
-    if t not in TYPES or t == "apply":
+    if not isinstance(t, str) or t not in TYPES or t == "apply":
         errs.append(f"{where}：type 只能是 {', '.join(sorted(TYPES))}")
         return
-    if not str(it.get("q", "")).strip():
+    if not isinstance(it.get("q"), str) or not it["q"].strip():
         errs.append(f"{where}：缺少题干 q")
     if t in ("choice", "multi"):
         opts = it.get("options") or []
@@ -96,10 +96,10 @@ def check_one(it, where, step, errs):
         errs.append(f"{where}：items 需要 2–7 项（按正确顺序写）")
     elif t == "solve":
         steps = it.get("steps") or []
-        if not isinstance(steps, list) or not 1 <= len(steps) <= 8 or not all(str(x).strip() for x in steps):
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 8 or not all(isinstance(x, str) and x.strip() for x in steps):
             errs.append(f"{where}：解答题要写 steps（得分点：解这道题必须走到的 1–8 个关键步骤，AI 按它批改孩子的过程）")
-        if not (it.get("answer") or it.get("answer") == 0) and step != "explore":
-            errs.append(f"{where}：解答题要写 answer（最后的结果，页面自动判对错）；只有深入探究里的证明题、说理题可以不写，由 AI 看过程批改")
+        if not (it.get("answer") or it.get("answer") == 0) and step not in UNIT_STEPS:
+            errs.append(f"{where}：解答题要写 answer（最后的结果，页面自动判对错）；单元复习和一道难题里的证明题、说理题可以不写，由 AI 看过程批改")
     if it.get("tries") is not None and not (isinstance(it.get("tries"), int) and 1 <= it["tries"] <= 3):
         errs.append(f"{where}：tries（机会次数）只能是 1–3")
 
@@ -118,24 +118,73 @@ def expand(items):
             for key in ("visual", "svg", "node", "level", "uses", "mistake"):
                 if it.get(key) is not None and q.get(key) is None:
                     q[key] = it[key]
+            if "uses" not in p and q.get("node") in (it.get("uses") or []):
+                # 小问另选主知识点时，其余知识点跟着换位。
+                q["uses"] = [n for n in [it.get("node"), *it["uses"]] if n and n != q["node"]]
             out.append(q)
     return out
 
 
-def validate(spec):
+def check_points(it, where, errs, default=None):
+    """读取主知识点和其他知识点，不能把同一关重复算作综合。"""
+    node = it.get("node", default)
+    if not isinstance(node, str) or not node:
+        errs.append(f"{where}：node 要写知识点编号")
+        node = ""
+    uses = it.get("uses", [])
+    if not isinstance(uses, list) or any(not isinstance(i, str) or not i for i in uses):
+        errs.append(f"{where}：uses 要写其他知识点编号的列表")
+        uses = []
+    if len(set(uses)) != len(uses) or node in uses:
+        errs.append(f"{where}：uses 不能重复，也不能包含这一题的 node")
+    return node, set(uses)
+
+
+def check_unit_item(it, step, scope, where, errs):
+    node, uses = check_points(it, where, errs)
+    current = scope["review"] if step == "review" else scope["current"]
+    if node not in current:
+        need = "本单元已点亮的" if step == "review" else "本单元的"
+        errs.append(f"{where}：node 要选{need}知识点（用 kg.py scope 查编号）")
+    for i in sorted(uses):
+        if i not in current and i not in scope["earlier"]:
+            errs.append(f"{where}：uses 里的 {i} 超出范围，只能用同科本单元或更早的知识点，复习只用本单元已点亮的关")
+    if step == "explore" and len(uses) + 1 < scope["minPoints"]:
+        errs.append(f"{where}：一道难题要综合至少 {scope['minPoints']} 个不同知识点，除 node 外的编号写在 uses 里")
+    if it.get("type") == "apply":
+        for k, part in enumerate(it.get("parts", []), 1):
+            if "node" in part or "uses" in part:
+                label = f"{where}第 {k} 问"
+                subnode, subuses = check_points(part, label, errs, node)
+                if not (subuses | {subnode}) <= (uses | {node}):
+                    errs.append(f"{label}：小问的 node 和 uses 只能选大题 node 和 uses 里列出的知识点")
+    return node, bool(uses)
+
+
+def validate(spec, lr=None):
     errs = []
     step = spec.get("step")
     if step not in STEPS:
         errs.append(f"step 只能是 {', '.join(STEPS)}")
     items = spec.get("items") or []
+    if not isinstance(items, list) or not all(isinstance(it, dict) for it in items):
+        return ["items 应为题目列表"]
     if step == "skip" and len(items) < 5:
         errs.append("跳关挑战至少 5 道题，覆盖这一关的全部要点，其中要有 1–2 道举一反三")
     if not spec.get("node") and step not in ("diagnose", "redo"):
-        errs.append("缺少 node（知识点编号；单元复习、深入探究写单元编号）")
-    if not 3 <= len(items) <= 20:
+        errs.append("缺少 node（知识点编号；单元复习、一道难题写单元编号）")
+    if step == "explore":
+        if len(items) != 1 or items[0].get("type") != "apply":
+            errs.append("一道难题只能出 1 道共用题干的 apply 大题，分 2–5 个小问逐步推进")
+    elif step == "review":
+        if not 3 <= len(items) <= 5:
+            errs.append("单元复习 3–5 道题")
+    elif not 3 <= len(items) <= 20:
         errs.append("题目数量应在 3–20 道之间")
-    unit = None
+    scope = None
     if spec.get("node"):
+        if not isinstance(spec["node"], str) or X.subject_of(spec["node"]) not in X.SUBJECTS:
+            return ["node 要写有效的图谱编号"]
         g = X.Graph(X.subject_of(spec["node"]))
         kind = g.nodes.get(spec["node"], {}).get("kind")
         if spec["node"] not in g.nodes:
@@ -143,51 +192,64 @@ def validate(spec):
         elif step in UNIT_STEPS and kind != "chapter":
             errs.append(f"{STEPS[step]}的 node 写单元编号（例如 math_3a_rjb_ch8），不是知识点编号")
         elif step in UNIT_STEPS:
-            unit = g.book_map(X.book_of(spec["node"]))
-            unit = next((c for c in unit["chapters"] if c["id"] == spec["node"]), None)
+            scope = g.unit_scope(spec["node"], lr)
         elif step not in UNIT_STEPS and kind == "chapter":
-            errs.append("node 写这一关的知识点编号；单元编号只用在单元复习（review）和深入探究（explore）")
+            errs.append("node 写这一关的知识点编号；单元编号只用在单元复习（review）和一道难题（explore）")
 
     # ---- 每道大题
     lv_default = LEVEL_DEFAULT.get(step, 1)
     levels, apply_n, mixed_n = [], 0, 0
+    asked = set()
     for k, it in enumerate(items, 1):
         where, t = f"第 {k} 题", it.get("type")
         lv = it.get("level", lv_default)
         if not isinstance(lv, int) or not 1 <= lv <= 3:
             errs.append(f"{where}：level（难度）只能是 1 基础 / 2 中等 / 3 挑战")
             lv = lv_default
-        if step in ("transfer", "explore") and "level" not in it:
+        if step in ("transfer", *UNIT_STEPS) and "level" not in it:
             errs.append(f"{where}：{STEPS[step]}的每道题都要标 level（难度 1–3）")
         levels.append(lv)
         if t in APPLY_TYPES:
             apply_n += 1
-            if t == "apply" and not str(it.get("scene", "")).strip():
+            if t == "apply" and not (isinstance(it.get("scene"), str) and it["scene"].strip()):
                 errs.append(f"{where}：apply 要写 scene（几问共用的那段题干，会和每一问写在一起显示）")
         if t == "apply":
-            parts = it.get("parts") or []
-            if not 2 <= len(parts) <= 4:
-                errs.append(f"{where}：应用题（apply）要 2–4 个小问（parts）；只有一问就直接出成普通的题")
+            parts = it.get("parts", [])
+            if not isinstance(parts, list) or not all(isinstance(p, dict) for p in parts):
+                errs.append(f"{where}：parts 要写小问的列表")
+                continue
+            max_parts = 5 if step == "explore" else 4
+            if not 2 <= len(parts) <= max_parts:
+                errs.append(f"{where}：应用题（apply）要 2–{max_parts} 个小问（parts）")
+            part_types = PART_TYPES | {"solve"} if step in UNIT_STEPS else PART_TYPES
             for i, p in enumerate(parts, 1):
-                if p.get("type") not in PART_TYPES:
-                    errs.append(f"{where}第 {i} 问：小问的 type 只能是 {', '.join(sorted(PART_TYPES))}")
+                if not isinstance(p.get("type"), str) or p["type"] not in part_types:
+                    errs.append(f"{where}第 {i} 问：小问的 type 只能是 {', '.join(sorted(part_types))}")
                 else:
                     check_one(dict(p, node=p.get("node") or it.get("node")), f"{where}第 {i} 问", step, errs)
+                if step == "explore" and p in parts[:i - 1]:
+                    errs.append(f"{where}第 {i} 问：小问重复，请用前一问的结果继续推理")
+                if p.get("visual"):
+                    errs += [f"{where}第 {i} 问：{e}" for e in X.check_visual(p["visual"])]
         else:
             check_one(it, where, step, errs)
-        for nid in [x for x in [it.get("node")] + list(it.get("uses") or []) if x]:
-            if nid not in X.Graph(X.subject_of(nid)).nodes:
-                errs.append(f"{where}：图谱里没有 {nid}")
-        if it.get("uses"):
-            mixed_n += 1
+        if scope:
+            node, mixed = check_unit_item(it, step, scope, where, errs)
+            mixed_n += mixed
+            if node in scope["review"]:
+                asked.add(node)
+        elif step not in UNIT_STEPS:
+            for nid in [x for x in [it.get("node")] + list(it.get("uses") or []) if x]:
+                if nid not in X.Graph(X.subject_of(nid)).nodes:
+                    errs.append(f"{where}：图谱里没有 {nid}")
         if step == "redo" and not it.get("mistake"):
             errs.append(f"{where}：消错题的每道题都要写 mistake（是哪道错题的同类题，错题编号 m…）")
-        if (step == "diagnose" or step in UNIT_STEPS) and not it.get("node"):
+        if step == "diagnose" and not it.get("node"):
             errs.append(f"{where}：{STEPS.get(step, '')}的每道题都要标 node（考的是哪个知识点）")
         if it.get("visual"):
             errs += [f"{where}：{e}" for e in X.check_visual(it["visual"])]
 
-    # ---- 按阶段的难度要求（举一反三是中等、深入探究是挑战）
+    # ---- 按阶段的难度要求（举一反三是中等，单元小结两项均为挑战）
     n = len(items)
     if step == "transfer" and n:
         if not 4 <= n <= 6:
@@ -196,28 +258,19 @@ def validate(spec):
             errs.append("举一反三是中等难度：除了最多 1 道热身题，其余都要 level ≥ 2（两步以上、反过来问、找错、换了情境）")
         if apply_n < 2:
             errs.append("举一反三至少 2 道要想好几步的综合题（type 写 apply 分问，或 solve 写过程）")
-    if step == "explore" and n:
-        if not 3 <= n <= 5:
-            errs.append("深入探究 3–5 道题")
-        if any(v < 3 for v in levels):
-            errs.append("深入探究每道题都是 level 3（综合几个知识点、真实问题、要好几步）")
-        if apply_n < 2:
-            errs.append("深入探究至少 2 道要想好几步的大题（type 写 apply 分问，或 solve 写过程）")
-        if mixed_n * 2 < n:
-            errs.append("深入探究至少一半的题要综合用到别的知识点：在 uses 里列出这道题还用到的知识点编号（本单元或以前学过的）")
+    if step in UNIT_STEPS and any(v < 3 for v in levels):
+        errs.append(f"{STEPS[step]}每道大题都要 level 3（综合多个知识点、要想好几步）")
     if step == "review" and n:
-        if not 6 <= n <= 12:
-            errs.append("单元复习 6–12 道题")
-        if unit:
-            ids = {s["id"] for s in unit["stages"]}
-            asked = {it.get("node") for it in items if it.get("node") in ids}
-            if len(asked) < min(3, len(ids)):
-                errs.append(f"单元复习要考到这个单元至少 {min(3, len(ids))} 个不同的知识点（现在 {len(asked)} 个）")
-        if apply_n < 1:
-            errs.append("单元复习至少 1 道要想好几步的综合题（apply 或 solve）")
-    flat = expand(items)
-    if len(flat) > 24:
-        errs.append(f"应用题拆开后一共 {len(flat)} 问，太多了（最多 24）：少出几道，或者小问少一点")
+        if apply_n < 2:
+            errs.append("单元复习至少 2 道要想好几步的大题（type 写 apply 分问，或 solve 写过程）")
+        if scope and len(scope["review"]) + len(scope["earlier"]) > 1 and mixed_n * 2 < n:
+            errs.append("单元复习至少一半的题要综合用到别的知识点，在 uses 里列出其他编号")
+        if scope and len(asked) < scope["reviewMinNodes"]:
+            errs.append(f"单元复习要考到这个单元至少 {scope['reviewMinNodes']} 个不同的知识点（现在 {len(asked)} 个）")
+    if not errs:
+        count = len(expand(items))
+        if count > 24:
+            errs.append(f"应用题拆开后一共 {count} 问，太多了（最多 24）：少出几道，或者小问少一点")
     return errs
 
 
@@ -242,12 +295,32 @@ def warn_spec(spec):
 clean_svg = X.clean_svg
 
 
+def proofread_items(items):
+    """只给出题 agent 复读大题用。白名单摘取题面，不带答案、步骤、提示或排好序的配对。"""
+    def prompt(it):
+        fields = {k: it[k] for k in ("type", "q", "unit", "options") if k in it}
+        if it.get("visual") or it.get("svg"):
+            fields["figure"] = True
+        return fields
+
+    result = []
+    for no, it in enumerate(items, 1):
+        if it.get("type") in APPLY_TYPES:
+            item = dict(prompt(it), no=no)
+            if it.get("scene"):
+                item["scene"] = it["scene"]
+            if it["type"] == "apply":
+                item["parts"] = [prompt(p) for p in it["parts"]]
+            result.append(item)
+    return result
+
+
 def cmd_build(a, lr):
     try:
         spec = X.read_json(a.spec)
     except (OSError, json.JSONDecodeError) as e:
         X.fail(f"读不了题目文件：{e}")
-    errs = validate(spec)
+    errs = validate(spec, lr)
     if spec.get("step") == "redo" and lr.exists:
         for mid in sorted({it.get("mistake") for it in spec.get("items") or [] if it.get("mistake")}):
             if not M.find(lr, mid)[2]:
@@ -261,7 +334,7 @@ def cmd_build(a, lr):
     errs += quality
     if errs:
         X.emit({"ok": False, "errors": errs,
-                "fix": "按 errors 逐条改题目 JSON，再运行 build。图文不一致、图泄露答案的题，孩子会做得莫名其妙。"})
+                "fix": "按 errors 逐条改题目 JSON，复核题意、配图和答案，再运行 build。"})
         sys.exit(2)
     session = "p" + datetime.now().strftime("%Y%m%d%H%M") + format(random.randrange(16 ** 4), "04x")
     node = spec.get("node") or spec["step"]
@@ -288,14 +361,18 @@ def cmd_build(a, lr):
         f.write(html)
     X.save_json(os.path.join(out_dir, base + ".spec.json"),
                 dict(spec, session=session, title=title, items=items, groups=len(spec["items"]), source=spec["items"]))
-    X.emit({"ok": True, "session": session, "page": html_path, "items": len(items),
+    proofread = proofread_items(spec["items"])
+    review = "逐条看 warnings，有问题先改题并重新 build。" if warnings else ""
+    if proofread:
+        review += ("发题前必须复审大题歧义。只读 proofread 的题面，另核对原图和选项。"
+                   "逐问尝试另一种合理读法，检查时间顺序、对象指代、沿用或改变的条件、范围和所求。"
+                   "若有歧义，改题，逐问验算，重新 build 并复审。确认题意明确后才能推送或给出网页。")
+    X.emit({"ok": True, "session": session, "items": len(items), "groups": data["groups"],
+            "warnings": warnings, "review": review, "proofread": proofread, "page": html_path,
             "tellKid": "打开这个网页做题。判断题 1 次机会，别的题 2 次，不会可以点提示。做完点「复制学习记录」，回到这里粘贴发送。",
             "panel": {"tool": "xg_open_practice", "args": {"workspace": os.path.dirname(lr.dir), "session": session},
                       "note": "接好了右侧互动面板就用这个工具把题推到学习台（盖在地图上弹出，不开新页面）；deskOpen 是 false 就先 xg_open_map。孩子做完记录会自动发回来"},
-            "expectFile": data["fileName"],
-            "warnings": warnings,
-            "review": ("先逐条看 warnings：真有问题就改 JSON 重新 build（会得到新的练习编号），确认没问题再把网页给孩子。"
-                       if warnings else "")})
+            "expectFile": data["fileName"]})
 
 
 def stage_of(node):
@@ -312,7 +389,9 @@ def page_data(spec):
     """练习网页要的数据（题目、编号、标题、学段）。网页文件和右侧互动面板（mcp_server.py）共用。"""
     node = spec.get("node") or spec.get("step") or "diagnose"
     short = re.sub(r"^[a-z]+_", "", node)
-    items = [dict(it, stage=it.get("stage") or stage_of(it.get("node") or spec.get("node")),
+    # 单元题可能回用小学知识点。用当前单元的学段配键盘，避免初高中写方程时缺少符号。
+    unit_stage = stage_of(node) if spec.get("step") in UNIT_STEPS else None
+    items = [dict(it, stage=it.get("stage") or unit_stage or stage_of(it.get("node") or spec.get("node")),
                   tries=it.get("tries") or tries_of(it)) for it in spec["items"]]
     stage = stage_of(spec.get("node")) or (items[0]["stage"] if items else None)
     # 朗读（小喇叭）：一二年级的题默认有；题目 JSON 里 "read": true / false 可以强制开关（比如三年级识字慢的孩子）
@@ -423,8 +502,9 @@ def find_spec(lr, session):
 
 def evaluate(trace, spec):
     s = trace.get("summary") or {}
-    total = s.get("total") or len(trace.get("items", [])) or 1
-    final, first = s.get("finalCorrect", 0) / total, s.get("firstTryCorrect", 0) / total
+    # 页面从 total 中扣除了待批改的解答题。若全部是说理题，0 表示没有自动判分项。
+    total = s.get("total", len(trace.get("items", [])))
+    final, first = s.get("finalCorrect", 0) / max(1, total), s.get("firstTryCorrect", 0) / max(1, total)
     out = {"step": trace.get("step"), "node": trace.get("node"), "total": total,
            "firstTryRate": round(first, 2), "finalRate": round(final, 2), "hints": s.get("hints", 0),
            "minutes": round(s.get("durationMs", 0) / 60000, 1)}
@@ -441,11 +521,15 @@ def evaluate(trace, spec):
         if step in UNIT_STEPS:
             mark = "reviewed" if step == "review" else "explored"
             out["unit"] = trace.get("node")
-            out["next"] = (f"learner.py unit {trace.get('node')} {mark} --evidence records/<记录文件>（不加星，单元小结上记一笔）" if out["passed"] else
-                           "这次没过：不记。看 wrongOrSlow 是哪几个知识点，挑 1–2 个回去讲一讲、练一练，过几天再来")
-            if step == "explore":
-                out["next"] = ("先看 solve（解答题的过程）逐个批改，再定：自动判分的题过了、过程也基本对，就 " + out["next"]
-                               if out["passed"] else out["next"])
+            out["byNode"] = s.get("byNode") or {}
+            record = f"learner.py unit {out['unit']} {mark} --evidence records/<记录文件>（不加星，单元小结上记一笔）"
+            if not total:
+                out.update(passed=None, firstTryRate=None, finalRate=None, rule="没有自动判分的小问，全部由老师批改")
+                out["next"] = "逐问对照 solve 的得分点批改，过程基本正确再记：" + record
+            elif out["passed"]:
+                out["next"] = record
+            else:
+                out["next"] = "这次没过：不记。看 wrongOrSlow 是哪几个知识点，挑 1–2 个回去讲一讲、练一练，过几天再来"
     elif step == "redo":
         out["rule"] = "按错题分开判：一道错题的同类题全部一次答对，就可以消了（孩子自己选消不消）"
     elif step == "diagnose":
@@ -466,6 +550,10 @@ def evaluate(trace, spec):
              "firstTry": t.get("firstTry"), "finalCorrect": t.get("finalCorrect"),
              "tries": [x.get("answer") for x in t.get("attempts", [])], "hints": t.get("hints", 0),
              "seconds": round(t.get("timeMs", 0) / 1000)}
+        if step in UNIT_STEPS and q.get("part"):
+            d.update(no=q.get("no"), part=q["part"], parts=q.get("parts"))
+            if t.get("pending"):
+                d.update(pending=True, firstTry=None, finalCorrect=None)
         pr = process_of(t)
         if pr:
             d["process"] = pr
@@ -483,6 +571,11 @@ def evaluate(trace, spec):
         out["solve"] = solve
         out["solveHow"] = ("逐道对照 steps（得分点）看 work（孩子说 / 写的过程，workMath 是页面转成的算式，可能有语音识别错字，按意思读）："
                            "哪几步做到了、哪一步缺了或错了。最后结果对、过程缺步的，告诉他考试要写全；needsTeacher 的题（没有标准答案）由你判对错")
+        if step in UNIT_STEPS and out["passed"]:
+            out["next"] = "自动判分部分已过。先逐问批改 solve，过程也基本正确再记：" + out["next"]
+    if step == "explore" and (spec or {}).get("groups") == 1 and spec.get("items"):
+        out["parts"] = detail
+        out["scene"] = spec["items"][0].get("scene", "")
     detail = [d for d in detail if not any(x["qid"] == d["qid"] and x["needsTeacher"] for x in solve)]
     out["wrongOrSlow"] = [d for d in detail if not d["firstTry"] or d["seconds"] > 90]
     # 提交前的过程：自己改对、犹豫、先看提示、答得太快、离开页面（只用来讲评，不影响是否通过）
@@ -657,6 +750,9 @@ def cmd_code(a, lr):
     ev["note"] = "只有结果码，没有逐题记录：可以判断通没通过，讲错题时需要问孩子哪几题错了。最好请孩子在完成页点「复制学习记录」再粘贴一次"
     if spec.get("step") == "diagnose":
         ev["note"] = "摸底只有结果码判断不了哪个知识点没会：请孩子在完成页点「复制学习记录」粘贴过来，再用 practice.py result"
+    if spec.get("step") in UNIT_STEPS and any(q["type"] == "solve" for q in spec["items"]):
+        ev["passed"] = None
+        ev["next"] = ev["note"] = "结果码缺少解题过程，先别记单元成绩。请孩子复制完整学习记录，再用 practice.py result 逐问批改"
     if lr.exists:
         X.save_json(os.path.join(lr.records_dir, f"{X.today()}-code-{tail.lower()}.json"),
                     {"schema": "xg-trace-code/1", "code": a.code, "session": spec.get("session"), **trace})

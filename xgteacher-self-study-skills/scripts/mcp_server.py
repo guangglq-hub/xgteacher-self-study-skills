@@ -12,6 +12,8 @@
 给 AI 用的工具（visibility 含 model）：
     xg_open_map       {workspace, subject?}  在右侧打开学习台（闯关地图）。一个任务里打开一次就行
     xg_open_practice  {workspace, session}   把一套练习推到学习台（不开新页面；学习台没开着会提示先 xg_open_map）
+    xg_open_demo      {workspace, spec}      推送可拖动的演示，也可以用 session 重开已有演示
+    xg_clear_demo     {workspace, session}   只擦掉这次讲解的画板，不改练习或进度
     xg_focus          {workspace, node}      孩子说「我要学 XX」、确认过以后：把「我在这」挪到那一关，学习台切到那个单元并播引导动效
 只给页面用的工具（visibility 只有 app，AI 看不到）：
     xg_page_data      {kind, workspace, …}   页面要的数据（地图 / 题目 / 学习台里做题用的整页）
@@ -41,6 +43,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xglib as X  # noqa: E402
 import learner as L  # noqa: E402
 import practice as P  # noqa: E402
+import demo as D  # noqa: E402
 import mistakes as M  # noqa: E402
 import update as U  # noqa: E402
 
@@ -65,6 +68,7 @@ RES_PRACTICE = page_uri("practice", ("practice", "practice.html"))
 RES_MAP = page_uri("map", ("map", "map.html"))
 SESSION_RE = re.compile(r"p\d{12}[0-9a-f]{4}")
 DESK_FILE = ".xg-desk.json"      # 学习档案里：推给学习台的练习、学习台最近一次来问的时间（不放内存，WorkBuddy 可能起好几个服务进程）
+DEMO_FILE = ".xg-demo.json"      # 画板独立存放，以免轮询或练习存档写回过期画面
 DESK_ALIVE = 15                  # 学习台这么多秒内来问过，就算开着
 FOCUS_KEEP = 180                 # xg_focus 之后这么多秒内打开的学习台，一打开就带过去
 # WorkBuddy 会把第一次拿到的页面一直留在内存里用（技能更新了也不换），直到家长完全退出 WorkBuddy 再打开。
@@ -73,8 +77,10 @@ STALE_TELL = ("右边的学习台还是更新前的旧页面：WorkBuddy 把旧�
               "请家长完全退出 WorkBuddy（菜单栏 WorkBuddy → 退出，或按 ⌘Q；只关窗口不行），再打开、新建任务。")
 
 INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧学习台：一个任务里用 xg_open_map 打开一次（闯关地图、关卡详情、做题都在这一个页面里）。"
-                "练习用 practice.py build 生成后，用 xg_open_practice 推到学习台，题目以遮罩盖在地图上弹出，不开新页面。"
-                "孩子做完，学习台会自动存好学习记录并发来「我做完练习了……（练习编号 p…）」，这时运行 practice.py review <练习编号> 拿评价。"
+                "讲解时直接用 xg_open_demo(workspace, spec) 推送右侧画板，左侧只问一个短问题，等孩子回答。"
+                "1–4 年级一轮讲一个点，最多两个紧密相关的点。孩子理解后用 xg_clear_demo(workspace, session) 擦掉画板。"
+                "练习用 practice.py build 生成后，先按 review 对 proofread 中的大题逐问复审歧义，确认无误再用 xg_open_practice 推到学习台。"
+                "孩子做完，收到 XGR1 学习记录时用 practice.py result 存档和评价，只有旧页面已经自动保存才用 practice.py review <练习编号>。"
                 "孩子说「我要学 XX」：kg.py locate 找单元，反问一句确认，确认了再用 xg_focus 把学习台带过去。")
 
 
@@ -85,9 +91,21 @@ def ui_meta(resource, model=True):
 
 
 WS = {"type": "string", "description": "孩子的工作空间文件夹的绝对路径（里面有「学习档案/」）"}
+DEMO_SESSION = {"type": "string", "description": "演示编号 d…"}
+DEMO_AT = {"type": "number", "description": "推送时间，区分同一演示的不同次推送"}
 TOOLS = [
+    {"name": "xg_open_demo", "title": "把互动演示推到学习台",
+     "description": "直接传 spec 推送画板，或传已生成的 session，二选一。右侧只演示，左侧问一个短问题并等孩子回答。"
+                    "孩子理解后用返回的 session 调 xg_clear_demo。不判分，不覆盖练习。",
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": DEMO_SESSION,
+                         "spec": {"type": "object", "description": "按 build/demo.md 给 node、title、type 和该类型的参数。question 可省略。"}},
+                     "required": ["workspace"]}},
+    {"name": "xg_clear_demo", "title": "擦掉这次演示",
+     "description": "孩子理解后，传 xg_open_demo 返回的 session。只擦这次演示，重复调用安全，不影响练习和进度。",
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": DEMO_SESSION, "demoAt": DEMO_AT},
+                     "required": ["workspace", "session"]}},
     {"name": "xg_open_practice", "title": "把练习推到学习台",
-     "description": "把一套练习推到右侧的学习台，题目以遮罩弹在闯关地图上（不开新页面）。先用 practice.py build 生成练习，拿到练习编号 session。"
+     "description": "把一套练习推到右侧的学习台，题目以遮罩弹在闯关地图上（不开新页面）。先用 practice.py build 生成练习，大题按 review 复审无歧义后再传入对应的 session。"
                     "学习台没开着时结果会说，先用 xg_open_map 打开，题目会自动弹出。孩子做完会自动发回结果。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": {"type": "string", "description": "练习编号，比如 p202612021030ab12"}},
                      "required": ["workspace", "session"]}},
@@ -104,8 +122,8 @@ TOOLS = [
      "_meta": ui_meta(RES_MAP)},
     {"name": "xg_page_data", "title": "页面数据（页面自己用）",
      "description": "右侧页面打开后取数据用，AI 不用调。",
-     "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["practice", "map"]}, "workspace": WS,
-                                                      "session": {"type": "string"}, "subject": {"type": "string"},
+     "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["practice", "practice_page", "demo_page", "map"]}, "workspace": WS,
+                                                      "session": {"type": "string"}, "subject": {"type": "string"}, "demoAt": DEMO_AT,
                                                       "page": {"type": "string", "description": "页面自己的版本"}},
                      "required": ["kind", "workspace"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
@@ -164,6 +182,8 @@ def brief(args):
             out.append(f"{k}=<照片 {len(str(v))} 字符>")
         elif k == "record":
             out.append(f"record=<{len(json.dumps(v, ensure_ascii=False))} 字节>")
+        elif k == "spec":
+            out.append("spec=<演示参数>")
         elif k == "lines":
             out.append(f"lines=<{len(v) if isinstance(v, list) else 0} 行>")
         else:
@@ -186,14 +206,14 @@ def captured():
         raise ToolError(msg or buf.getvalue().strip() or "出错了")
 
 
-def learner_at(workspace):
+def learner_at(workspace, allow_new=False):
     if not workspace or not isinstance(workspace, str) or not os.path.isabs(workspace):
         raise ToolError("workspace 要给孩子工作空间文件夹的绝对路径")
     ws = os.path.realpath(workspace)
     if os.path.basename(ws) == "学习档案":
         ws = os.path.dirname(ws)
     lr = X.Learner(ws)
-    if not os.path.isdir(lr.dir):
+    if not os.path.isdir(lr.dir) and not (allow_new and os.path.isdir(ws)):
         raise ToolError(f"这个文件夹里没有「学习档案/」：{ws}")
     return ws, lr
 
@@ -269,13 +289,96 @@ def progress_version(lr):
     return round(v, 3)
 
 
+def demo_spec(lr, session):
+    try:
+        return D.load(lr, session)
+    except (ValueError, OSError) as e:
+        raise ToolError(str(e))
+
+
+def current_demo(lr):
+    d = X.load_json(os.path.join(lr.dir, DEMO_FILE)) or {}
+    # 未取走的推送只保留几分钟。已展示的画板由老师主动擦除。
+    return d if d.get("delivered") or time.time() - d.get("at", 0) < FOCUS_KEEP else {}
+
+
+@contextlib.contextmanager
+def edit_demo(lr):
+    """取图、换图、擦图可能来自不同的 MCP 进程。比较编号和写回必须在同一把锁里。"""
+    path = os.path.join(lr.dir, DEMO_FILE)
+    with open(path + ".lock", "a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        old = current_demo(lr)
+        updated = old.copy()
+        yield updated
+        if old != updated:
+            X.save_json(path, updated)
+
+
+def open_demo(args):
+    if ("spec" in args) == ("session" in args):
+        raise ToolError("请传 spec 或 session，二选一")
+    ws, lr = learner_at(args.get("workspace"), allow_new="spec" in args)
+    st = desk_state(lr)
+    session = args.get("session")
+    spec = args["spec"] if "spec" in args else demo_spec(lr, session)
+    stale = page_stale(st)
+    offline = stale or not lr.exists
+    try:
+        if offline:
+            # 兼容已有离线页。直接传参数时只在不能用学习台的情况下生成 HTML。
+            page = os.path.join(lr.dir, "讲解演示", session + ".html") if session else None
+            if not page or not os.path.isfile(page):
+                with captured():
+                    built = D.build(lr, spec)
+                session, page = built["session"], built["page"]
+        elif "spec" in args:
+            session = D.prepare(lr, spec)
+    except (ValueError, OSError) as e:
+        raise ToolError(str(e))
+    out = {"kind": "demo", "workspace": ws, "session": session, "title": spec["title"],
+           "question": spec.get("question"), "deskOpen": time.time() - st.get("seenAt", 0) < DESK_ALIVE}
+    ask = D.interaction_prompt(spec)
+    if offline:
+        out.update(page=page, deskOpen=False)
+        if stale:
+            out.update(stalePage=True, tellParent=STALE_TELL)
+        return text_result(f"当前学习台无法接收演示，请打开离线画板 {page}。" + ask + "孩子理解后关闭离线画板。", out)
+    with edit_demo(lr) as board:
+        board.clear()
+        board.update(session=session, title=spec["title"], node=spec["node"], at=time.time())
+        out["demoAt"] = board["at"]
+    msg = "已推送到学习台。" if out["deskOpen"] else "请用 xg_open_map 打开学习台，演示会自动出现。"
+    return text_result(msg + ask + f"孩子理解后用 xg_clear_demo 擦掉演示，session 为 {session}。", out)
+
+
 def call_tool(name, args):
     args = args or {}
+    if name == "xg_open_demo":
+        return open_demo(args)
+    if name == "xg_clear_demo":
+        ws, lr = learner_at(args.get("workspace"))
+        session = args.get("session")
+        if not isinstance(session, str) or not D.SESSION.fullmatch(session):
+            raise ToolError("互动演示编号不对")
+        with edit_demo(lr) as board:
+            if board.get("session") == session and args.get("demoAt", board["at"]) == board["at"]:
+                board.clear()
+        return text_result("这次演示已擦掉。" if not board else "当前是另一张画板，已保留。",
+                           {"kind": "demoCleared", "workspace": ws, "session": session, "cleared": not board})
     if name == "xg_open_practice":
         ws, lr = learner_at(args.get("workspace"))
         spec = practice_spec(lr, args.get("session"))
-        n = len(spec.get("items", []))
+        n = spec.get("groups") or len(spec.get("items", []))
         st = desk_state(lr)
+        with edit_demo(lr) as board:
+            board.clear()
         st["pending"] = {"session": spec["session"], "title": spec.get("title"), "node": spec.get("node"), "at": time.time()}
         save_desk(lr, st)
         alive = time.time() - st.get("seenAt", 0) < DESK_ALIVE
@@ -288,10 +391,10 @@ def call_tool(name, args):
                                      "items": n, "deskOpen": False, "stalePage": True, "tellParent": STALE_TELL})
         if alive:
             msg = (f"练习「{spec.get('title')}」（{n} 道题）已经推到学习台，题目会盖在地图上弹出。孩子做完，学习台会自动存好记录并在对话里说"
-                   f"「我做完练习了」，那时运行 practice.py review {spec['session']} 看评价。孩子做题时别催，等消息。")
+                   "「我做完练习了」，收到学习记录用 practice.py result 读取。孩子做题时别催，等消息。")
         else:
             msg = (f"练习「{spec.get('title')}」（{n} 道题）已经准备好，但右侧的学习台现在没开着：请调用 xg_open_map 打开学习台，"
-                   f"题目会自动弹出（不用再调 xg_open_practice）。孩子做完会自动发回，那时运行 practice.py review {spec['session']}。")
+                   "题目会自动弹出（不用再调 xg_open_practice）。孩子做完会自动发回，收到学习记录用 practice.py result 读取。")
         return text_result(msg, {"kind": "practice", "workspace": ws, "session": spec["session"], "title": spec.get("title"),
                                  "items": n, "deskOpen": alive})
     if name == "xg_focus":
@@ -314,6 +417,8 @@ def call_tool(name, args):
             L.refresh_maps(lr, [subject])
         name_ = g.nodes[node]["name"]
         st = desk_state(lr)
+        with edit_demo(lr) as board:
+            board.clear()
         st["focus"] = {"node": node, "chapter": ch["id"], "book": b["id"], "at": time.time()}
         save_desk(lr, st)
         alive = time.time() - st.get("seenAt", 0) < DESK_ALIVE
@@ -336,7 +441,10 @@ def call_tool(name, args):
             note_page(lr, st, args.get("page"))
         save_desk(lr, st)
         pend = st.get("pending")
+        board = current_demo(lr)
         return text_result("ok", {"pending": pend if pend and P.find_spec(lr, pend.get("session")) else None,
+                                  "demo": board if board and not board.get("delivered") else None,
+                                  "demoSession": board.get("session"), "demoAt": board.get("at"),
                                   "progressVersion": progress_version(lr),
                                   # AI 刚用 xg_focus 指的那一关：学习台切过去、播引导动效（同一个 at 只播一次）
                                   "focus": st.get("focus") if time.time() - (st.get("focus") or {}).get("at", 0) < FOCUS_KEEP else None,
@@ -357,6 +465,19 @@ def call_tool(name, args):
         ws, lr = learner_at(args.get("workspace"))
         if args.get("kind") == "practice":
             data = P.page_data(practice_spec(lr, args.get("session")))
+        elif args.get("kind") == "demo_page":
+            session = args.get("session")
+            spec = demo_spec(lr, session)
+            with captured():
+                html = D.render(spec)
+            # 渲染期间也可能收到擦图或换图请求。旧版客户端不传 demoAt，仍可直接取页。
+            with edit_demo(lr) as board:
+                matches = board.get("session") == session
+                if "demoAt" in args and (not matches or board["at"] != args["demoAt"]):
+                    raise ToolError("这次演示已被擦掉或替换，请重新轮询")
+                if matches:
+                    board["delivered"] = True
+            return text_result("ok", {"html": html, "session": session})
         elif args.get("kind") == "practice_page":
             # 学习台里做题：整页练习（题目打包进页面），学习台放进遮罩里的 iframe
             data = P.page_data(practice_spec(lr, args.get("session")))
@@ -373,7 +494,7 @@ def call_tool(name, args):
             note_page(lr, st, args.get("page"))
             save_desk(lr, st)
         else:
-            raise ToolError("kind 只能是 practice、practice_page 或 map")
+            raise ToolError("kind 只能是 practice、practice_page、demo_page 或 map")
         return text_result("ok", {"data": data})
     if name == "xg_log":
         lines = args.get("lines") if isinstance(args.get("lines"), list) else []

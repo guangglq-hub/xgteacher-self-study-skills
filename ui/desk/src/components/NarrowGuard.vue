@@ -27,6 +27,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", update));
     <p v-if="inPanel">把右侧面板的<b>左边</b>往左拖，拉宽一点，地图就能接着用了。</p>
     <p v-else>把浏览器窗口拉宽一点，地图就能接着用了。</p>
     <small>现在 {{ width }} · 至少 {{ MIN_WIDTH }}</small>
+    <slot />
     <div class="narrow-brand"><img :src="LOGO" alt="">小高老师 · AI 自学 skill</div>
   </div>
 </template>

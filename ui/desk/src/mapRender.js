@@ -281,19 +281,20 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
   });
 
   // 终点：宝箱 / 奖杯，以及以后通往哪里
-  // 终点也是「单元小结」这一站：点开有单元复习、深入探究（全部点亮后才能探究）。复习过、探究过的在旁边挂小牌
+  // 终点也是「单元小结」这一站：点开有单元复习、一道难题（全部点亮后解锁）。
   const t = tally(ch.stages);
   const je = J[S], cx = je.x + lastDir * 34, allDone = t.total && t.done === t.total;
   const um = (core.unitMarks && core.unitMarks(ch.id)) || {};
-  let ug = '<g class="stage unit-end' + (sel === "@unit" ? " sel" : "") + '" tabindex="0" role="button" data-id="@unit" aria-label="单元小结：单元复习、深入探究">' +
-    "<title>单元小结：单元复习、深入探究</title>" +
+  const unitLabel = "单元小结 · 单元复习" + (um.reviewed ? "（已复习）" : "") + "、一道难题" + (um.explored ? "（已得难题徽章）" : "");
+  let ug = '<g class="stage unit-end' + (sel === "@unit" ? " sel" : "") + '" tabindex="0" role="button" data-id="@unit" aria-label="' + unitLabel + '">' +
+    "<title>" + unitLabel + "</title>" +
     '<rect x="' + (cx - 44) + '" y="' + (je.y - 40) + '" width="88" height="96" fill="transparent"/>';
   if (allDone) ug += '<circle class="unit-glow" cx="' + cx + '" cy="' + (je.y - 4) + '" r="40" fill="none" stroke="' + C.yellow + '" stroke-width="6"/>';
   ug += use(allDone ? "i-cup" : "i-chest", cx - 32, je.y - 32, 64, 56);
   const lbl = "单元小结", lw = 74;
   ug += '<rect class="label" x="' + (cx - lw / 2) + '" y="' + (je.y + 30) + '" width="' + lw + '" height="24" fill="' + (allDone ? C.yellow : C.white) + '" stroke="' + C.navy + '" stroke-opacity=".6"/>' +
     '<text x="' + cx + '" y="' + (je.y + 47) + '" font-size="13" font-weight="700" text-anchor="middle" fill="' + C.navy + '">' + lbl + "</text>";
-  // 小牌：复习过（勾）、探究过（徽章）
+  // 小牌：复习过（勾）、难题徽章
   let bx = cx + 30;
   if (um.reviewed) { ug += '<g class="unit-mark"><circle cx="' + bx + '" cy="' + (je.y - 30) + '" r="11" fill="' + C.white + '" stroke="' + C.navy + '" stroke-width="2"/>' + '<g style="color:' + C.navy + '">' + use("i-check", bx - 8, je.y - 38, 16, 16) + "</g></g>"; bx += 24; }
   if (um.explored) ug += '<g class="unit-mark"><circle cx="' + bx + '" cy="' + (je.y - 30) + '" r="12" fill="' + C.yellow + '" stroke="' + C.navy + '" stroke-width="2"/>' + '<g fill="' + C.navy + '">' + use("i-star", bx - 8, je.y - 38, 16, 16) + "</g></g>";

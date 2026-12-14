@@ -301,24 +301,40 @@ class Graph:
                 "similarExercises": [{"id": e["id"], "stem": e["stem"][:80], "similarity": round(s, 2),
                                       "nodes": [self.name_of(x) for x in e["nodes"]]} for s, e in sims[:3]]}
 
+    def _stage_sections(self, chapter):
+        """地图和出题共用同一套关卡。先按节找，再收直接挂在章上的知识点。"""
+        found = {}
+        for place in chapter["sections"] + [chapter["id"]]:
+            for i in self.inn["appears_in"].get(place, []):
+                if self.nodes.get(i, {}).get("kind") in ("concept", "skill"):
+                    found.setdefault(i, place if place != chapter["id"] else None)
+        return found
+
+    def unit_scope(self, chapter_id, prog=None):
+        """同一关可能出现在多册、多章。按地图首次出现划定范围，不按编号前缀或章号猜。"""
+        chapter = self.chapter[chapter_id]
+        current = self._stage_sections(chapter).keys()
+        lit = {i for i in current if prog and prog.done(i)}
+        # 无档案、尚未点亮时也能预制样题。真实复习只从已亮关中选主知识点。
+        review = lit or set(current)
+        order = (self.order(chapter["book"]), chapter["order"])
+        earlier = {}
+        for other in self.chapter.values():
+            if (self.order(other["book"]), other["order"]) < order:
+                for i in self._stage_sections(other):
+                    if i not in current:
+                        earlier[i] = other["id"]
+        return {"current": list(current), "earlier": earlier, "review": review,
+                "reviewMinNodes": min(3, len(review)), "minPoints": min(3, len(current) + len(earlier))}
+
     # 一册书的闯关地图数据（地图网页用）
     def book_map(self, book_id):
         b = self.book[book_id]
-        sec_to_ch = {s: t for s, ts in self.out["is_part_of"].items() for t in ts if self.nodes.get(s, {}).get("kind") == "section"}
         chapters, refs_needed = [], set()
         for ch in b["chapters"]:
-            items, seen, sec_of = [], set(), {}
-            # 先按节收（初高中知识点挂在节上），再收直接挂在单元上的（小学数学）
-            for sec in ch["sections"]:
-                for s in self.inn["appears_in"].get(sec, []):
-                    if self.nodes.get(s, {}).get("kind") in ("concept", "skill"):
-                        sec_of.setdefault(s, sec)
-            for s in [x for sec in ch["sections"] for x in self.inn["appears_in"].get(sec, [])] + self.inn["appears_in"].get(ch["id"], []):
-                if self.nodes.get(s, {}).get("kind") in ("concept", "skill") and s not in seen:
-                    seen.add(s)
-                    items.append(s)
-            items.sort(key=lambda x: (0 if self.nodes[x]["kind"] == "concept" else 1, num_tail(x)))
-            inner = [(s, t) for t in items for s in self.prereqs(t) if s in seen]
+            sec_of = self._stage_sections(ch)
+            items = sorted(sec_of, key=lambda x: (0 if self.nodes[x]["kind"] == "concept" else 1, num_tail(x)))
+            inner = [(s, t) for t in items for s in self.prereqs(t) if s in sec_of]
             layer = {}
 
             def depth(i, stack=()):
@@ -333,8 +349,8 @@ class Graph:
             stages = []
             for k, i in enumerate(items):
                 n = self.nodes[i]
-                needs = [s for s in self.prereqs(i) if s not in seen]
-                far = [t for t in self.unlocks(i) if t not in seen and self.order(book_of(t)) >= b["order"]]
+                needs = [s for s in self.prereqs(i) if s not in sec_of]
+                far = [t for t in self.unlocks(i) if t not in sec_of and self.order(book_of(t)) >= b["order"]]
                 refs_needed.update(needs + far)
                 stages.append({"id": i, "kind": n["kind"], "name": n["name"],
                                "text": (n.get("definition") or n.get("description") or "").strip(),

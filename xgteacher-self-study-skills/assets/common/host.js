@@ -216,11 +216,11 @@
 
   // ---------------------------------------------------------------- XGFrame
   var frame = window.XGFrame = { shape: "", cramped: false, opts: { minWidth: 340 } };
-  // 版式：按宽度和宽高比分三档。页面可以改阈值（opts.wideAt / squareAt / tallRatio / wideRatio）
+  // 默认按宽度和宽高比分档；练习页只看宽度，防止拉高窗口时重排题目。
   function pickShape(w, h) {
     var o = frame.opts, ratio = h > 0 ? w / h : 1.6;
-    if (w < (o.squareAt || 600) || ratio < (o.tallRatio || 0.82)) return "tall";
-    if (w >= (o.wideAt || 900) && ratio >= (o.wideRatio || 1.2)) return "wide";
+    if (w < (o.squareAt || 600) || (!o.byWidth && ratio < (o.tallRatio || 0.82))) return "tall";
+    if (w >= (o.wideAt || 900) && (o.byWidth || ratio >= (o.wideRatio || 1.2))) return "wide";
     return "square";
   }
   frame.update = function () {

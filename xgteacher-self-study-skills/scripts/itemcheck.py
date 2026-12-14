@@ -1,4 +1,4 @@
-"""出题质量检查：图文是否一致、图有没有泄露答案、自画图会不会被裁掉。
+"""出题质量检查：题意是否明确、图文是否一致、图有没有泄露答案、自画图会不会被裁掉。
 
 practice.py build 会调用 check_items(spec)，返回 (errors, warnings)：
 - errors：一定是错的，必须改好才生成网页（例如图下方印着的算式就是正确选项）。
@@ -218,6 +218,24 @@ def same_percent_trap(it):
     return None
 
 
+# 只拦一个高风险语序：先写一个对象出发、到达或折返，再另起一句写单个对象「同时出发」。
+# 「到达 B 时，Q 从 B 出发」「P、Q 同时出发」「t = 0 时，Q …」有明确参照，不能仅凭“同时”拦题。
+LATE_START = re.compile(
+    r"[。！？；;!?\n]\s*((?:动?点\s*)?(?:[A-Za-zＡ-Ｚａ-ｚ]|[甲乙丙丁](?:车|队|船)?|小[\u4e00-\u9fff])"
+    r"\s*也?同时\s*(?:(?:从|由)[^，。！？；;、\n]{1,12}?)?(?:出发|启程|开始运动))")
+MOTION_EVENT = re.compile(r"折返|返回|掉头|调头|到达|到\s*\w{1,4}\s*(?:后|时)|相遇|停下|变速")
+
+
+def ambiguous_start(text):
+    """定位缺少时间参照的出发语句。其余歧义仍需根据完整题面复核。"""
+    for m in LATE_START.finditer(text):
+        prior = text[:m.start()]
+        start = max(prior.rfind(word) for word in ("出发", "启程", "开始运动"))
+        if start >= 0 and MOTION_EVENT.search(prior, start):
+            return m
+    return None
+
+
 def check_items(spec):
     errors, warnings = [], []
     for k, it in enumerate(spec.get("items") or [], 1):
@@ -225,6 +243,15 @@ def check_items(spec):
         v = it.get("visual") if isinstance(it.get("visual"), dict) else None
         q = str(it.get("q", ""))
         words = " ".join([q, str(it.get("hint", ""))] + [str(o) for o in it.get("options") or []])
+
+        # build 传入的 q 已包含共用题干。共用题干只报一次，小问里的问题标明是第几问。
+        hit = ambiguous_start(q)
+        if hit:
+            shared = it.get("part") and hit.end() <= len(str(it.get("scene", "")).strip())
+            if not shared or it["part"] == 1:
+                label = f"第 {it['no']} 题共用题干" if shared else where
+                errors.append(f"{label}：「{hit.group(1)}」的“同时”有歧义，指最初出发还是后来的事件？"
+                              "一起出发就把各自的起点和共同出发时刻写在同一句，分时出发就点明触发事件或具体时刻。")
 
         if v:
             cap = caption(v)

@@ -57,7 +57,7 @@ const d = computed(() => {
   };
 });
 
-// ---------- 单元小结（点地图终点那一站）：单元复习 + 深入探究
+// ---------- 单元小结（点地图终点那一站）：单元复习 + 一道难题
 const u = computed(() => {
   if (props.view.sel !== "@unit" || !ch.value) return null;
   const core = props.core, c = ch.value, tu = core.tally(c.stages), marks = core.unitMarks(c.id);
@@ -72,7 +72,7 @@ async function sendUnit(kind) {
   b.busy = true;
   const text = kind === "review" ? props.core.unitReviewPrompt(u.value.ch) : props.core.unitExplorePrompt(u.value.ch);
   const r = await sendOrCopy(props.core.inPanel, text, {
-    what: kind === "review" ? "单元复习" : "深入探究", sent: "已发给小高老师，马上出题", copied: "已复制，去 WorkBuddy 粘贴",
+    what: kind === "review" ? "单元复习" : "一道难题", sent: "已发给小高老师，马上出题", copied: "已复制，去 WorkBuddy 粘贴",
     copyFailed: "没复制成功，请手动复制", failCopied: "没发出去，已经复制好了，去对话里粘贴", failManual: "没发出去，请稍后再试",
   });
   ubtn.value[kind] = { label: r.label, done: r.done, busy: false };
@@ -136,26 +136,25 @@ defineExpose({ place });
       <span class="kind"><svg viewBox="0 0 64 56"><use href="#i-cup"/></svg>单元小结</span>
       <span class="status">已点亮 {{ u.tu.done }} / {{ u.tu.total }} 关</span>
       <h3>{{ u.ch.name }}</h3>
-      <ul class="unit-list">
+      <div class="unit-part">
+        <div class="p-head">单元复习<em v-if="u.marks.reviewed" class="u-mark">{{ u.marks.reviewed }} 复习过</em></div>
+        <div class="hint">用 3–5 道挑战题复习已点亮的关卡，不加星。</div>
+        <button class="copy" :class="{ done: ubtn.review.done }" type="button" :disabled="!u.canReview || ubtn.review.busy" @click="sendUnit('review')">
+          {{ ubtn.review.label || (u.canReview ? (core.inPanel ? "开始单元复习" : "复制「单元复习」") : "先点亮一关再来复习") }}
+        </button>
+      </div>
+      <div class="unit-part explore" :class="{ locked: !u.canExplore }">
+        <div class="p-head">一道难题<em v-if="u.marks.explored" class="u-mark gold">已得难题徽章</em></div>
+        <div class="hint">一道压轴题，分 2–5 问。用前面的发现解开最后一问，赢得难题徽章。</div>
+        <button class="copy" :class="{ done: ubtn.explore.done }" type="button" :disabled="!u.canExplore || ubtn.explore.busy" @click="sendUnit('explore')">
+          {{ ubtn.explore.label || (u.canExplore ? (core.inPanel ? (u.marks.explored ? "再来一道难题" : "挑战一道难题") : "复制「一道难题」") : "再点亮 " + u.left + " 关就能挑战") }}
+        </button>
+      </div>
+      <ul class="unit-list" aria-label="本单元关卡">
         <li v-for="x in u.stages" :key="x.id" :class="{ done: x.done }">
           <span class="u-stars"><svg v-for="k in 3" :key="k" viewBox="0 0 24 24" :class="{ on: k <= x.stars }"><use href="#i-star"/></svg></span>{{ x.name }}
         </li>
       </ul>
-
-      <div class="unit-part">
-        <div class="p-head">单元复习<em v-if="u.marks.reviewed" class="u-mark">{{ u.marks.reviewed }} 复习过</em></div>
-        <div class="hint">把这个单元点亮的知识点混在一起考一遍，看看哪里还不稳。不加星。</div>
-        <button class="copy" :class="{ done: ubtn.review.done }" type="button" :disabled="!u.canReview || ubtn.review.busy" @click="sendUnit('review')">
-          {{ ubtn.review.label || (u.canReview ? (core.inPanel ? "开始单元复习" : "复制：单元复习") : "先点亮一关再来复习") }}
-        </button>
-      </div>
-      <div class="unit-part explore" :class="{ locked: !u.canExplore }">
-        <div class="p-head">深入探究<em v-if="u.marks.explored" class="u-mark gold">已得探究徽章</em></div>
-        <div class="hint">更难的题：把这个单元和以前学的知识合起来，解决生活里的真实问题。不加星，过了得探究徽章。</div>
-        <button class="copy" :class="{ done: ubtn.explore.done }" type="button" :disabled="!u.canExplore || ubtn.explore.busy" @click="sendUnit('explore')">
-          {{ ubtn.explore.label || (u.canExplore ? (u.marks.explored ? "再探究一次" : (core.inPanel ? "开始深入探究" : "复制：深入探究")) : "还差 " + u.left + " 关点亮，才能探究") }}
-        </button>
-      </div>
     </template>
     <template v-else-if="d">
       <button class="pop-close" type="button" aria-label="关闭" @click="emit('close')">×</button>

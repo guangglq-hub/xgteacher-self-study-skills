@@ -10,6 +10,7 @@ import BookNav from "./components/BookNav.vue";
 import SubjectGate from "./components/SubjectGate.vue";
 import MistakeBook from "./components/MistakeBook.vue";
 import NarrowGuard from "./components/NarrowGuard.vue";
+import DeskSheet from "./components/DeskSheet.vue";
 
 const props = defineProps({ boot: Object });   // main.js 里的启动状态：{ status, message, xg, inPanel, desk }
 // 页面上显示的数据：新进度到了先播得星动效，星星落下以后才换上（不是一刷新就突然有了）
@@ -35,6 +36,8 @@ watch(core, (c) => {
   else if (!c.DATA[view.book].chapters.some((x) => x.id === view.chapter)) openBook(view.book);
 }, { immediate: true });
 const ready = computed(() => !!(view.book && core.value.DATA[view.book]));
+const demo = computed(() => props.boot.desk?.state.demo);
+const sheetOpen = computed(() => demo.value?.open || props.boot.desk?.state.open);
 
 function pickChapter(id) { view.chapter = id; view.sel = null; }
 function select(id) { view.sel = id; }
@@ -206,13 +209,16 @@ function onKey(e) {
   <div v-if="!ready" class="app" style="grid-template-rows: minmax(0, 1fr)">
     <div class="main"><div class="mapbox"><div class="empty">{{ boot.message || "找不到地图数据" }}</div></div></div>
   </div>
-  <div v-else class="app" @keydown="onKey">
+  <div v-else class="app" :inert="sheetOpen" @keydown="onKey">
     <TopBar :core="core" :view="view" :loading="boot.loadingSubject" @pick-subject="pickSubject" @open-mistakes="openMistakes" />
     <BookNav :core="core" :view="view" :flash="flashCh && flashCh.id" @pick-book="openBook" @pick-chapter="pickChapter" />
     <div ref="mainEl" class="main">
       <MapBoard ref="board" :core="core" :view="view" :waiting="waitingId" :wait-phase="waitPhase" :grow="grow" :guide="guide" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
       <DetailPop ref="detail" :core="core" :view="view" :main-el="mainEl" @jump="jumpTo" @close="view.sel = null" />
-      <button v-if="boot.desk && boot.desk.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">{{ boot.desk.state.chip }}</button>
+      <div v-if="boot.desk && !sheetOpen" class="desk-actions">
+        <button v-if="demo" class="desk-chip" type="button" @click="demo.open = true">再看演示 · {{ demo.title }}</button>
+        <button v-if="boot.desk.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">{{ boot.desk.state.chip }}</button>
+      </div>
       <div v-if="toast" class="map-toast">{{ toast }}</div>
       <MistakeBook v-if="mistakesOpen" :core="core" :act="boot.mistake" :save-photo="boot.savePhoto" @close="mistakesOpen = false" />
       <SubjectGate v-if="gateTab" :core="core" :tab="gateTab" @close="closeGate" @browse="browseSubject" />
@@ -220,17 +226,23 @@ function onKey(e) {
   </div>
 
   <StarFly ref="fly" />
-  <NarrowGuard :in-panel="!!boot.inPanel" />
+  <!-- 只有地图要求 600px。窄栏收起画板或练习也能直接回来。 -->
+  <NarrowGuard v-if="!sheetOpen" :in-panel="!!boot.inPanel">
+    <button v-if="demo" class="desk-chip" type="button" @click="demo.open = true">再看演示</button>
+    <button v-if="boot.desk?.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">接着做练习</button>
+  </NarrowGuard>
 
-  <!-- 做题遮罩：题目盖在地图上做，不开新页面。没做完先回地图时 iframe 留着，回来接着做 -->
-  <div v-if="boot.desk" class="desk-overlay" :hidden="!boot.desk.state.open">
-    <div class="sheet">
-      <!-- 顶栏单独一条，「回到地图」不压在练习页的按钮上 -->
-      <div class="sheet-bar">
-        <span class="kicker">练习</span><b>{{ boot.desk.state.title }}</b>
-        <button class="desk-close" :class="{ done: boot.desk.state.closeDone }" type="button" @click="boot.desk.hide()">{{ boot.desk.state.closeLabel }}</button>
-      </div>
-      <iframe title="练习" :srcdoc="boot.desk.state.html"></iframe>
-    </div>
-  </div>
+  <DeskSheet v-if="boot.desk" :open="boot.desk.state.open" :inert="demo?.open"
+             kind="练习" aria-label="练习" :title="boot.desk.state.title"
+             :close-label="boot.desk.state.closeLabel" :done="boot.desk.state.closeDone" @close="boot.desk.hide()">
+    <template #actions>
+      <button v-if="demo" class="desk-close" type="button" @click="demo.open = true">再看演示</button>
+    </template>
+    <iframe title="练习" :srcdoc="boot.desk.state.html"></iframe>
+  </DeskSheet>
+  <!-- 手动收起时保留滑块位置。老师擦图时 demo 置空，连同画板和再看入口一起移除。 -->
+  <DeskSheet v-if="demo" :open="demo.open" kind="画板" aria-label="演示画板"
+             :title="demo.title" close-label="收起画板" @close="demo.open = false">
+    <iframe :key="demo.session + ':' + demo.at" :title="demo.title" sandbox="allow-scripts" :srcdoc="demo.html"></iframe>
+  </DeskSheet>
 </template>

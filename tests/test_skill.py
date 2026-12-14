@@ -84,6 +84,22 @@ class GraphData(unittest.TestCase):
         self.assertGreater(len(c["sections"]), 1)
         self.assertTrue(all(st.get("sec") for st in c["stages"]))
 
+    def test_unit_question_scope_matches_all_subject_maps(self):
+        # 复用的知识点可能在多册出现。按地图走到该单元为止，应正好等于出题范围。
+        for subject in X.SUBJECTS:
+            g = X.Graph(subject)
+            seen = set()
+            for book in g.books:
+                for chapter in g.book_map(book["id"])["chapters"]:
+                    with self.subTest(chapter=chapter["id"]):
+                        scope = g.unit_scope(chapter["id"])
+                        ids = {i["id"] for i in chapter["stages"]}
+                        self.assertEqual(set(scope["current"]), ids)
+                        self.assertEqual(set(scope["earlier"]), seen - ids)
+                        self.assertEqual(scope["review"], ids)
+                        self.assertEqual(scope["minPoints"], min(3, len(seen | ids)))
+                        seen.update(ids)
+
     def test_find_and_match(self):
         g = X.Graph("math")
         self.assertEqual(g.find("分子")[0]["id"], "math_3a_rjb_cpt27")
@@ -149,6 +165,19 @@ class LearnerFlow(unittest.TestCase):
     def test_status_without_profile(self):
         _, out = run("learner.py", "status", home=self.home)
         self.assertFalse(out["hasProfile"])
+        self.assertNotIn("explainPace", out)
+
+    def test_early_grades_explain_one_point_then_wait(self):
+        for grade in (1, 4, 5):
+            run("learner.py", "init", "--force", "--nickname", "小禾", "--birth", "2017-09", "--grade", str(grade),
+                "--term", "上", "--unit", "0", "--subject", "math", home=self.home)
+            status = run("learner.py", "status", home=self.home)[1]
+            if grade <= 4:
+                for phrase in ("1 个点", "最多 2 个", "1–3 句", "在对话里", "等孩子回答",
+                               "右侧只演示", "xg_open_demo", "xg_clear_demo"):
+                    self.assertIn(phrase, status["explainPace"])
+            else:
+                self.assertNotIn("explainPace", status)
 
     def test_init_defaults_and_map(self):
         out = self.init_kid()
@@ -439,6 +468,16 @@ class ItemCheck(unittest.TestCase):
 
     def errs(self, *items):
         return self.ic.check_items({"items": list(items)})
+
+    def test_simultaneous_departure_needs_a_clear_reference_event(self):
+        for q in ("甲车从车站出发，在终点掉头。乙车同时出发。",
+                  "动点P从A出发，到B后立即返回。动点Q同时由B出发。"):
+            self.assertTrue(any("同时" in e and "歧义" in e for e in self.errs({"type": "solve", "q": q})[0]))
+        for q in ("t = 0 时，P、Q 分别从 A、B 同时出发。P 到达 B 后折返。Q 到达 A 时，两点同时停止。",
+                  "P 从 A 出发，到达 B 后折返。P 第一次到达 B 时，Q 才从 B 出发。",
+                  "P 从 A 出发，到达 B 后折返。t = 0 时，Q 从 B 出发。",
+                  "甲从学校出发。乙同时从家出发。", "两人同时出发，同时到达。"):
+            self.assertEqual(self.errs({"type": "solve", "q": q})[0], [], q)
 
     def test_sign_convention_must_be_stated(self):
         # 实测：「向东 8 米 / 向西 8 米」连 +8 / −8，题里没说哪个记正，孩子反过来连被判错
@@ -996,7 +1035,7 @@ class SkipChallenge(unittest.TestCase):
 
 
 class QuestionRules(unittest.TestCase):
-    """v1.5：难度分档、4 个选项、按题型给机会、分问题和解答题、单元复习和深入探究、一二年级听题。"""
+    """难度分档、4 个选项、按题型给机会、分问题和解答题、单元复习和一道难题、一二年级听题。"""
 
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="xg-test-")
@@ -1049,7 +1088,43 @@ class QuestionRules(unittest.TestCase):
         self.assertEqual([i["tries"] for i in items], [2, 1, 2, 1, 2])   # 判断题 1 次，其他 2 次
         self.assertEqual(self.spec_of(out)["groups"], 4)
 
-    def test_solve_without_answer_only_in_explore(self):
+    def test_proofread_large_questions_without_answer_keys_even_with_no_warnings(self):
+        code, out = self.build({"node": "math_8a_rjb_cpt27", "step": "practice",
+                                "items": [self.TF, self.APPLY, self.SOLVE]})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out["warnings"], [])
+        self.assertIn("歧义", out["review"])
+        a, b = out["proofread"]
+        self.assertEqual([a["no"], b["no"]], [2, 3])
+        self.assertEqual(a["scene"], self.APPLY["scene"])
+        self.assertEqual([p["q"] for p in a["parts"]], [p["q"] for p in self.APPLY["parts"]])
+        self.assertEqual(b["q"], self.SOLVE["q"])
+        self.assertNotRegex(json.dumps(out["proofread"]), r'"(answer|hint|steps|explain|traps)"')
+        self.assertNotIn("proofread", self.spec_of(out))
+        self.assertNotIn("发题前必须复审", X.read_text(out["page"]))
+
+    def test_ambiguous_departure_blocked_on_shared_scene_and_individual_part(self):
+        spec = X.read_json(os.path.join(SKILL, "build", "examples", "junior.json"))
+        item = spec["items"][0]
+        code, out = self.build(spec)
+        self.assertEqual(code, 0, out)
+        self.assertIn("t = 0 时，P、Q 分别从 A、B 同时出发", out["proofread"][0]["scene"])
+        self.assertEqual(len(out["proofread"][0]["parts"]), 4)
+        self.assertTrue(out["proofread"][0]["figure"])
+        first = "规定向右为正。P 从 A 出发，每秒向右走 3 个单位，到 B 后立即折返，每秒向左走 1 个单位。"
+        second = "Q 同时从 B 出发，每秒向左走 1 个单位。"
+        item["scene"] = first + second
+        code, out = self.build(spec)
+        self.assertNotEqual(code, 0)
+        self.assertNotIn("page", out)
+        self.assertEqual(sum("共用题干" in s and "Q 同时从 B 出发" in s for s in out["errors"]), 1)
+        item["scene"] = first
+        item["parts"][1]["q"] = second + item["parts"][1]["q"]
+        code, out = self.build(spec)
+        self.assertNotEqual(code, 0)
+        self.assertTrue(any("第 1 题第 2 问" in e and "歧义" in e for e in out["errors"]))
+
+    def test_solve_without_answer_only_in_unit_steps(self):
         proof = {k: v for k, v in self.SOLVE.items() if k != "answer"}
         code, out = self.build({"node": "math_8a_rjb_cpt27", "step": "practice", "items": [self.C4, self.TF, proof]})
         self.assertTrue(any("answer" in e for e in out["errors"]))
@@ -1057,19 +1132,82 @@ class QuestionRules(unittest.TestCase):
         code, out = self.build({"node": "math_8a_rjb_cpt27", "step": "practice", "items": [self.C4, self.TF, nosteps]})
         self.assertTrue(any("得分点" in e for e in out["errors"]))
 
-    def test_explore_and_review_are_unit_level(self):
-        mix = {"uses": ["math_7a_rjb_cpt1"]} if "math_7a_rjb_cpt1" in X.Graph("math").nodes else {}
-        items = [dict(self.SOLVE, node="math_8a_rjb_cpt27", **mix), dict(self.APPLY, level=3, node="math_8a_rjb_cpt27", **mix),
+    def test_review_uses_previous_challenge_difficulty(self):
+        mix = {"uses": ["math_7a_rjb_cpt1"]}
+        items = [dict(self.SOLVE, node="math_8a_rjb_cpt27", **mix), dict(self.APPLY, level=3, node="math_8a_rjb_cpt26", **mix),
                  dict({k: v for k, v in self.SOLVE.items() if k != "answer"}, node="math_8a_rjb_cpt24")]
         code, out = self.build({"node": "math_8a_rjb_cpt27", "step": "explore", "items": items})
         self.assertTrue(any("单元编号" in e for e in out["errors"]))
-        code, out = self.build({"node": "math_8a_rjb_ch12", "step": "explore", "items": items})
+        code, out = self.build({"node": "math_8a_rjb_ch12", "step": "review", "items": items})
         self.assertEqual(code, 0, out)
-        code, out = self.build({"node": "math_8a_rjb_ch12", "step": "explore", "items": [dict(i, uses=[]) for i in items]})
+        self.assertEqual([p["no"] for p in out["proofread"]], [1, 2, 3])
+        code, out = self.build({"node": "math_8a_rjb_ch12", "step": "review", "items": [dict(i, uses=[]) for i in items]})
         self.assertTrue(any("uses" in e for e in out["errors"]))
         one_node = [dict(self.C4, level=1, node="math_8a_rjb_cpt27")] * 5 + [dict(self.APPLY, node="math_8a_rjb_cpt27")]
         code, out = self.build({"node": "math_8a_rjb_ch12", "step": "review", "items": one_node})
-        self.assertTrue(any("至少 3 个不同的知识点" in e for e in out["errors"]))
+        for phrase in ("至少 3 个不同的知识点", "3–5 道", "level 3", "至少 2 道"):
+            self.assertTrue(any(phrase in e for e in out["errors"]))
+
+    def test_review_one_lit_point_in_first_unit(self):
+        run("learner.py", "init", "--force", "--nickname", "小禾", "--birth", "2019-10", "--grade", "1",
+            "--term", "上", "--unit", "0", "--subject", "math", home=self.home)
+        node = "math_1a_rjb_cpt1"
+        run("learner.py", "set", node, "mastered", home=self.home)
+        scope = run("kg.py", "scope", "math_1a_rjb_ch1", home=self.home)[1]
+        self.assertEqual([n["id"] for n in scope["current"] if n["lit"]], [node])
+        self.assertEqual(scope["reviewMinNodes"], 1)
+        self.assertFalse(scope["earlier"])
+        spec = {"node": "math_1a_rjb_ch1", "step": "review",
+                "items": [dict(it, node=node, level=3) for it in [self.APPLY, self.APPLY, self.C4]]}
+        code, out = self.build(spec)
+        self.assertEqual(code, 0, out)
+        spec["items"][0]["uses"] = ["math_1a_rjb_cpt2"]
+        self.assertNotEqual(self.build(spec)[0], 0)
+        spec["items"][0].update(node="math_1a_rjb_cpt2", uses=[])
+        self.assertNotEqual(self.build(spec)[0], 0)
+
+    def test_challenge_is_one_shared_problem_with_related_parts(self):
+        node, unit = "math_8a_rjb_cpt27", "math_8a_rjb_ch12"
+        proof = {"type": "solve", "q": "说明理由。", "steps": ["说明对应关系", "利用全等三角形的性质"]}
+        item = dict(self.APPLY, level=3, node=node, uses=["math_8a_rjb_cpt1", "math_7a_rjb_cpt11"],
+                    parts=[*self.APPLY["parts"], proof])
+        spec = {"node": unit, "step": "explore", "items": [item]}
+        code, out = self.build(spec)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((out["groups"], out["items"]), (1, 3))
+        saved = self.spec_of(out)
+        self.assertIn("一道难题", saved["title"])
+        self.assertEqual([p["qid"] for p in saved["items"]], ["q1a", "q1b", "q1c"])
+        self.assertTrue(all(p["scene"] == item["scene"] and p["node"] == node for p in saved["items"]))
+        self.assertEqual(saved["items"][2]["steps"], proof["steps"])
+        for bad in ([], [item] * 3, [dict(self.SOLVE, node=node, uses=item["uses"])], [dict(item, level=2)],
+                    [{k: v for k, v in item.items() if k != "parts"}], [dict(item, parts=[None, None])],
+                    [dict(item, scene="")], [dict(item, parts=[proof])], [dict(item, parts=item["parts"] * 2)],
+                    [dict(item, parts=[proof, proof])], [dict(item, parts=[proof, {"type": "solve", "q": "为什么？"}])]):
+            self.assertNotEqual(self.build(dict(spec, items=bad))[0], 0)
+        item["parts"].extend([dict(proof, q="还需要什么条件？"), dict(proof, q="结论是否依然成立？")])
+        code, out = self.build(spec)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.spec_of(out)["items"][-1]["qid"], "q1e")
+
+    def test_unit_scope_filters_future_foreign_and_duplicate_points(self):
+        import practice
+        unit, node, another = "math_8a_rjb_ch12", "math_8a_rjb_cpt27", "math_8a_rjb_cpt26"
+        scope = run("kg.py", "scope", unit, "--limit", "2", home=self.home)[1]
+        self.assertEqual(len(scope["earlier"]), 2)
+        full = run("kg.py", "scope", unit, "--all-books", home=self.home)[1]
+        self.assertEqual(len(full["earlier"]), scope["earlierCount"])
+        self.assertIn("math_8a_rjb_cpt1", {entry["id"] for entry in full["earlier"]})
+        item = dict(self.APPLY, level=3, node=node, uses=[another, "math_7a_rjb_cpt11"])
+        spec = {"node": unit, "step": "explore", "items": [item]}
+        for invalid in ("math_8a_rjb_cpt37", "math_9b_rjb_cpt1", "physics_8a_rjb_cpt1", "math_8a_rjb_ch11",
+                        "missing", node, another):
+            with self.subTest(invalid=invalid):
+                self.assertTrue(practice.validate(dict(spec, items=[dict(item, uses=[another, invalid])])))
+        for overrides in ({"node": "math_7a_rjb_cpt11"}, {"uses": [another]}, {"uses": another}, {"uses": [{}]},
+                          {"parts": [self.TF, dict(self.TF, node="math_8a_rjb_cpt37")]},
+                          {"parts": [self.TF, dict(self.TF, uses=["math_9b_rjb_cpt1"])]}):
+            self.assertTrue(practice.validate(dict(spec, items=[dict(item, **overrides)])))
 
     def test_unit_marks_show_on_map_without_stars(self):
         before = X.read_json(os.path.join(self.home, "学习档案", "progress.json"))["items"]
@@ -1084,11 +1222,11 @@ class QuestionRules(unittest.TestCase):
 
     def test_solve_evaluation_and_teacher_items(self):
         proof = dict({k: v for k, v in self.SOLVE.items() if k != "answer"}, node="math_8a_rjb_cpt24")
-        items = [dict(self.SOLVE, node="math_8a_rjb_cpt27", uses=["math_8a_rjb_cpt24"]), dict(self.APPLY, level=3, node="math_8a_rjb_cpt27", uses=["math_8a_rjb_cpt24"]), proof]
-        code, out = self.build({"node": "math_8a_rjb_ch12", "step": "explore", "items": items})
+        items = [dict(self.SOLVE, node="math_8a_rjb_cpt27", uses=["math_8a_rjb_cpt24"]), dict(self.APPLY, level=3, node="math_8a_rjb_cpt26", uses=["math_8a_rjb_cpt24"]), proof]
+        code, out = self.build({"node": "math_8a_rjb_ch12", "step": "review", "items": items})
         self.assertEqual(code, 0, out)
         s = out["session"]
-        tr = fake_trace(s, "explore", "math_8a_rjb_ch12", [("math_8a_rjb_cpt27", True)] * 3)
+        tr = fake_trace(s, "review", "math_8a_rjb_ch12", [("math_8a_rjb_cpt27", True)] * 3)
         tr["items"][0].update(type="solve", work=["3x加5等于20", "x等于5"], workMath=["3x + 5 = 20", "x = 5"])
         tr["items"][1]["qid"], tr["items"][2]["qid"] = "q2a", "q2b"
         tr["items"].append({"qid": "q3", "type": "solve", "node": "math_8a_rjb_cpt24", "pending": True, "work": ["……"],
@@ -1099,11 +1237,66 @@ class QuestionRules(unittest.TestCase):
         ev = r["evaluation"]
         self.assertTrue(ev["passed"])
         self.assertEqual(ev["unit"], "math_8a_rjb_ch12")
-        self.assertIn("learner.py unit math_8a_rjb_ch12 explored", ev["next"])
+        self.assertIn("learner.py unit math_8a_rjb_ch12 reviewed", ev["next"])
+        self.assertIn("批改", ev["next"])
         self.assertEqual([x["qid"] for x in ev["solve"]], ["q1", "q3"])
         self.assertEqual(ev["solve"][0]["steps"], self.SOLVE["steps"])
         self.assertTrue(ev["solve"][1]["needsTeacher"])
         self.assertNotIn("q3", [d["qid"] for d in ev["wrongOrSlow"]])   # 等老师批改的不算错
+
+    def test_single_problem_scoring_and_teacher_only_trace(self):
+        import practice
+        unit, node = "math_8a_rjb_ch12", "math_8a_rjb_cpt27"
+        proof = {"type": "solve", "q": "请说明理由", "steps": ["由全等确定对应边"]}
+        item = dict(self.APPLY, level=3, node=node, uses=["math_8a_rjb_cpt24", "math_8a_rjb_cpt26"],
+                    parts=[*self.APPLY["parts"], proof])
+        spec = {"node": unit, "step": "explore", "items": [item]}
+        code, out = self.build(spec)
+        self.assertEqual(code, 0, out)
+        saved = self.spec_of(out)
+        tr = fake_trace(out["session"], "explore", unit, [(node, True), (node, False)])
+        tr["items"][0]["qid"], tr["items"][1]["qid"] = "q1a", "q1b"
+        tr["items"].append({"qid": "q1c", "node": node, "type": "solve", "pending": True, "work": ["对应边相等"]})
+        tr["summary"]["teacher"] = 1
+        ev = practice.evaluate(tr, saved)
+        self.assertFalse(ev["passed"])
+        self.assertEqual(ev["total"], 2)
+        self.assertEqual([d["part"] for d in ev["parts"]], [1, 2, 3])
+        self.assertEqual(ev["wrongOrSlow"][0]["qid"], "q1b")
+        self.assertTrue(ev["solve"][0]["needsTeacher"])
+        self.assertIsNone(ev["parts"][-1]["finalCorrect"])
+        tr["summary"]["finalCorrect"] = 2
+        ev = practice.evaluate(tr, saved)
+        self.assertTrue(ev["passed"])
+        self.assertIn(f"learner.py unit {unit} explored", ev["next"])
+        self.assertIn("批改", ev["next"])
+
+        item["parts"] = [proof, dict(proof, q="对称后结论如何？")]
+        code, out = self.build(spec)
+        self.assertEqual(code, 0, out)
+        tr = fake_trace(out["session"], "explore", unit, [])
+        tr["summary"]["teacher"] = 2
+        tr["items"] = [{"qid": qid, "node": node, "type": "solve", "pending": True, "work": ["证明过程"]} for qid in ("q1a", "q1b")]
+        ev = practice.evaluate(tr, self.spec_of(out))
+        self.assertIsNone(ev["passed"])
+        self.assertIsNone(ev["finalRate"])
+        self.assertFalse(ev["wrongOrSlow"])
+        self.assertEqual(len(ev["solve"]), 2)
+        self.assertIn("批改", ev["next"])
+        short = "XG-" + out["session"][-4:].upper() + "-0-0-0-0"
+        ev = run("practice.py", "code", short, home=self.home)[1]["evaluation"]
+        self.assertIsNone(ev["passed"])
+        self.assertNotIn("learner.py unit", ev["next"])
+
+    def test_previous_explore_records_can_still_be_reviewed(self):
+        import practice
+        node, unit = "math_8a_rjb_cpt27", "math_8a_rjb_ch12"
+        old = {"groups": 3, "items": [dict(self.C4, qid=f"q{i}", node=node) for i in range(1, 4)]}
+        tr = fake_trace("pold", "explore", unit, [(node, True), (node, False), (node, True)])
+        ev = practice.evaluate(tr, old)
+        self.assertTrue(ev["passed"])
+        self.assertNotIn("parts", ev)
+        self.assertIn(f"learner.py unit {unit} explored", ev["next"])
 
     def test_geometry_without_figure_warns_and_low_grades_read_aloud(self):
         geo = dict(self.SOLVE, q="如图，AB = AD，BC = DC，∠BAD = 80°，求 ∠BAC。", answer="40")

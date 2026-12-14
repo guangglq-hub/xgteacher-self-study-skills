@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>动手试一试 · 小高老师</title>
+<style>
+  :root { --ink: #071a3a; --teal: #1f7a6d; --paper: #f5f2e9; --card: #fffdf7; --line: #bdc5ce; --gold: #ffd447; }
+  * { box-sizing: border-box; }
+  body { margin: 0; color: var(--ink); background: var(--paper);
+    font: 16px/1.5 "PingFang SC","Microsoft YaHei",system-ui,sans-serif; font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
+  /* 由 iframe 自己的视口分配空间。标题栏在 iframe 外，无需再减一次。 */
+  main { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; max-width: 1000px;
+    margin: 0 auto; padding: clamp(8px,1.8vh,20px) clamp(12px,3vw,28px); }
+  header, .brand, button, .readout { display: flex; align-items: center; }
+  header, .readout { justify-content: space-between; gap: 10px; }
+  header { height: 40px; margin-bottom: 12px; }
+  .brand { gap: 9px; font-size: 14px; font-weight: 700; }
+  .brand img { border-radius: 50%; border: 1px solid var(--ink); width: 36px; height: 36px; }
+  button { justify-content: center; flex: none; width: 44px; height: 44px; padding: 0; color: inherit;
+    background: var(--card); border: 1px solid var(--line); cursor: pointer; font-weight: 500; line-height: 1;
+    font-family: inherit; font-size: 24px; touch-action: manipulation; }
+  button:enabled:hover { border-color: var(--ink); background: #fff6d1; }
+  button:enabled:active { background: var(--gold); }
+  button:disabled { opacity: .42; cursor: default; }
+  button:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
+  #reset { width: auto; height: 36px; padding: 0 12px; gap: 5px; font-size: 14px; font-weight: 600; }
+  h1 { margin: 0 0 12px; font-size: clamp(20px,3.5vw,28px); line-height: 1.35; text-wrap: balance; }
+  .sheet:not([hidden]), .display { display: flex; flex-direction: column; flex: 1 0 auto; min-width: 0; }
+  .sheet { border: 1px solid var(--line); background: var(--card); box-shadow: 0 8px 24px rgba(7,26,58,.045); }
+  #board { display: block; width: 100%; flex: 1 0 176px; min-height: 176px; cursor: grab;
+    touch-action: none; user-select: none; -webkit-user-select: none; }
+  #board:active { cursor: grabbing; }
+  #board[role="group"] { cursor: default; }
+  #plot [data-part] { cursor: pointer; fill: var(--card); stroke: var(--ink); stroke-width: 2; }
+  #plot [aria-pressed="true"] { fill: var(--gold); }
+  @media (hover: hover) {
+    #plot [aria-pressed="false"]:hover { fill: #edf5f0; }
+  }
+  /* 浏览器给扇形画的默认矩形焦点框会穿过相邻份，键盘焦点沿图形本身描边。 */
+  #plot [data-part]:focus { outline: none; }
+  #plot [data-part]:focus-visible { stroke: var(--teal); stroke-width: 5; }
+  #result { display: grid; grid-template-columns: minmax(0,1fr); align-items: center;
+    padding: clamp(6px,1.35vh,12px) 10px; text-align: center; background: #edf5f0;
+    font-weight: 650; font-size: clamp(18px,2.7vw,22px); line-height: 1.4; }
+  #value, .value-size { grid-area: 1 / 1; }
+  #value { display: flex; justify-content: center; gap: 3px 20px; }
+  #note, .note-size { grid-area: 2 / 1; font-weight: 500; font-size: clamp(15px,2vw,17px); color: #315559; }
+  #note:not(:empty), .note-size { margin-top: 4px; }
+  .note-size, .value-size { visibility: hidden; pointer-events: none; }
+  .note-size::before, .value-size::before { content: attr(data-text); }
+  #controls { display: grid; grid-template-columns: minmax(0,1fr); gap: clamp(6px,1.5vh,16px);
+    padding: clamp(8px,1.8vh,18px) clamp(12px,3vw,28px); font-size: clamp(16px,2.25vw,18px); }
+  .readout { margin-bottom: 4px; font-weight: 600; }
+  .readout output { color: var(--teal); font-size: 18px; line-height: 1.2; white-space: nowrap; text-align: right; }
+  .rail { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 12px; align-items: center; }
+  .track { position: relative; height: 44px; }
+  .track::before, .track::after { content: ""; position: absolute; top: 19px; left: 0; height: 6px; pointer-events: none; }
+  .track::before { width: 100%; background: #d7dedc; }
+  .track::after { width: var(--pos); background: var(--teal); }
+  input[type=range] { position: relative; z-index: 1; display: block; width: 100%; height: 44px; margin: 0; padding: 0;
+    appearance: none; -webkit-appearance: none; border: 0; background: transparent; cursor: grab; touch-action: pan-y; }
+  input[type=range]:active { cursor: grabbing; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 29px; height: 29px; border-radius: 50%;
+    border: 2px solid var(--ink); background: var(--gold); box-shadow: 0 2px 0 var(--ink); }
+  input[type=range]::-moz-range-track { background: transparent; }
+  input[type=range]::-moz-range-thumb { width: 25px; height: 25px; border-radius: 50%; border: 2px solid var(--ink);
+    background: var(--gold); box-shadow: 0 2px 0 var(--ink); }
+  @media (max-height: 540px) {
+    main { padding-block: 6px; }
+    h1 { margin-bottom: 8px; font-size: 20px; }
+    #board { flex-basis: 156px; min-height: 156px; }
+    #controls { gap: 5px; padding-block: 6px; }
+    .readout { margin: 0; line-height: 1.25; }
+  }
+  @media (max-width: 560px) {
+    #value { flex-direction: column; align-items: center; }
+    .rail { gap: 8px; }
+  }
+  @media (max-width: 360px) {
+    .brand { font-size: 13px; gap: 6px; }
+    #reset { gap: 3px; padding: 0 8px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand"><img src="__XG_LOGO__" alt="">小高老师 · AI 自学 skill</div>
+    <button id="reset" type="button" aria-label="重置演示">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M4 3v7h7M4 10a8.5 8.5 0 1 1 .6 6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>重置
+    </button>
+  </header>
+  <h1 id="title">动手试一试</h1>
+  <div class="sheet">
+    <div class="display">
+      <svg id="board" role="img" aria-labelledby="title" aria-describedby="result">
+        <defs><pattern id="dots" patternUnits="userSpaceOnUse" x="8" y="8" width="18" height="18">
+          <circle cx="2" cy="2" r="1" fill="#e6e3d9"/>
+        </pattern></defs>
+        <rect width="100%" height="100%" fill="url(#dots)"/>
+        <g id="plot" stroke-linecap="round" stroke-linejoin="round"></g>
+      </svg>
+      <div id="result" role="status" aria-atomic="true"><div id="value"></div><div id="note"></div></div>
+    </div>
+    <div id="controls"></div>
+  </div>
+</main>
+<script>/*__XG_DEMO__*/</script>
+<script>
+(() => {
+  "use strict";
+  const byId = id => document.getElementById(id);
+  const spec = window.XG_DEMO;
+  if (!spec) {
+    byId("title").textContent = "演示数据没有加载，请让小高老师重新打开。";
+    byId("reset").disabled = true;
+    document.querySelector(".sheet").hidden = true;
+    return;
+  }
+  document.title = spec.title + " · 小高老师";
+  byId("title").textContent = spec.title;
+  // 学习台外框已有标题，独立打开时才显示页内标题。
+  byId("title").hidden = window.parent !== window;
+
+  const ink = "#071a3a", teal = "#1f7a6d", gold = "#ffd447", paper = "#fffdf7", faint = "#b5cec8";
+  const board = byId("board"), plot = byId("plot"), sliders = [], state = {};
+  const clamp = (n,lo,hi) => Math.min(hi,Math.max(lo,n));
+  const fmt = n => String(n).replace("-", "−");
+  const delta = n => (n > 0 ? "+" : "") + fmt(n);
+
+  function svg(kind,attrs,content) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg",kind);
+    for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
+    if (content != null) el.textContent = content;
+    plot.append(el);
+    return el;
+  }
+  function line(x1,y1,x2,y2,color=ink,width=2,dash="none") {
+    svg("line",{x1,y1,x2,y2,stroke:color,"stroke-width":width,"stroke-dasharray":dash});
+  }
+  function dot(cx,cy,r,fill,stroke="none",width=2) {
+    svg("circle",{cx,cy,r,fill,stroke,"stroke-width":width});
+  }
+  function label(x,y,value,size=16,anchor="middle",fill=ink) {
+    svg("text",{x,y,"font-size":size,"text-anchor":anchor,fill,"font-weight":600},value);
+  }
+  function result(value,note="") {
+    const el = byId("value");
+    el.replaceChildren();
+    for (const item of [value].flat()) {
+      const span = document.createElement("span");
+      span.textContent = item;
+      el.append(span);
+    }
+    byId("note").textContent = note;
+  }
+  function control(key,name,min,max,initial,format=fmt) {
+    state[key] = initial;
+    const section = document.createElement("div");
+    const readout = document.createElement("div");
+    const value = document.createElement("output");
+    const rail = document.createElement("div");
+    const track = document.createElement("div");
+    const input = document.createElement("input");
+    readout.className = "readout";
+    rail.className = "rail";
+    track.className = "track";
+    input.id = "range-" + key;
+    input.type = "range";
+    input.min = min;
+    input.max = max;
+    input.step = 1;
+    input.setAttribute("aria-label",name);
+    input.setAttribute("aria-describedby","result");
+    input.oninput = () => { state[key] = input.valueAsNumber; draw(); };
+    value.htmlFor.add(input.id);
+    if (key==="index") {
+      // 给最长的横坐标预留固定宽度，防止切换数据点时控件名反复换行。
+      value.style.minWidth = (Math.max(...spec.points.map(p=>fmt(p.x).length))+1)+"ch";
+    }
+    readout.append(name,value);
+    function nudge(step) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = step < 0 ? "−" : "+";
+      button.setAttribute("aria-label",(step < 0 ? "减小" : "增大") + name);
+      button.onclick = () => { state[key] = clamp(state[key]+step,min,max); draw(); };
+      return button;
+    }
+    const minus = nudge(-1), plus = nudge(1);
+    track.append(input);
+    rail.append(minus,track,plus);
+    section.append(readout,rail);
+    byId("controls").append(section);
+    sliders.push({key,min,max,initial,refresh() {
+      const n = state[key];
+      input.value = n;
+      minus.disabled = n === min;
+      plus.disabled = n === max;
+      value.textContent = format(n);
+      input.setAttribute("aria-valuetext",value.textContent);
+      track.style.setProperty("--pos",(n-min)*100/(max-min)+"%");
+    }});
+  }
+
+  // 分数直接在每一份上操作，选中的份可以彼此不相邻。
+  function initFraction() {
+    const n=spec.parts, bar=spec.shape==="bar";
+    byId("controls").remove();
+    board.setAttribute("role","group");
+    const parts=Array.from({length:n},(_,i)=>svg(bar?"rect":"path",{
+      "data-part":i, role:"button", tabindex:i===0?0:-1, "aria-label":"第 "+(i+1)+" 份"
+    }));
+    function layout() {
+      const w=board.clientWidth,h=board.clientHeight;
+      if (!w || !h) return;
+      if (bar) {
+        const dx=(w-36)/n, height=Math.min(h*.48,w*.34,224);
+        parts.forEach((part,i)=>{
+          part.setAttribute("x",18+i*dx);
+          part.setAttribute("y",(h-height)/2);
+          part.setAttribute("width",dx);
+          part.setAttribute("height",height);
+        });
+      } else {
+        const cx=w/2, cy=h/2, r=Math.min(cx,cy)-15, step=2*Math.PI/n;
+        const pos=i=>[cx+r*Math.sin(i*step),cy-r*Math.cos(i*step)];
+        parts.forEach((part,i)=>{
+          part.setAttribute("d","M"+cx+","+cy+" L"+pos(i)+" A"+r+","+r+" 0 0 1 "+pos(i+1)+" Z");
+        });
+      }
+    }
+    const shaded=part=>part.getAttribute("aria-pressed")==="true";
+    function readout() {
+      const count=parts.filter(shaded).length;
+      result("涂了 "+count+" 份，占 "+count+"/"+n);
+    }
+    function toggle(part) {
+      part.setAttribute("aria-pressed",!shaded(part));
+      readout();
+    }
+    board.onfocusin=e=>{
+      for (const part of parts) part.tabIndex=part===e.target?0:-1;
+    };
+    // 一笔只涂色或只擦除，来回经过同一格也不会反复切换。
+    let brush=null;
+    board.onpointerdown=e=>{
+      if (!e.isPrimary || e.button!==0 || !parts.includes(e.target)) return;
+      board.setPointerCapture(e.pointerId);
+      brush={id:e.pointerId,x:e.clientX,y:e.clientY,fill:!shaded(e.target)};
+      toggle(e.target);
+    };
+    board.onpointermove=e=>{
+      if (!brush || brush.id!==e.pointerId) return;
+      const dx=e.clientX-brush.x,dy=e.clientY-brush.y;
+      // 快速划过窄格时，沿两次事件之间的线段补采样。图外空白不参与涂色。
+      const steps=Math.ceil(Math.hypot(dx,dy)/3);
+      const touched=new Set();
+      for (let i=1;i<=steps;i++) {
+        const part=document.elementFromPoint(brush.x+dx*i/steps,brush.y+dy*i/steps);
+        if (parts.includes(part) && shaded(part)!==brush.fill) touched.add(part);
+      }
+      brush.x=e.clientX; brush.y=e.clientY;
+      for (const part of touched) part.setAttribute("aria-pressed",brush.fill);
+      if (touched.size) readout();
+    };
+    board.onpointerup=board.onpointercancel=board.onlostpointercapture=e=>{
+      if (brush && brush.id===e.pointerId) brush=null;
+    };
+    board.onkeydown=e=>{
+      const i=parts.indexOf(e.target);
+      if (i<0) return;
+      if (e.key===" " || e.key==="Enter") {
+        e.preventDefault();
+        if (!e.repeat) toggle(e.target);
+        return;
+      }
+      const next={ArrowLeft:i-1,ArrowUp:i-1,ArrowRight:i+1,ArrowDown:i+1,Home:0,End:n-1}[e.key];
+      if (next===undefined) return;
+      e.preventDefault();
+      parts[(next+n)%n].focus({preventScroll:true});
+    };
+    // 读屏器发出的直接激活事件不经过 pointerdown。
+    board.onclick=e=>{
+      if (e.detail===0 && !e.pointerType && parts.includes(e.target)) toggle(e.target);
+    };
+    function reset() {
+      brush=null;
+      parts.forEach((part,i)=>{
+        part.setAttribute("aria-pressed",i<spec.shade);
+        part.tabIndex=i===0?0:-1;
+      });
+      readout();
+    }
+    byId("reset").onclick=reset;
+    reset();
+    observeBoard(layout);
+  }
+
+  function grid(w,h) {
+    const array = spec.type==="array", limit=array?10:12;
+    const cols=array?state.cols:state.w, rows=array?state.rows:state.h;
+    const size=Math.min((w-64)/limit,(h-48)/limit);
+    const x=(w-limit*size)/2+10, y=(h+limit*size)/2-8;
+    const right=x+cols*size, top=y-rows*size;
+    if (array) {
+      for (let i=0;i<limit;i++) for (let j=0;j<limit;j++) {
+        const active = i<cols && j<rows;
+        dot(x+(i+.5)*size,y-(j+.5)*size,size*(active ? .34 : .12),active?gold:faint,active?ink:"none",1.4);
+      }
+      result(rows+" × "+cols+" = "+rows*cols);
+    } else {
+      const area = spec.show!=="perimeter", perimeter = spec.show==="perimeter" || spec.show==="both";
+      svg("rect",{x,y:top,width:cols*size,height:rows*size,fill:area?"#ffea96":paper});
+      for (let i=0;i<=limit;i++) {
+        line(x+i*size,y,x+i*size,y-limit*size,faint,1);
+        line(x,y-i*size,x+limit*size,y-i*size,faint,1);
+      }
+      svg("rect",{x,y:top,width:cols*size,height:rows*size,fill:"none",stroke:perimeter?teal:ink,"stroke-width":perimeter?4:2});
+      const lines=[];
+      if (area) lines.push("面积 "+cols+" × "+rows+" = "+cols*rows);
+      if (perimeter) lines.push("周长 ("+cols+" + "+rows+") × 2 = "+2*(cols+rows));
+      result(lines);
+    }
+    label(x-13,(top+y)/2+5,rows,15,"end");
+    label((x+right)/2,y+22,cols,15);
+    if (array) {
+      // 把拖手画成直角，避免孩子把它也数成一个圆点。
+      line(right-12,top,right,top,teal,3);
+      line(right,top,right,top+12,teal,3);
+    } else dot(right,top,7,gold,ink);
+    return (px,py) => array?{cols:(px-x)/size,rows:(y-py)/size}:{w:(px-x)/size,h:(y-py)/size};
+  }
+
+  function numberline(w,h) {
+    const {from,to,start} = spec, end=state.end, d=end-start;
+    const dx=(w-72)/(to-from), X=v=>36+dx*(v-from), y=h*.59, a=X(start), b=X(end);
+    const tickWidth=Math.max(23,10*Math.max(fmt(from).length,fmt(to).length)+8);
+    const stride=Math.ceil(tickWidth/dx);
+    line(14,y,w-14,y);
+    line(w-23,y-6,w-14,y); line(w-23,y+6,w-14,y);
+    for (let i=from;i<=to;i++) {
+      const far = Math.abs(i-end)>=stride && Math.abs(i-start)>=stride;
+      const visible = i===start || i===end || ((i-from)%stride===0 && far);
+      line(X(i),y-5,X(i),y+5,ink,1.6);
+      const stagger=i===end && d!==0 && Math.abs(d)<stride;
+      if (visible) label(X(i),y+(stagger?46:26),fmt(i),15,"middle",i===end?teal:ink);
+    }
+    if (d) {
+      const lift=Math.min(h*.38,96,26+Math.abs(a-b)*.3);
+      svg("path",{d:"M"+a+","+y+" Q"+(a+b)/2+","+(y-2*lift)+" "+b+","+y,stroke:teal,"stroke-width":3,fill:"none"});
+      label((a+b)/2,y-lift-10,delta(d),17,"middle",teal);
+      dot(a,y,5,ink);
+    }
+    dot(b,y,9,gold,ink);
+    result(fmt(start)+(d<0?" − ":" + ")+Math.abs(d)+" = "+fmt(end));
+    return px=>({end:from+(px-36)/dx});
+  }
+
+  function motion(w,h) {
+    const {from,to,frames} = spec, t=state.tick, last=frames[frames.length-1].t*10;
+    // 用十分之一秒的整数刻度做插值。保留同一分母，判断重合和计算间距都不使用舍入后的坐标。
+    let i=0;
+    while (i<frames.length-2 && t>=frames[i+1].t*10) i++;
+    const a=frames[i], b=frames[i+1], span=(b.t-a.t)*10, step=t-a.t*10;
+    const position = key => a[key]*span+(b[key]-a[key])*step;
+    const p=position("p"), q=position("q"), distance=Math.abs(p-q);
+    function format(n) {
+      const rounded=Number((n/span).toFixed(3));
+      return ((n*1000)%span ? " ≈ " : " = ")+fmt(rounded);
+    }
+    const dx=(w-72)/(to-from), X=n=>36+(n-from)*dx, y=h*.4;
+    const px=X(p/span), qx=X(q/span), orange="#a53b32";
+    if (distance) line(px,y,qx,y,gold,14);
+    line(14,y,w-14,y);
+    line(w-23,y-6,w-14,y); line(w-23,y+6,w-14,y);
+    const stride=Math.ceil((Math.max(fmt(from).length,fmt(to).length)*9+6)/dx);
+    for (let k=from;k<=to;k++) {
+      line(X(k),y-4,X(k),y+4,ink,1.5);
+      if (k===to || ((k-from)%stride===0 && to-k>=stride)) label(X(k),y+23,fmt(k),14);
+    }
+    // 上下分列，两点靠近仍能分别读数。相遇时两色同心，箭头给出下一瞬间的方向。
+    function marker(key,x,n,top,color) {
+      const dir=t===last || b[key]===a[key] ? "" : b[key]>a[key] ? "  →" : "  ←";
+      const text=key.toUpperCase()+format(n)+dir;
+      const ty=y+(top ? -Math.min(60,h*.22) : Math.max(47,h*.22));
+      const side=Math.min(w/2,text.length*5+10);
+      label(clamp(x,side,w-side),ty,text,16,"middle",color);
+      line(x,top?ty+7:ty-17,x,top?y-8:y+28,color,1.5,"3 4");
+    }
+    marker("p",px,p,true,teal);
+    marker("q",qx,q,false,orange);
+    dot(px,y,Math.abs(px-qx)<13?10:7,teal,paper,1.5);
+    dot(qx,y,Math.abs(px-qx)<13?5:7,orange,paper,1.5);
+    const left=54,right=w-72, trackY=h-20, timeX=tick=>left+(right-left)*tick/last;
+    label(10,trackY+5,"0 秒",14,"start");
+    label(w-10,trackY+5,last/10+" 秒",14,"end");
+    line(left,trackY,right,trackY,faint,4);
+    line(left,trackY,timeX(t),trackY,teal,4);
+    for (const frame of frames) dot(timeX(frame.t*10),trackY,3.5,ink);
+    dot(timeX(t),trackY,7,gold,ink);
+    result("间距 PQ"+format(distance),distance===0 ? "P 和 Q 重合" : p<q ? "P 在 Q 的左边" : "P 在 Q 的右边");
+    return x=>({tick:(x-left)*last/(right-left)});
+  }
+
+  function seriesValue(p) { return spec.yLabel+" = "+fmt(p.y); }
+
+  // 让所有说明/读数在同一个网格中自然测高。最长内容决定行高，拖动时滑块和图都不跳。
+  // data-text 仅供 CSS 测量，读屏器和结果文本只保留当前数据点。
+  function reserveSeriesSpace() {
+    for (const [kind,values] of [["value",spec.points.map(seriesValue)],["note",spec.points.map(p=>p.note)]]) {
+      for (const text of new Set(values)) {
+        if (!text) continue;
+        const size=document.createElement("div");
+        size.className=kind+"-size";
+        size.setAttribute("aria-hidden","true");
+        size.dataset.text=text;
+        byId("result").append(size);
+      }
+    }
+  }
+  function series(w,h) {
+    const {points,xLabel,yLabel} = spec, i=state.index, p=points[i];
+    const first=points[0].x, last=points[points.length-1].x, ys=points.map(t=>t.y);
+    const ymin=Math.min(0,...ys), ymax=Math.max(0,...ys) || (ymin<0?0:1);
+    const textWidth=n=>fmt(n).length*8.5+6;
+    const left=Math.max(36,textWidth(ymin)+14,textWidth(ymax)+14,textWidth(first)/2+10);
+    const right=w-Math.max(18,textWidth(last)/2+10), top=36, bottom=h-46;
+    const bar=spec.mode==="bar", step=(right-left)/points.length;
+    const X=j=>bar ? left+(j+.5)*step : left+(points[j].x-first)*(right-left)/(last-first);
+    const Y=v=>bottom-(v-ymin)*(bottom-top)/(ymax-ymin);
+    label(12,20,yLabel,14,"start");
+    label(w/2,h-7,xLabel,14);
+    for (const y of [ymin,ymax]) {
+      line(left,Y(y),right,Y(y),faint,1,"3 4");
+      label(left-9,Y(y)+5,fmt(y),13,"end");
+    }
+    line(left,top,left,bottom,ink,1.5);
+    line(left,Y(0),right,Y(0),ink,1.5);
+    label(X(0),bottom+19,fmt(first),13);
+    label(X(points.length-1),bottom+19,fmt(last),13);
+    if (X(i)-X(0)>(textWidth(first)+textWidth(p.x))/2 &&
+        X(points.length-1)-X(i)>(textWidth(last)+textWidth(p.x))/2) {
+      label(X(i),bottom+19,fmt(p.x),13,"middle",teal);
+    }
+    if (bar) {
+      points.forEach((v,j)=>{
+        const size=step*.68;
+        svg("rect",{x:X(j)-size/2,y:Math.min(Y(0),Y(v.y)),width:size,height:Math.abs(Y(v.y)-Y(0)),
+          fill:i===j?gold:faint,stroke:i===j?ink:teal,"stroke-width":1});
+      });
+    } else {
+      line(X(i),top,X(i),bottom,teal,1.5,"4 5");
+      svg("polyline",{points:points.map((v,j)=>X(j)+","+Y(v.y)).join(" "),fill:"none",stroke:teal,"stroke-width":3});
+      points.forEach((v,j)=>dot(X(j),Y(v.y),3,teal));
+    }
+    dot(X(i),Y(p.y),7,gold,ink);
+    result(seriesValue(p),p.note||"");
+    return x=>{
+      let k=0;
+      for (let j=1;j<points.length;j++) if (Math.abs(X(j)-x)<Math.abs(X(k)-x)) k=j;
+      return {index:k};
+    };
+  }
+
+  function observeBoard(draw) {
+    draw();
+    if (window.ResizeObserver) new ResizeObserver(draw).observe(board);
+    else window.addEventListener("resize",draw);
+  }
+  if (spec.type==="fraction") {
+    initFraction();
+    return;
+  }
+
+  // 其余演示通过图形或滑块改变一个或多个连续参数。
+  const render = {array:grid,rectangle:grid,numberline,motion,series}[spec.type];
+  switch (spec.type) {
+    case "array":
+      control("rows","排数",1,10,spec.rows);
+      control("cols","每排个数",1,10,spec.cols);
+      break;
+    case "rectangle":
+      control("w","横边长度",1,12,spec.w);
+      control("h","竖边长度",1,12,spec.h);
+      break;
+    case "numberline": control("end","终点",spec.from,spec.to,spec.end); break;
+    case "motion": control("tick","经过时间",0,spec.frames[spec.frames.length-1].t*10,spec.tick||0,
+      n=>(n/10).toFixed(1)+" 秒"); break;
+    case "series":
+      reserveSeriesSpace();
+      control("index",spec.xLabel,0,spec.points.length-1,spec.index||0,i=>fmt(spec.points[i].x));
+      break;
+  }
+  let pick;
+  function draw() {
+    sliders.forEach(s=>s.refresh());
+    const w=board.clientWidth,h=board.clientHeight;
+    if (!w || !h) return;
+    plot.replaceChildren();
+    pick=render(w,h);
+  }
+  function move(e) {
+    const box=board.getBoundingClientRect();
+    const values=pick(e.clientX-box.left,e.clientY-box.top);
+    let changed=false;
+    for (const {key,min,max} of sliders) {
+      if (!(key in values)) continue;
+      const n=clamp(Math.round(values[key]),min,max);
+      if (state[key]!==n) { state[key]=n; changed=true; }
+    }
+    if (changed) draw();
+  }
+  board.onpointerdown=e=>{
+    if (!e.isPrimary || e.button!==0 || !pick) return;
+    board.setPointerCapture(e.pointerId);
+    move(e);
+  };
+  board.onpointermove=e=>{ if (board.hasPointerCapture(e.pointerId)) move(e); };
+  byId("reset").onclick=()=>{
+    sliders.forEach(s=>{ state[s.key]=s.initial; });
+    draw();
+  };
+  observeBoard(draw);
+})();
+</script>
+</body>
+</html>

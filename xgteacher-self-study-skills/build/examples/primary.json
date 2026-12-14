@@ -1,0 +1,15 @@
+{
+  "step": "explore", "node": "math_3a_rjb_ch8", "title": "一道难题 · 移动星片",
+  "items": [{
+    "type": "apply", "level": 3,
+    "node": "math_3a_rjb_skl17", "uses": ["math_3a_rjb_cpt26", "math_3a_rjb_skl16", "math_3a_rjb_cpt30"],
+    "scene": "甲、乙、丙三条纸带各平均分成 8 格。每片星片正好盖一格（图中黄色）。起初星片盖住了甲的 1/8、乙的 5/8、丙的 6/8。每次只能把一片星片移到另一条纸带的空格里。",
+    "svg": "<svg viewBox='0 0 320 104' xmlns='http://www.w3.org/2000/svg'><g fill='#153659' font-size='15'><text x='8' y='23'>甲</text><text x='8' y='55'>乙</text><text x='8' y='87'>丙</text></g><path d='M34 6h34v24H34z M34 38h170v24H34z M34 70h204v24H34z' fill='#ffd447'/><path d='M34 6h272v24H34z M34 38h272v24H34z M34 70h272v24H34z M68 6v24m0 8v24m0 8v24 M102 6v24m0 8v24m0 8v24 M136 6v24m0 8v24m0 8v24 M170 6v24m0 8v24m0 8v24 M204 6v24m0 8v24m0 8v24 M238 6v24m0 8v24m0 8v24 M272 6v24m0 8v24m0 8v24' fill='none' stroke='#153659' stroke-width='1.4'/></svg>",
+    "parts": [
+      {"type":"fill", "q":"三条纸带上一共有几片星片？", "answer":"12", "unit":"片", "hint":"先看每条纸带盖住了几个格子。", "explain":"一格占一条的 1/8，三条共有 1 + 5 + 6 = 12 片。"},
+      {"type":"fill", "node":"math_3a_rjb_cpt26", "q":"把全部星片平均分到三条纸带上，每条纸带会被盖住几个 1/8？", "answer":"4", "unit":"个", "hint":"星片总数没变，分给三条纸带。", "explain":"12 ÷ 3 = 4，每条盖住 4 个 1/8。"},
+      {"type":"fill", "node":"math_3a_rjb_cpt30", "q":"从图中的位置开始，任意两条纸带之间都能移。最少移几次，三条纸带上的星片就一样多？", "answer":"3", "unit":"次", "hint":"先看甲还缺几片。", "explain":"甲缺 3 片，至少移 3 次。乙给甲 1 片，丙给甲 2 片，正好够。"},
+      {"type":"fill", "q":"重新从图中的位置开始。这次只能在甲和乙之间、乙和丙之间移。最少移几次，三条纸带上的星片才能一样多？", "answer":"5", "unit":"次", "hint":"丙多出来的星片，要经过哪一条？", "explain":"丙至少要给乙 2 片，甲至少要从乙拿到 3 片。这样移 2 + 3 = 5 次，正好一样多。"}
+    ]
+  }]
+}

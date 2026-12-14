@@ -71,6 +71,9 @@ export function makeCore(XG, inPanel) {
   }
 
   const who = () => (learner.nickname || "我") + "（" + (learner.grade || "") + "）";
+  const explainLine = () => "按 learn/explain.md 在对话里和我一问一答，每次问一句就停，等我回答，也让我随时追问。" +
+    (/^[一二三四1-4]年级$/.test(learner.grade) ? "每次只讲一个点，最多两个相关的点。" : "") +
+    "需要看变化时才用右侧画板，沿用同一张图，不在画板上答题。听出我明白了就擦掉这张图。";
   const where = (hit) => "人教版" + (XG.subjectName || "") + hit.book.name + " 第" + CN[hit.ch.order - 1] + "单元《" + hit.ch.name + "》";
   function pointsOf(s) {
     let t = (s.text || "").replace(/\s+/g, "");
@@ -96,29 +99,31 @@ export function makeCore(XG, inPanel) {
       "学习者：" + who() + "\n" +
       (start ? "从这一关开始：" + start.id + "（" + start.name + "）\n" : "") +
       "这一步请你：\n1. 按闯关地图的顺序，一关一关带我学，每一关都走 讲解 → 我用自己的话讲一遍 → 练习 → 举一反三。\n" +
-      "2. " + backLine() + "\n3. 每过一关就更新我的闯关地图，告诉我下一关是什么；一次不要学太多，我说累了就停。";
+      explainLine() + "\n2. " + backLine() + "\n3. 每过一关就更新我的闯关地图，告诉我下一关是什么；一次不要学太多，我说累了就停。";
   }
 
-  // ---------- 单元小结：单元复习（随时，点亮过几关就能复习）、深入探究（这个单元全部点亮以后）
+  // ---------- 单元小结：复习从第一关点亮起开放，全部点亮后可挑战一道难题
   const unitMarks = (chId) => ((P.units || {})[chId]) || {};
   function unitHead(ch, kind, step) {
     const lit = ch.stages.filter((s) => isDone(state(s.id))), tu = tally(ch.stages);
-    const hit = ch.stages[0] ? findStage(ch.stages[0].id) : null;
-    return "【xgteacher 自学闯关 · " + kind + "】\n请用 xgteacher-self-study-skills 技能给我做这个单元的" + kind + "。\n阶段：" + kind + "（" + step + "）\n" +
-      "单元编号：" + ch.id + "\n单元：" + (hit ? where({ ...hit, ch }) : "第" + CN[ch.order - 1] + "单元《" + ch.name + "》") + "（共 " + tu.total + " 关，已点亮 " + tu.done + " 关）\n" +
+    // 同一知识点可出现在多册，单元位置以这一章为准。
+    const book = DATA[bookOf(ch.id)];
+    return "【xgteacher 自学闯关 · " + kind + "】\n请用 xgteacher-self-study-skills 技能带我做" + kind + "。\n阶段：" + kind + "（" + step + "）\n" +
+      "单元编号：" + ch.id + "\n单元：" + (book ? where({ book, ch }) : "第" + CN[ch.order - 1] + "单元《" + ch.name + "》") + "（共 " + tu.total + " 关，已点亮 " + tu.done + " 关）\n" +
       "学习者：" + who() + "\n" +
-      "已经点亮的关卡：" + (lit.map((s) => s.id + "（" + s.name + "）").join("、") || "还没有") + "\n";
+      "已经点亮的关卡：" + (lit.map((s) => s.id + "（" + s.name + "）").join("、") || "还没有") + "\n" +
+      "先读 learn/unit.md，用 kg.py scope " + ch.id + " 核对出题范围。发题前请只看题面和图，逐问检查有没有第二种合理读法，消除歧义后再发给我。\n";
   }
   function unitReviewPrompt(ch) {
     return unitHead(ch, "单元复习", "review") + "这一步请你：\n" +
-      "1. 按 learn/unit.md 出一组单元复习题：把上面已经点亮的知识点混在一起考，基础和中等都有，至少一道生活里的应用题。\n" +
+      "1. 出 3–5 道挑战题（全部 level 3），主考本单元已点亮的知识点，覆盖至少 reviewMinNodes 个。至少两道用分问或写过程的形式，至少一半综合多个知识点。\n" +
       "2. " + backLine() + "\n3. 告诉我这个单元哪几个知识点最稳、哪几个要再练一练。复习不加星，过了在单元小结上记一笔。";
   }
   function unitExplorePrompt(ch) {
-    return unitHead(ch, "深入探究", "explore") + "这一步请你：\n" +
-      "1. 按 learn/unit.md 出 3–5 道深入探究题：综合用到这个单元和以前学过的知识，放在生活里的真实问题里，要想好几步。\n" +
-      "2. 解答题我会把解题过程说出来或写下来，你看我的过程，告诉我哪一步想得好、哪一步缺了。\n" +
-      "3. " + backLine() + "探究不加星，过了给我这个单元的探究徽章。";
+    return unitHead(ch, "一道难题", "explore") + "这一步请你：\n" +
+      "1. 只出一道压轴大题（1 道 apply，level 3），同一个题干下有 2–5 个层层递进的小问，后面用到前面的结论，最后一问最难。\n" +
+      "2. 围绕本单元综合多个知识点，可以用同科以前单元和以前册的知识，不用以后才学的内容。按我的年级出题，做完逐问讲评。\n" +
+      "3. " + backLine() + "难题不加星，过了给我这个单元的难题徽章。";
   }
 
   // ---------- 科目弹窗：从头开始学 / 学过了直接摸底，发给 AI 的话（kind: start | diagnose）
@@ -173,7 +178,7 @@ export function makeCore(XG, inPanel) {
       title: "下一步：听讲解，再用自己的话讲一遍",
       text: "【xgteacher 自学闯关 · 开始新的一关】\n请用 xgteacher-self-study-skills 技能带我学这一关。\n阶段：讲解和复述（explain）\n" + head +
         "我现在：这一关还没学过\n这一步请你：\n" +
-        "1. 按我的年龄和年级，用我听得懂的话讲「" + s.name + "」，多用生活里的例子，一定要配示意图或演示动画让我看见；我说听不懂，就换一种更简单的讲法。\n" +
+        "1. 按我的年龄和年级，用我听得懂的话讲「" + s.name + "」。" + explainLine() + "我说听不懂，就换一种更简单的讲法。\n" +
         "2. 讲完让我用自己的话讲一遍，对照这些要点检查我讲全了没有：" + pointsOf(s) + "。漏了哪一点就提醒我、引导我补上。\n" +
         "3. 关键定义让我自己背一遍。\n" +
         "4. 我讲对了，就把这一关记成「讲过」，更新我的闯关地图。",

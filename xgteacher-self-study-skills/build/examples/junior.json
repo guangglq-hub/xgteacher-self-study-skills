@@ -1,0 +1,15 @@
+{
+  "step": "explore", "node": "math_7a_rjb_ch3", "title": "一道难题 · 折返后的信号灯",
+  "items": [{
+    "type": "apply", "level": 3, "node": "math_7a_rjb_skl14",
+    "uses": ["math_7a_rjb_cpt8", "math_7a_rjb_cpt11", "math_7a_rjb_cpt41", "math_7a_rjb_skl17"],
+    "scene": "数轴上向右为正，A 表示 −6，B 表示 6。t = 0 时，P、Q 分别从 A、B 同时出发。P 每秒向右走 3 个单位，到达 B 后立即折返，改为每秒向左走 1 个单位。Q 从出发起一直向左走，每秒走 1 个单位。各段运动都是匀速的。Q 到达 A 时，两点都停止。设两点出发后经过的时间为 t 秒，t 可以是小数。",
+    "svg": "<svg viewBox='0 0 360 90' xmlns='http://www.w3.org/2000/svg'><g fill='none' stroke='#17365c' stroke-width='2'><path d='M10 52H349l-7 -4m7 4l-7 4M36 52v-6m24 6v-6m24 6v-6m24 6v-6m24 6v-6m24 6v-6m24 6v-9m24 9v-6m24 6v-6m24 6v-6m24 6v-6m24 6v-6m24 6v-6'/><path d='M36 33H108l-6 -4m6 4l-6 4' stroke='#14796c'/><path d='M324 33H300l6 -4m-6 4l6 4' stroke='#b84326'/></g><g fill='#17365c' font-size='15' text-anchor='middle'><text text-anchor='middle' x='36' y='21'>A (P)</text><text text-anchor='middle' x='324' y='21'>B (Q)</text><text text-anchor='middle' x='36' y='75'>−6</text><text text-anchor='middle' x='180' y='75'>0</text><text text-anchor='middle' x='324' y='75'>6</text></g><circle cx='36' cy='52' r='4' fill='#14796c'/><circle cx='324' cy='52' r='4' fill='#b84326'/></svg>",
+    "parts": [
+      {"type":"fill", "node":"math_7a_rjb_cpt8", "q":"当 t = 2 时，P、Q 两点相距几个单位？", "answer":"4", "hint":"先分别确定两点表示的数。", "explain":"P 在 −6 + 3 × 2 = 0，Q 在 6 − 2 = 4，相距 4 个单位。"},
+      {"type":"solve", "node":"math_7a_rjb_skl17", "q":"P 折返之前，两点相距 2 个单位的时刻有哪些？写出所有 t 的值和理由。", "hint":"相遇以前和以后，哪个点表示的数更大？", "steps":["P 在 −6 + 3t，Q 在 6 − t，折返前 0 ≤ t < 4。","Q 在右边时，12 − 4t = 2，得 t = 2.5。","P 在右边时，4t − 12 = 2，得 t = 3.5。两个时刻都在折返前。"], "explain":"两点会相遇，不能只考虑一种左右顺序。"},
+      {"type":"solve", "q":"从 P 折返的那一刻到两点停止，P、Q 之间的距离是否始终不变？说明理由，并填出这段时间内两点间的最大距离。", "answer":"4", "hint":"折返的一刻 Q 在哪里？之后两点各走了多远？", "steps":["P 在第 4 秒到达 B，此时 Q 表示 2，相距 4。","此后两点方向、速度都相同，经过相同时间位移相同。","距离始终为 4，最大距离也是 4。"], "explain":"折返后两点同向同速，间距保持不变。"},
+      {"type":"solve", "node":"math_7a_rjb_cpt11", "q":"数轴上每个整数刻度处都装有一盏灯。只考虑从 P 折返到两点停止的这段时间（含起止时刻）。对任一整数刻度 C，当 CP + CQ = 4 时，C 处的灯亮，否则灯灭。哪些整数刻度处的灯能连续亮满 4 秒？说明为什么没有遗漏。", "hint":"先把亮灯条件变成 C 的位置条件，再想 Q、P 先后经过 C 的时刻。", "steps":["这一段 PQ = 4，灯亮当且仅当 C 在 Q 和 P 之间（含端点）。","折返时 Q 在 2，停止时 P 在 −2。两点都经过 C 时，P 比 Q 晚 4 秒到达 C。","要获得完整的 4 秒，Q 必须在折返时或之后到 C，P 必须在停止时或之前到 C，因此 C 不大于 2 且不小于 −2。","得到 −2、−1、0、1、2。两端刚好满足，区间外的亮灯时间会被截短。"], "explain":"把两点之间的区间看成向左移动的光带，检查起止两端是否完整经过 C。"}
+    ]
+  }]
+}

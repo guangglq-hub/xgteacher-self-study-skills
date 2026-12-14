@@ -9,6 +9,7 @@
     python3 kg.py backfill math_3a_rjb_cpt29                   补差：往回要补的先修，从最底层开始
     python3 kg.py diagnose --subject math --book math_3a_rjb --unit 8   建档摸底挑题
     python3 kg.py unit     math_3a_rjb_ch8                     一个单元的所有关卡和先修关系
+    python3 kg.py scope    math_3a_rjb_ch8 [--limit 12]        单元复习、一道难题可用的知识点，--all-books 列出全部更早关卡
 
 学习档案默认在当前目录的「学习档案/」，也可以用 --home 指定。
 """
@@ -39,22 +40,42 @@ def book_scope(g, lr, upto_next=True):
     return {b["id"] for b in g.books if b["order"] <= (nxt if upto_next else limit)}
 
 
+def unit_candidates(g, lr, chapter, limit):
+    scope = g.unit_scope(chapter, lr)
+    current, earlier = scope["current"], scope["earlier"]
+    prereqs = {p for i in current for p in g.prereqs(i)}
+
+    def rank(i):
+        ch = g.chapter[earlier[i]]
+        return (i not in prereqs, not lr.done(i), -g.order(ch["book"]), -ch["order"])
+
+    def point(i):
+        return {"id": i, "name": g.name_of(i), "lit": lr.done(i)}
+
+    return {"unit": chapter, "name": g.name_of(chapter),
+            "current": [point(i) for i in current],
+            "earlier": [dict(point(i), chapter=earlier[i]) for i in sorted(earlier, key=rank)[:limit]],
+            "earlierCount": len(earlier), "reviewMinNodes": scope["reviewMinNodes"], "minPoints": scope["minPoints"],
+            "note": "单元复习主考已点亮的关。earlier 优先列先修和已亮关卡，--all-books 列出全部更早关卡。"
+                    "一道难题的 node 选本单元，uses 选同科本单元或更早关卡，共至少 minPoints 个不同知识点。"}
+
+
 def main():
     X.utf8_stdout()
     p = argparse.ArgumentParser(description="查 K12-KGraph 图谱")
-    p.add_argument("cmd", choices=["books", "find", "locate", "match", "node", "next", "backfill", "diagnose", "unit"])
+    p.add_argument("cmd", choices=["books", "find", "locate", "match", "node", "next", "backfill", "diagnose", "unit", "scope"])
     p.add_argument("arg", nargs="?", help="搜索文字 / 题目原文 / 知识点编号 / 单元编号")
     p.add_argument("--subject")
     p.add_argument("--book")
     p.add_argument("--unit", type=int)
     p.add_argument("--per-unit", type=int, default=2)
     p.add_argument("--limit", type=int, default=6)
-    p.add_argument("--all-books", action="store_true", help="不限于孩子学过的书")
+    p.add_argument("--all-books", action="store_true", help="不限于孩子学过的书；scope 下列出全部更早关卡")
     p.add_argument("--home", help="学习档案所在的工作空间")
     a = p.parse_args()
     lr = X.Learner(a.home)
 
-    if a.cmd in ("node", "backfill", "unit"):
+    if a.cmd in ("node", "backfill", "unit", "scope"):
         if not a.arg:
             X.fail("请给出编号")
         g = X.Graph(X.subject_of(a.arg))
@@ -67,6 +88,9 @@ def main():
                     "note": "从第一个开始补；列表为空说明先修都会了，问题就在这个知识点本身"})
         else:
             ch = g.chapter.get(a.arg) or X.fail(f"没有这个单元：{a.arg}")
+            if a.cmd == "scope":
+                X.emit(unit_candidates(g, lr, a.arg, None if a.all_books else max(0, a.limit)))
+                return
             m = g.book_map(ch["book"])
             X.emit(next(c for c in m["chapters"] if c["id"] == a.arg))
         return

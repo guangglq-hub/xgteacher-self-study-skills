@@ -77,7 +77,7 @@
 | `process` | 提交前的过程有特点的题：`flags`（自己改对 / 犹豫 / 先看提示再答 / 答得太快 / 中途离开页面）、`timeline` 一行时间线、`drafts`（填空停住过的内容）、`revisionsBeforeFirstSubmit`、`firstActionSec`（多久才开始动手）、`longestPauseSec`（最长停顿） |
 | `processSummary` | 上面几类各有几道题 |
 | `solve` / `solveHow` | 解答题：题目、得分点 `steps`、孩子的过程 `work` / `workMath`、最后结果、`needsTeacher`（要你判的）；`solveHow` 是怎么批改 |
-| `unit` / `next` | 单元复习、深入探究：单元编号，过了下一步记什么 |
+| `unit` / `next` | 单元复习、一道难题：单元编号，过了下一步记什么 |
 | `mistakes`（和 `evaluation` 同级） | 错题本：`added` 这次第一次答错、新收进错题本的题（摸底和消错题不收）；消错题时是 `redo`，每道错题过没过。见 [../learn/mistakes.md](../learn/mistakes.md) |
 
 过程分析只用来讲评，**不影响是否通过**。怎么跟孩子说见 [../learn/practice.md](../learn/practice.md) 第 5 步。
@@ -90,8 +90,10 @@
 | 举一反三 transfer | 最终答对 ≥ 70% 且一次答对 ≥ 50% |
 | 跳关挑战 skip | 最终答对 ≥ 90% 且一次答对 ≥ 80%，没看提示 |
 | 单元复习 review | 最终答对 ≥ 80% 且一次答对 ≥ 60%（不加星，`learner.py unit … reviewed`） |
-| 深入探究 explore | 自动判分的题最终答对 ≥ 60%，再看 `solve` 里的过程（不加星，`learner.py unit … explored` 得徽章） |
+| 一道难题 explore | 自动判分的题最终答对 ≥ 60%，再看 `solve` 里的过程（不加星，`learner.py unit … explored` 得徽章） |
 | 摸底 diagnose | 按知识点：一次答对 ≥ 一半算会 |
 | 消错题 redo | 按错题分开判：一道错题的同类题全部一次答对，它就「可以消」（自动写进错题本，结果里的 `mistakes.redo`） |
+
+单元大题按小问记录，保留 `q1a`、`q1b` 等编号。只含待批改问时 `passed` 是 `null`，混合题的自动通过线只计算可判分的小问。AI 核过全部解答过程后再记复习或徽章。
 
 记录文件存进 `学习档案/records/`，并挂在对应知识点的 `evidence` 下，作为"学完留下的证据"。
