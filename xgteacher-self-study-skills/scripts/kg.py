@@ -85,7 +85,9 @@ def main():
             d["demo"] = D.suggest(g, a.arg)
             if d["demo"]:
                 d["demoHint"] = ("这一关有现成的画板：新授讲第一个点时就用 xg_open_demo 推到右侧，不用等孩子要。"
-                                 "demo[].spec 可以直接用（数值按要讲的内容改；spec 为 null 的按 build/demo.md 写）。")
+                                 "demo[].spec 可以直接用（数值按要讲的内容改；spec 为 null 的按 build/demo.md 写）。"
+                                 "知识关系图（concept）的卡片由图谱自动填：讲到它属于什么、和谁容易混时，请孩子点对应的卡片；"
+                                 "想和别的知识点对比，可在 spec 里加 with（最多 4 个编号）。")
             X.emit(d)
         elif a.cmd == "backfill":
             if a.arg not in g.nodes:

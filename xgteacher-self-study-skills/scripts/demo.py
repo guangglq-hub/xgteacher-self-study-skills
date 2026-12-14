@@ -11,6 +11,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xglib as X  # noqa: E402
 
 SESSION = re.compile(r"d[0-9a-f]{16}")
+_GRAPHS = {}
+
+
+def graph(subject):
+    """图谱只读，同一个进程里读一次就够（校验、知识关系图都要用）。"""
+    if subject not in _GRAPHS:
+        _GRAPHS[subject] = X.Graph(subject)
+    return _GRAPHS[subject]
+
 FIELDS = {
     "fraction": {"parts", "shade", "shape", "compare", "lock"},
     "array": {"rows", "cols"},
@@ -37,6 +46,7 @@ FIELDS = {
     "lens": {"f", "u"},
     "ohm": {"mode", "voltage", "resistor", "rheostat", "fixed"},
     "energy": {"height", "mass"},
+    "concept": {"with"},
 }
 # 力学画板里能用 fixed 锁住（不给滑块）的量
 MECH_FIXED = {"friction": ("surface", "weights"), "pressure": ("face", "weights"),
@@ -76,7 +86,7 @@ def validate(spec):
         raise ValueError("hide 写 true（先猜后看，读数先盖住）或 false")
     node = text(spec, "node", 80)
     subject = X.subject_of(node)
-    if subject not in X.SUBJECTS or X.Graph(subject).nodes.get(node, {}).get("kind") not in ("concept", "skill"):
+    if subject not in X.SUBJECTS or graph(subject).nodes.get(node, {}).get("kind") not in ("concept", "skill"):
         raise ValueError("node 要写图谱中的知识点编号")
 
     def integer(key, low, high, obj=spec):
@@ -271,6 +281,13 @@ def validate(spec):
             raise ValueError("f（焦距，厘米）写 5、10 或 15")
         if "u" in spec:
             integer("u", 1, 4 * spec.get("f", 10))
+    elif kind == "concept":
+        others = spec.get("with", [])
+        g = graph(subject)
+        if (not isinstance(others, list) or len(others) > 4 or len(set(others)) != len(others) or node in others
+                or any(g.nodes.get(o, {}).get("kind") not in ("concept", "skill") for o in others if isinstance(o, str))
+                or not all(isinstance(o, str) for o in others)):
+            raise ValueError("with 写最多 4 个同一学科的知识点编号，用来和这一关对比，不要重复，也不要写这一关自己")
     elif kind == "energy":
         if type(spec.get("height", 2)) is not int or spec.get("height", 2) not in (1, 2, 3):
             raise ValueError("height（释放高度，米）写 1、2 或 3")
@@ -399,7 +416,7 @@ LABELS = {"fraction": "分数", "array": "点阵", "numberline": "数轴", "moti
           "function": "函数图像", "triangle": "三角形", "steps": "逐步标注图", "lever": "杠杆", "circuit": "电路",
           "spring": "弹簧测力计", "friction": "摩擦与二力平衡", "pressure": "压强", "liquid": "液体压强",
           "buoyancy": "浮力", "pulley": "滑轮", "optics": "光的反射和折射", "lens": "凸透镜成像",
-          "ohm": "欧姆定律", "energy": "动能和势能"}
+          "ohm": "欧姆定律", "energy": "动能和势能", "concept": "知识关系图"}
 # 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
 EXAMPLES = {
     "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
@@ -430,6 +447,57 @@ EXAMPLES = {
 }
 
 
+CONCEPT_USE = "看这一关属于什么、包括什么、和哪些知识点容易混，点卡片看定义和例子"
+REL_ORDER = ("对比", "属于", "同类", "包括", "所在整体", "组成部分", "相关", "先学", "后学", "同一节")
+
+
+def concept_cards(spec):
+    """知识关系图的卡片：这一关 + 最多 8 张相关的（从图谱的 is_a、is_part_of、relates_to、先修和同一节里挑）。"""
+    node = spec["node"]
+    g = graph(X.subject_of(node))
+
+    def card(j, rel):
+        n = g.nodes[j]
+        c = {"name": n["name"], "rel": rel, "def": (n.get("definition") or n.get("description") or "").strip()[:160]}
+        if n.get("formula"):
+            c["formula"] = str(n["formula"])[:80]
+        if n.get("examples"):
+            c["ex"] = [str(e)[:40] for e in n["examples"][:4]]
+        how = g.rel_text.get((node, j)) or g.rel_text.get((j, node))
+        if how and j != node:
+            c["how"] = how[:120]
+        return c
+
+    cards, seen = [card(node, "")], {node}
+
+    def add(ids, rel, limit):
+        k = 0
+        for j in ids:
+            if len(cards) >= 9 or k >= limit:
+                return
+            if j in seen or g.nodes.get(j, {}).get("kind") not in ("concept", "skill"):
+                continue
+            seen.add(j)
+            cards.append(card(j, rel))
+            k += 1
+
+    parents = g.out["is_a"].get(node, [])
+    wholes = g.out["is_part_of"].get(node, [])
+    add(spec.get("with", []), "对比", 4)
+    add(parents, "属于", 1)
+    add([s for p in parents for s in g.inn["is_a"].get(p, [])], "同类", 3)
+    add(g.inn["is_a"].get(node, []), "包括", 3)
+    add(wholes, "所在整体", 1)
+    add(g.inn["is_part_of"].get(node, []), "组成部分", 3)
+    add(g.out["relates_to"].get(node, []) + g.inn["relates_to"].get(node, []), "相关", 3)
+    add(g.inn["prerequisites_for"].get(node, []), "先学", 2)
+    add(g.out["prerequisites_for"].get(node, []), "后学", 1)
+    if len(cards) < 5:
+        sec = g.nodes[node].get("section")
+        add([j for j, n in g.nodes.items() if sec and n.get("section") == sec], "同一节", 5 - len(cards))
+    return cards
+
+
 def suggest(graph, node):
     """这一关有没有现成的画板：最多两种，带能直接用的参数。"""
     n = graph.nodes.get(node) or {}
@@ -448,16 +516,22 @@ def suggest(graph, node):
                 out.append({"type": kind, "use": use,
                             "spec": dict({"node": node}, **example) if example else None})
             if len(out) == 2:
-                return out
+                break
         if out:
-            return out
+            break
+    # 没有现成参数的（逐步图、一般数据图要按这一关的内容写）或者什么都没对上：保底给知识关系图，参数图谱自己填
+    if not any(o["spec"] for o in out):
+        out = out[:1] + [{"type": "concept", "use": CONCEPT_USE,
+                          "spec": {"node": node, "type": "concept", "title": n.get("name", "")[:30] or "知识关系图"}}]
     return out
 
 
 def render(spec):
     tpl = X.read_text(os.path.join(X.ASSETS_DIR, "demo", "demo.html"))
     # 观察问题只给对话中的 Agent。旧版参数重开时也不要把问题带进画板。
-    board = {k: v for k, v in spec.items() if k != "question"}
+    board = {k: v for k, v in spec.items() if k not in ("question", "with")}
+    if spec.get("type") == "concept":
+        board["cards"] = concept_cards(spec)
     data = json.dumps(board, ensure_ascii=True, allow_nan=False).replace("<", r"\u003c")
     return X.fill_page(tpl, XG_DEMO="window.XG_DEMO = " + data + ";")
 
@@ -496,6 +570,7 @@ ACTIONS = {
     "lens": "拖蜡烛顶上的黄点，左右移动改变物距，看像的位置和大小",
     "ohm": "用下面的滑块改电压、换电阻，看电流表、电压表的读数",
     "energy": "拖小球上的黄点，让它沿轨道滚，看重力势能和动能怎么此消彼长",
+    "concept": "点一张张卡片，看它和这一关是什么关系、定义和例子",
 }
 
 

@@ -337,6 +337,37 @@ class Demo(unittest.TestCase):
                 if mode:
                     self.assertEqual(got["spec"]["mode"], mode)
         self.assertEqual(set(demo.LABELS), set(demo.FIELDS))
+
+    def test_every_lesson_has_a_ready_board(self):
+        """全覆盖：四科每一个知识点和技能都有至少一张参数现成、能通过校验的画板。"""
+        missing = []
+        for subject in X.SUBJECTS:
+            g = demo.graph(subject)
+            for node, n in g.nodes.items():
+                if n["kind"] not in ("concept", "skill"):
+                    continue
+                ready = [s["spec"] for s in demo.suggest(g, node) if s["spec"]]
+                if not ready:
+                    missing.append(node)
+                for spec in ready:
+                    demo.validate(spec)
+        self.assertEqual(missing, [])
+        # 知识关系图：卡片从图谱来，第 0 张是这一关本身；with 加进来的排在最前面做对比
+        spec = {"node": "chemistry_9a_rjb_cpt3", "type": "concept", "title": "物理变化"}
+        cards = demo.concept_cards(spec)
+        self.assertEqual(cards[0]["name"], "物理变化")
+        self.assertIn(("同类", "化学变化"), [(c["rel"], c["name"]) for c in cards])
+        self.assertTrue(any("how" in c for c in cards))
+        self.assertLessEqual(len(cards), 9)
+        withed = dict(spec, **{"with": ["chemistry_9a_rjb_cpt5"]})
+        demo.validate(withed)
+        self.assertEqual(demo.concept_cards(withed)[1]["rel"], "对比")
+        page = demo.render(withed)
+        self.assertIn('"cards"', page)
+        self.assertNotIn('"with"', page)
+        for bad in (["chemistry_9a_rjb_cpt3"], ["math_1a_rjb_cpt1"], ["x"] * 2, ["chemistry_9a_rjb_cpt5"] * 5):
+            with self.assertRaises(ValueError):
+                demo.validate(dict(spec, **{"with": bad}))
         out = self.run_cli("kg.py", "node", "physics_8b_rjb_cpt59")
         self.assertEqual(out["demo"][0]["type"], "buoyancy")
         self.assertIn("不用等孩子要", out["demoHint"])

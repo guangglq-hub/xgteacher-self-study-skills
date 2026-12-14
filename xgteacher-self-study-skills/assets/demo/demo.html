@@ -1244,6 +1244,57 @@
     };
   }
 
+  // ---------- 知识关系图：这一关在图谱里属于什么、包括什么、和谁容易混、先学什么。点卡片看定义、例子 ----------
+  // 卡片内容（spec.cards）由 demo.py 从图谱填进来，第 0 张是这一关本身。每一关都至少有这张图。
+  function wrapName(s,per) {
+    if (s.length<=per) return [s];
+    const cut=Math.min(per,Math.ceil(s.length/2));
+    const rest=s.slice(cut);
+    return [s.slice(0,cut),rest.length>per ? rest.slice(0,per-1)+"…" : rest];
+  }
+  function concept(w,h) {
+    const cards=spec.cards, n=cards.length, sel=state.sel, boxes=[];
+    const cols=clamp(Math.floor((w-16)/150),2,4), rows=Math.ceil((n-1)/cols);
+    const chh=54, gapTop=Math.max(22,Math.min(44,h*.09)), gy=12;
+    const bh=clamp((h-18-chh-gapTop-(rows-1)*gy)/Math.max(rows,1),40,62);
+    const total=chh+gapTop+rows*bh+(rows-1)*gy, top=Math.max(8,(h-total)/2);   // 整组卡片上下居中
+    const cw0=Math.min(w-24,280);
+    boxes.push({x:(w-cw0)/2,y:top,w:cw0,h:chh});
+    const gx=12, bw=Math.min(190,(w-16-(cols-1)*gx)/cols), used=cols*bw+(cols-1)*gx, left=(w-used)/2;
+    for (let i=1;i<n;i++) {
+      const r=Math.floor((i-1)/cols), c=(i-1)%cols, inRow=Math.min(cols,n-1-r*cols), off=(cols-inRow)*(bw+gx)/2;
+      boxes.push({x:left+off+c*(bw+gx),y:top+chh+gapTop+r*(bh+gy),w:bw,h:bh});
+    }
+    const c0=boxes[0];
+    for (let i=1;i<n;i++) {
+      const b=boxes[i], on=i===sel;
+      line(c0.x+c0.w/2,c0.y+c0.h,b.x+b.w/2,b.y,on?ink:faint,on?2:1.2,on?"none":"4 4");
+    }
+    cards.forEach((cd,i)=>{
+      const b=boxes[i], on=i===sel;
+      const g=svg("g",{"data-card":i,"data-handle":"",role:"button",tabindex:on?0:-1,"aria-pressed":on?"true":"false",
+        "aria-label":(cd.rel?cd.rel+"：":"这一关：")+cd.name});
+      svg("rect",{x:b.x,y:b.y,width:b.w,height:b.h,rx:10,fill:on?gold:i===0?"#edf5f0":paper,
+        stroke:i===0||on?ink:"#8fb3ab","stroke-width":i===0||on?2:1.4},null,g);
+      const tag=cd.rel||"这一关", ts=11;
+      svg("text",{x:b.x+8,y:b.y+ts+4,"font-size":ts,fill:on?ink:teal,"font-weight":700},tag,g);
+      const per=Math.max(4,Math.floor((b.w-14)/13)), lines=wrapName(cd.name,per);
+      const fs=Math.min(i===0?17:15,(b.w-12)/Math.max(...lines.map(l=>l.length),1));
+      const body=b.y+ts+6, room=b.h-ts-6;
+      lines.forEach((l,k)=>svg("text",{x:b.x+b.w/2,y:body+room/2+(k-(lines.length-1)/2)*fs*1.15+fs*.36,"font-size":fs,
+        "text-anchor":"middle",fill:ink,"font-weight":600},l,g));
+    });
+    const cd=cards[sel], note=[];
+    if (cd.def) note.push(cd.def);
+    if (cd.how) note.push("和「"+cards[0].name+"」的关系："+cd.how);
+    if (cd.ex && cd.ex.length) note.push("例子："+cd.ex.join("、"));
+    result([cd.name].concat(cd.formula?[cd.formula]:[]),note.join(" "));
+    return (px,py)=>{
+      const k=boxes.findIndex(b=>px>=b.x-6&&px<=b.x+b.w+6&&py>=b.y-6&&py<=b.y+b.h+6);
+      return k<0 ? {} : {sel:k};
+    };
+  }
+
   // ---------- 杠杆：两边挂钩码，看 钩码数 × 格数 谁大，杠杆往哪边沉 ----------
   const LEVER = {lw:["left","weight","左边钩码"],la:["left","arm","左边力臂（格）"],rw:["right","weight","右边钩码"],ra:["right","arm","右边力臂（格）"]};
   const leverVal = k => k in state ? state[k] : spec[LEVER[k][0]][LEVER[k][1]];
@@ -1891,7 +1942,7 @@
 
   // 其余演示通过图形或滑块改变一个或多个参数。
   const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever,
-    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy}[spec.type];
+    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -1969,6 +2020,7 @@
       param("x",-100,100,-100);
       break;
     }
+    case "concept": param("sel",0,spec.cards.length-1,0); break;
   }
   if (!byId("controls").children.length) byId("controls").remove();
   let pick, focusSel=null;
@@ -1993,6 +2045,7 @@
     const d=e.target.dataset || {};
     if ("knob" in d) focusSel='[data-knob="'+d.knob+'"]';
     else if ("step" in d) focusSel='[data-step="'+d.step+'"]';
+    else if ("card" in d) focusSel='[data-card="'+d.card+'"]';
   };
   board.onkeydown=e=>{
     const d=e.target.dataset || {}, dir={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[e.key];
@@ -2004,6 +2057,15 @@
       e.preventDefault();
       focusSel='[data-knob="'+d.knob+'"]';
       setParam(s.key,n);
+    } else if ("card" in d) {
+      let n=null;
+      if (e.key===" " || e.key==="Enter") n=+d.card;
+      else if (dir) n=clamp(state.sel+dir,0,spec.cards.length-1);
+      else if (e.key==="Home" || e.key==="End") n=e.key==="Home" ? 0 : spec.cards.length-1;
+      else return;
+      e.preventDefault();
+      focusSel='[data-card="'+n+'"]';
+      setParam("sel",n);
     } else if ("step" in d) {
       let n=null;
       if (e.key===" " || e.key==="Enter") { if (!e.repeat) n=+d.step+1; }
