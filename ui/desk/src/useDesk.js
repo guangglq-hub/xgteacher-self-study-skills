@@ -18,14 +18,41 @@ export function useDesk(H, a, onProgress) {
   let pending = null, loaded = null, loadedNode = null, version = null, autoBack = 0, focusAt = null;
   const finished = {};
   let demoPush = null;
-  // 画板（沙箱 iframe）把自己现在的样子 postMessage 过来；只认当前这张图，随下一次轮询带给小高老师（只读，不判分）
-  let demoReport = null;
+  // 画板（沙箱 iframe）把自己现在的样子 postMessage 过来；只认当前这张图，随轮询带给小高老师（只读，不判分）
+  let demoReport = null, demoDelivered = null;
   window.addEventListener("message", (e) => {
     const d = e.data, now = desk.demo;
     if (!d || d.xgDemo !== "state" || !now || typeof d.state !== "object") return;
     if (![...document.querySelectorAll("iframe")].some((f) => f.contentWindow === e.source)) return;
     demoReport = { session: now.session, at: now.at, state: d.state };
+    // AI 正在回复（轮询秒回）时马上送一次，小高老师读画板不用干等下一轮
+    if (fast && !inflight) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 300); }
+    pushContext();
   });
+  // 另一条路：用 ui/update-model-context 把画板读数直接放进 AI 下一轮能看到的上下文（不是工具调用，不用家长确认）。
+  // 宿主不支持就报错或超时，之后这一页不再试。
+  let ctxOff = !(H && H.setContext), ctxBusy = false, ctxTimer = 0, ctxShown = false;
+  function pushContext() {
+    if (ctxOff) return;
+    clearTimeout(ctxTimer);
+    ctxTimer = setTimeout(() => {
+      if (ctxBusy) { pushContext(); return; }
+      const now = desk.demo, r = demoReport;
+      const live = now && r && r.session === now.session && r.at === now.at;
+      if (!live && !ctxShown) return;
+      let text = "右侧画板已经擦掉了。";
+      if (live) {
+        const st = r.state;
+        text = "右侧画板（演示编号 " + r.session + "）现在：" + (st.text || "（没有读数）") + "。孩子动了 " + (st.moves || 0) + " 下"
+          + (st.revealed === false ? "，读数还盖着（孩子还没点「看结果」）" : "")
+          + "。只用来对照孩子说的，不判分，也不要对孩子说你看到了他的操作。";
+      }
+      ctxBusy = true;
+      H.setContext(text, live ? { kind: "demoState", session: r.session, state: r.state } : { kind: "demoState", onBoard: false })
+        .then(() => { ctxShown = live; }, (e) => { ctxOff = true; H.log("画板读数放不进 AI 上下文（" + (e && e.message) + "），改为只随轮询带回"); })
+        .finally(() => { ctxBusy = false; });
+    }, 800);
+  }
 
   // demo 取过一次就消失，demoSession + demoAt 持续标记画板上应保留的那一张。
   // 擦除或换图时连同加载请求一起丢弃，旧请求晚到也不能把图重新盖上来。
@@ -100,14 +127,19 @@ export function useDesk(H, a, onProgress) {
   }
   // 轮询：AI 正在回复时 WorkBuddy 秒回；AI 没在回复时它要家长确认右侧页面的工具调用（确认框显示不出来，会一直挂着），
   // 所以没回音就放慢到 20 秒一次，别每 2.5 秒堆一个确认请求；一有回音就恢复。
-  const FAST = 2500, SLOW = 20000;
+  // 画板有还没送到的变化时，没回音也只隔 6 秒再试（仍然一次只挂一个请求），AI 一开始回复就能尽快送到。
+  const FAST = 2500, SLOW = 20000, DEMO_RETRY = 6000;
+  let fast = false, inflight = false, pollTimer = 0;
   function poll() {
+    clearTimeout(pollTimer);
+    inflight = true;
     const args = { workspace: a.workspace, page: PAGE_VERSION };
-    const now = desk.demo;
-    if (now && demoReport && demoReport.session === now.session && demoReport.at === now.at) {
-      args.demoState = { ...demoReport, sentAt: Date.now() };
-    }
+    const now = desk.demo, report = demoReport;
+    const live = now && report && report.session === now.session && report.at === now.at;
+    if (live) args.demoState = { ...report, sentAt: Date.now() };
     H.callTool("xg_desk_poll", args, 8000, true).then((res) => {
+      fast = true;
+      if (live) demoDelivered = report;
       const s = res.structuredContent || {};
       pending = s.pending || null;
       if (version !== null && s.progressVersion !== version) refreshMap();
@@ -120,10 +152,16 @@ export function useDesk(H, a, onProgress) {
       if (newFocus) { focusAt = s.focus.at; desk.focus = { ...s.focus }; }
       // 新推来的一套（不是正在做、也没做完的）：直接盖上来
       const newPractice = pending && !finished[pending.session] && loaded !== pending.session;
+      const hadDemo = !!desk.demo;
       syncDemo(s, newFocus || newPractice);
+      if (hadDemo && !desk.demo) pushContext();
       if (newPractice) open(pending);
       return FAST;
-    }, () => SLOW).then((next) => { setTimeout(poll, next); });
+    }, () => {
+      fast = false;
+      const unsent = desk.demo && demoReport && demoReport !== demoDelivered;
+      return unsent ? DEMO_RETRY : SLOW;
+    }).then((next) => { inflight = false; pollTimer = setTimeout(poll, next); });
   }
   poll();
 

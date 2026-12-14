@@ -26,6 +26,11 @@
   button:disabled { opacity: .42; cursor: default; }
   button:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
   #reset { width: auto; height: 36px; padding: 0 12px; gap: 5px; font-size: 14px; font-weight: 600; }
+  .tools { display: flex; align-items: center; gap: 8px; }
+  /* 画板缩放：图形比例不变，整块画板变高变大，页面可以往下滚 */
+  .zoom { display: flex; align-items: center; border: 1px solid var(--line); background: var(--card); }
+  .zoom button { width: 34px; height: 34px; border: 0; font-size: 20px; }
+  .zoom output { min-width: 3.4em; text-align: center; font-size: 13px; font-weight: 600; color: #315559; }
   h1 { margin: 0 0 12px; font-size: clamp(20px,3.5vw,28px); line-height: 1.35; text-wrap: balance; }
   .sheet:not([hidden]), .display { display: flex; flex-direction: column; flex: 1 0 auto; min-width: 0; }
   .sheet { border: 1px solid var(--line); background: var(--card); box-shadow: 0 8px 24px rgba(7,26,58,.045); }
@@ -34,9 +39,11 @@
   #board:active { cursor: grabbing; }
   #board[role="group"] { cursor: default; }
   #plot [data-part] { cursor: pointer; fill: var(--card); stroke: var(--ink); stroke-width: 2; }
-  #plot [aria-pressed="true"] { fill: var(--gold); }
+  #plot [data-on="true"] { fill: var(--gold); }
+  /* 参考图锁住：不能涂，也不响应鼠标 */
+  #plot [data-part][data-locked] { cursor: default; }
   @media (hover: hover) {
-    #plot [aria-pressed="false"]:hover { fill: #edf5f0; }
+    #plot [data-part][role="button"][data-on="false"]:hover { fill: #edf5f0; }
   }
   /* 浏览器给扇形画的默认矩形焦点框会穿过相邻份，键盘焦点沿图形本身描边。 */
   #plot [data-part]:focus { outline: none; }
@@ -58,7 +65,19 @@
   #plot [data-vertex] { cursor: grab; }
   #plot [data-vertex]:focus { outline: none; }
   #plot [data-vertex]:focus-visible { stroke: var(--teal); stroke-width: 5; }
-  #plot [data-step], #plot [data-key] { cursor: pointer; }
+  #plot [data-step], #plot [data-key], #plot [data-chip] { cursor: pointer; }
+  #plot [data-knob] { cursor: grab; }
+  #plot [data-step]:focus, #plot [data-chip]:focus, #plot [data-knob]:focus { outline: none; }
+  #plot [data-step]:focus-visible rect, #plot [data-chip]:focus-visible circle:first-child,
+  #plot [data-knob]:focus-visible { stroke: var(--teal); stroke-width: 4; }
+  /* 电流：亮点沿导线从电源正极流出、经过用电器回到负极。速度跟电流大小走 */
+  /* 一颗颗带深色描边的小金珠，珠子之间露出实线导线，不会看成虚线（断开） */
+  .flow, .flow-edge { fill: none; stroke-dasharray: 0.1 30; stroke-linecap: round; pointer-events: none;
+    animation: flow var(--t,1s) linear infinite; }
+  .flow-edge { stroke: var(--ink); stroke-width: 9; }
+  .flow { stroke: var(--gold); stroke-width: 6; }
+  @keyframes flow { to { stroke-dashoffset: -30.1; } }
+  @media (prefers-reduced-motion: reduce) { .flow, .flow-edge { animation: none; } }
   /* 鼠标点开关、灯泡不画焦点框；键盘 Tab 过来时才画 */
   #plot [data-key]:focus:not(:focus-visible) { outline: none; }
   #plot [data-key]:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
@@ -91,6 +110,9 @@
     #value { flex-direction: column; align-items: center; }
     .rail { gap: 8px; }
   }
+  @media (max-width: 420px) {
+    .zoom output { display: none; }
+  }
   @media (max-width: 360px) {
     .brand { font-size: 13px; gap: 6px; }
     #reset { gap: 3px; padding: 0 8px; }
@@ -101,11 +123,18 @@
 <main>
   <header>
     <div class="brand"><img src="__XG_LOGO__" alt="">小高老师 · AI 自学 skill</div>
+    <div class="tools">
+    <div class="zoom" role="group" aria-label="画板大小">
+      <button id="zoomOut" type="button" aria-label="缩小画板">−</button>
+      <output id="zoomLevel" aria-live="polite">100%</output>
+      <button id="zoomIn" type="button" aria-label="放大画板">+</button>
+    </div>
     <button id="reset" type="button" aria-label="重置演示">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path d="M4 3v7h7M4 10a8.5 8.5 0 1 1 .6 6" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>重置
     </button>
+    </div>
   </header>
   <h1 id="title">动手试一试</h1>
   <div class="sheet">
@@ -131,7 +160,7 @@
   const spec = window.XG_DEMO;
   if (!spec) {
     byId("title").textContent = "演示数据没有加载，请让小高老师重新打开。";
-    byId("reset").disabled = true;
+    byId("reset").disabled = byId("zoomIn").disabled = byId("zoomOut").disabled = true;
     document.querySelector(".sheet").hidden = true;
     return;
   }
@@ -268,7 +297,7 @@
     rail.append(minus,track,plus);
     section.append(readout,rail);
     byId("controls").append(section);
-    sliders.push({key,min,max,initial:state[key],snap,refresh() {
+    sliders.push({key,min,max,step,initial:state[key],snap,refresh() {
       const n = state[key];
       input.value = n;
       minus.disabled = n <= min;
@@ -278,6 +307,28 @@
       track.style.setProperty("--pos",(n-min)*100/(max-min)+"%");
     }});
   }
+
+  // 不显示滑块的参数：只在图上直接拖或点（钟面分针、逐步图的方块），键盘用方向键
+  function param(key,min,max,initial,step=1) {
+    const snap = n => clamp(Number((Math.round((n-min)/step)*step+min).toFixed(3)),min,max);
+    state[key] = snap(initial);
+    sliders.push({key,min,max,step,initial:state[key],snap,refresh() {}});
+  }
+
+  // ---------- 画板缩放：图形自己按固定比例摆在画板里；放大是把整块画板加高，页面往下滚着看 ----------
+  const ZOOMS=[1,1.25,1.5,2,2.5];
+  let zoom=0;
+  function applyZoom() {
+    board.style.flex="";
+    if (zoom) board.style.flex="0 0 "+Math.round(board.clientHeight*ZOOMS[zoom])+"px";
+    byId("zoomLevel").textContent=Math.round(ZOOMS[zoom]*100)+"%";
+    byId("zoomOut").disabled=zoom===0;
+    byId("zoomIn").disabled=zoom===ZOOMS.length-1;
+  }
+  byId("zoomIn").onclick=()=>{ zoom=Math.min(zoom+1,ZOOMS.length-1); applyZoom(); };
+  byId("zoomOut").onclick=()=>{ zoom=Math.max(zoom-1,0); applyZoom(); };
+  window.addEventListener("resize",()=>{ if (zoom) applyZoom(); });
+  applyZoom();
 
   function observeBoard(draw) {
     draw();
@@ -290,41 +341,54 @@
     report();
   }
 
-  // ---------- 分数：直接在每一份上操作；可以并排两个分数比大小 ----------
+  // ---------- 分数：直接在每一份上操作；可以并排两个分数比大小，lock 把其中一个锁成参考图 ----------
   function initFraction() {
     const bars=[{parts:spec.parts,shade:spec.shade}].concat(spec.compare ? [spec.compare] : []);
     const nb=bars.length, bar=spec.shape==="bar";
     const names=nb===1 ? [""] : bar ? ["上面","下面"] : ["左边","右边"];
+    const locked=k=>nb>1 && spec.lock===(k===0?"first":"second");
+    const first=locked(0) ? 1 : 0;   // 第一个能点的图，Tab 先到这里
     byId("controls").remove();
     board.setAttribute("role","group");
-    const groups=bars.map((b,k)=>Array.from({length:b.parts},(_,i)=>svg(bar?"rect":"path",{
-      "data-part":k+"-"+i, role:"button", tabindex:k===0&&i===0?0:-1,
+    const tags=bars.map((_,k)=>locked(k) ? svg("text",{"font-size":13,"text-anchor":"middle",fill:teal,"font-weight":600},"参考图（不能改）") : null);
+    const groups=bars.map((b,k)=>Array.from({length:b.parts},(_,i)=>svg(bar?"rect":"path",locked(k) ? {
+      "data-part":k+"-"+i, "data-locked":"", "aria-hidden":"true"
+    } : {
+      "data-part":k+"-"+i, role:"button", tabindex:k===first&&i===0?0:-1,
       "aria-label":(nb>1?names[k]+"的图，":"")+"第 "+(i+1)+" 份"
     })));
-    const parts=groups.flat();
+    if (nb>1 && spec.lock) board.setAttribute("aria-label",names[first===1?0:1]+"的图是参考，只能涂"+names[first]+"的图");
+    const parts=groups.filter((_,k)=>!locked(k)).flat();
     function layout() {
       const w=board.clientWidth,h=board.clientHeight;
       if (!w || !h) return;
       groups.forEach((group,k)=>{
         const n=group.length;
         if (bar) {
-          const slot=h/nb, dx=(w-36)/n, height=Math.min(slot*(nb>1?.56:.48),w*.34/nb,224/nb+40);
+          const slot=h/nb, dx=(w-36)/n, height=Math.min(slot*(nb>1?.56:.48),w*.34/nb,224/nb+40), y=slot*k+(slot-height)/2;
           group.forEach((part,i)=>{
             part.setAttribute("x",18+i*dx);
-            part.setAttribute("y",slot*k+(slot-height)/2);
+            part.setAttribute("y",y);
             part.setAttribute("width",dx);
             part.setAttribute("height",height);
           });
+          if (tags[k]) { tags[k].setAttribute("x",w/2); tags[k].setAttribute("y",Math.max(14,y-7)); }
         } else {
-          const cx=w*(k+.5)/nb, cy=h/2, r=Math.min(w/nb/2,h/2)-15, step=2*Math.PI/n;
+          const tag=spec.lock ? 18 : 0;
+          const cx=w*(k+.5)/nb, cy=h/2+tag/2, r=Math.min(w/nb/2,(h-tag)/2)-15, step=2*Math.PI/n;
           const pos=i=>[cx+r*Math.sin(i*step),cy-r*Math.cos(i*step)];
           group.forEach((part,i)=>{
             part.setAttribute("d","M"+cx+","+cy+" L"+pos(i)+" A"+r+","+r+" 0 0 1 "+pos(i+1)+" Z");
           });
+          if (tags[k]) { tags[k].setAttribute("x",cx); tags[k].setAttribute("y",cy-r-8); }
         }
       });
     }
-    const shaded=part=>part.getAttribute("aria-pressed")==="true";
+    const shaded=part=>part.dataset.on==="true";
+    const paint=(part,on)=>{
+      part.dataset.on=on;
+      if (part.getAttribute("role")) part.setAttribute("aria-pressed",on);
+    };
     const counts=()=>groups.map(g=>g.filter(shaded).length);
     function readout() {
       const c=counts();
@@ -335,7 +399,7 @@
     }
     extra=()=>({shaded:groups.map(g=>g.flatMap((p,i)=>shaded(p)?[i]:[]))});
     function toggle(part) {
-      part.setAttribute("aria-pressed",!shaded(part));
+      paint(part,!shaded(part));
       readout();
       touched();
     }
@@ -361,7 +425,7 @@
         if (parts.includes(part) && shaded(part)!==brush.fill) hit.add(part);
       }
       brush.x=e.clientX; brush.y=e.clientY;
-      for (const part of hit) part.setAttribute("aria-pressed",brush.fill);
+      for (const part of hit) paint(part,brush.fill);
       if (hit.size) { readout(); touched(); }
     };
     board.onpointerup=board.onpointercancel=board.onlostpointercapture=e=>{
@@ -387,8 +451,8 @@
     function reset() {
       brush=null;
       groups.forEach((group,k)=>group.forEach((part,i)=>{
-        part.setAttribute("aria-pressed",i<bars[k].shade);
-        part.tabIndex=k===0&&i===0?0:-1;
+        paint(part,i<bars[k].shade);
+        if (!locked(k)) part.tabIndex=k===first&&i===0?0:-1;
       }));
       moves=0;
       readout();
@@ -581,9 +645,13 @@
     const a=frames[i], b=frames[i+1], span=(b.t-a.t)*10, step=t-a.t*10;
     const position = key => a[key]*span+(b[key]-a[key])*step;
     const p=position("p"), q=position("q"), distance=Math.abs(p-q);
+    // 精度跟着数值走：很小但不是 0 的数不能显示成 0，否则会出现「间距 = 0，却说 P 在 Q 右边」
     function format(n) {
-      const rounded=Number((n/span).toFixed(3));
-      return ((n*1000)%span ? " ≈ " : " = ")+fmt(rounded);
+      const v=n/span;
+      let d=2;
+      while (d<4 && v!==0 && Number(v.toFixed(d))===0) d++;
+      const shown=Number(v.toFixed(d));
+      return (Math.abs(shown-v)>1e-9 ? " ≈ " : " = ")+String(shown).replace("-","−");
     }
     const dx=(w-72)/(to-from), X=n=>36+(n-from)*dx, y=h*.4;
     const px=X(p/span), qx=X(q/span);
@@ -679,7 +747,7 @@
     };
   }
 
-  // ---------- 钟面：拖分针或滑块，看经过的时间 ----------
+  // ---------- 钟面：拖分针，看经过的时间（不再另配滑块，免得两处做同一件事） ----------
   const duration = n => n<60 ? n+" 分" : Math.floor(n/60)+" 时"+(n%60 ? " "+n%60+" 分" : "");
   function clock(w,h) {
     const total=(spec.h%12)*60+spec.m+state.t, mm=total%60, hh=Math.floor(total/60)%12||12;
@@ -704,9 +772,11 @@
     const ha=(total/60%12)*Math.PI/6, ma=mm*Math.PI/30;
     line(cx,cy,cx+r*.5*Math.sin(ha),cy-r*.5*Math.cos(ha),ink,7);
     line(cx,cy,cx+r*.78*Math.sin(ma),cy-r*.78*Math.cos(ma),teal,4);
-    dot(cx+r*.78*Math.sin(ma),cy-r*.78*Math.cos(ma),8,gold,ink);
+    svg("circle",{cx:cx+r*.78*Math.sin(ma),cy:cy-r*.78*Math.cos(ma),r:10,fill:gold,stroke:ink,"stroke-width":2,
+      "data-knob":"t",role:"slider",tabindex:0,"aria-label":"分针，拖它让时间往后走",
+      "aria-valuemin":0,"aria-valuemax":spec.span||120,"aria-valuenow":state.t,"aria-valuetext":hh+":"+pad(mm)+"，经过了 "+duration(state.t)});
     dot(cx,cy,6,ink);
-    result(hh+":"+pad(mm), state.t ? "经过了 "+duration(state.t) : "");
+    result(hh+":"+pad(mm), state.t ? "经过了 "+duration(state.t) : "拖动分针，让时间往后走");
     return (px,py)=>{
       let deg=Math.atan2(px-cx,-(py-cy))*180/Math.PI;
       if (deg<0) deg+=360;
@@ -750,20 +820,113 @@
     return ()=>({});
   }
 
-  // ---------- 计数：20 以内加减，按十格排 ----------
-  function counters(w,h) {
-    const take=spec.mode!=="add", n=state.n, shown=take?spec.count:spec.count+n;
-    const rows=Math.ceil(shown/10), s=Math.min((w-40)/10.6,(h-24)/(rows*1.25+.2));
-    const x0=(w-10.6*s)/2, y0=(h-rows*s*1.25)/2;
-    for (let i=0;i<shown;i++) {
-      const col=i%10, row=Math.floor(i/10);
-      const cx=x0+(col+.5+(col>=5?.6:0))*s, cy=y0+(row+.5)*s*1.25, r=s*.38;
-      const gone=take && i>=spec.count-n, added=!take && i>=spec.count;
-      dot(cx,cy,r,gone?paper:added?"#9fd3c7":gold,gone?faint:ink,1.6);
-      if (gone) { line(cx-r,cy-r,cx+r,cy+r,red,2.5); line(cx-r,cy+r,cx+r,cy-r,red,2.5); }
+  // ---------- 计数：20 以内加减，按十格排。直接点圆片：减法点一个划掉一个，加法点空格放一个 ----------
+  function initCounters() {
+    const take=spec.mode!=="add", count=spec.count, slots=take ? count : 20;
+    const start=()=>new Set(Array.from({length:spec.n||0},(_,i)=>take ? count-1-i : count+i));
+    let marked=start(), brush=null;
+    byId("controls").remove();
+    board.setAttribute("role","group");
+    board.setAttribute("aria-label",take ? "点圆片把它划掉，再点一次放回来" : "点空格放一个圆片，再点一次拿走");
+    // 加法里原来的那几个是给定的，不能点；能点的是划掉的对象或空格
+    const live=i=>take || i>=count;
+    const chips=Array.from({length:slots},(_,i)=>{
+      const g=svg("g",live(i) ? {"data-chip":i,role:"button",tabindex:-1} : {"aria-hidden":"true"});
+      svg("circle",{},null,g); svg("line",{},null,g); svg("line",{},null,g);
+      return g;
+    });
+    const focusables=chips.filter((_,i)=>live(i));
+    focusables[0].tabIndex=0;
+    extra=()=>({marked:[...marked].sort((a,b)=>a-b)});
+    function paint() {
+      chips.forEach((g,i)=>{
+        const [c,l1,l2]=g.children, on=marked.has(i);
+        if (take) {
+          c.setAttribute("fill",on?paper:gold); c.setAttribute("stroke",on?faint:ink);
+          c.removeAttribute("stroke-dasharray");
+        } else if (i<count) {
+          c.setAttribute("fill",gold); c.setAttribute("stroke",ink);
+        } else {
+          c.setAttribute("fill",on?"#9fd3c7":paper); c.setAttribute("stroke",on?ink:faint);
+          c.setAttribute("stroke-dasharray",on?"none":"4 4");
+        }
+        c.setAttribute("stroke-width",1.6);
+        for (const l of [l1,l2]) { l.setAttribute("stroke",red); l.setAttribute("stroke-width",2.5); l.style.display=take && on ? "" : "none"; }
+        if (live(i)) {
+          g.setAttribute("aria-pressed",on);
+          g.setAttribute("aria-label","第 "+(i+1)+" 个"+(take ? (on?"，已经划掉":"圆片") : (on?"，放了一个":"空格")));
+        }
+      });
+      const k=marked.size;
+      state.n=k;
+      result(take ? count+" − "+k+" = "+(count-k) : count+" + "+k+" = "+(count+k),
+             k ? "" : take ? "点一个圆片，就把它划掉" : "点一个空格，就放进一个圆片");
     }
-    result(take ? spec.count+" − "+n+" = "+(spec.count-n) : spec.count+" + "+n+" = "+(spec.count+n));
-    return ()=>({});
+    function layout() {
+      const w=board.clientWidth,h=board.clientHeight;
+      if (!w || !h) return;
+      const rows=Math.ceil(slots/10), s=Math.min((w-40)/10.6,(h-24)/(rows*1.25+.2), 64);
+      const x0=(w-10.6*s)/2, y0=(h-rows*s*1.25)/2, r=s*.38;
+      chips.forEach((g,i)=>{
+        const col=i%10, row=Math.floor(i/10);
+        const cx=x0+(col+.5+(col>=5?.6:0))*s, cy=y0+(row+.5)*s*1.25;
+        const [c,l1,l2]=g.children;
+        c.setAttribute("cx",cx); c.setAttribute("cy",cy); c.setAttribute("r",r);
+        const d=r*.95;
+        l1.setAttribute("x1",cx-d); l1.setAttribute("y1",cy-d); l1.setAttribute("x2",cx+d); l1.setAttribute("y2",cy+d);
+        l2.setAttribute("x1",cx-d); l2.setAttribute("y1",cy+d); l2.setAttribute("x2",cx+d); l2.setAttribute("y2",cy-d);
+      });
+    }
+    const chipOf=el=>{ const g=el && el.closest && el.closest("[data-chip]"); return g ? +g.dataset.chip : -1; };
+    function set(i,on) {
+      if (marked.has(i)===on) return false;
+      on ? marked.add(i) : marked.delete(i);
+      return true;
+    }
+    // 一笔只划掉或只放回，来回经过同一个也不会反复切换（和涂分数一样）
+    board.onpointerdown=e=>{
+      const i=chipOf(e.target);
+      if (!e.isPrimary || e.button!==0 || i<0) return;
+      board.setPointerCapture(e.pointerId);
+      brush={id:e.pointerId,on:!marked.has(i),x:e.clientX,y:e.clientY};
+      set(i,brush.on); paint(); touched();
+    };
+    board.onpointermove=e=>{
+      if (!brush || brush.id!==e.pointerId) return;
+      // 快速划过时沿两次事件之间的线段补采样，中间的圆片不会漏掉
+      const dx=e.clientX-brush.x, dy=e.clientY-brush.y, n=Math.ceil(Math.hypot(dx,dy)/4);
+      let changed=false;
+      for (let k=1;k<=n;k++) {
+        const i=chipOf(document.elementFromPoint(brush.x+dx*k/n,brush.y+dy*k/n));
+        if (i>=0 && set(i,brush.on)) changed=true;
+      }
+      brush.x=e.clientX; brush.y=e.clientY;
+      if (changed) { paint(); touched(); }
+    };
+    board.onpointerup=board.onpointercancel=board.onlostpointercapture=e=>{
+      if (brush && brush.id===e.pointerId) brush=null;
+    };
+    board.onfocusin=e=>{ for (const g of focusables) g.tabIndex=g===e.target?0:-1; };
+    board.onkeydown=e=>{
+      const k=focusables.indexOf(e.target);
+      if (k<0) return;
+      if (e.key===" " || e.key==="Enter") {
+        e.preventDefault();
+        if (!e.repeat) { const i=+e.target.dataset.chip; set(i,!marked.has(i)); paint(); touched(); }
+        return;
+      }
+      const next={ArrowLeft:k-1,ArrowUp:k-10,ArrowRight:k+1,ArrowDown:k+10,Home:0,End:focusables.length-1}[e.key];
+      if (next===undefined) return;
+      e.preventDefault();
+      focusables[clamp(next,0,focusables.length-1)].focus({preventScroll:true});
+    };
+    board.onclick=e=>{
+      const i=chipOf(e.target);
+      if (e.detail===0 && !e.pointerType && i>=0) { set(i,!marked.has(i)); paint(); touched(); }
+    };
+    paint();
+    finishInit(()=>{ marked=start(); brush=null; moves=0; paint(); });
+    observeBoard(layout);
   }
 
   // ---------- 线段图：比多少、和差、倍数；可拖的那一段用金色 ----------
@@ -839,13 +1002,14 @@
     return p.k===0 ? "k = 0 时不是反比例函数" : "图像在第"+(p.k>0?"一、三":"二、四")+"象限";
   }
   function fn(w,h) {
-    const p=P(), left=30, right=w-22, top=22, bottom=h-28;
-    // 横纵用同一个比例尺（一格一样长），k = 1 的直线才是 45°。参数给的范围一定显示全，
-    // 多出来的那一边（右栏又宽又矮时是横向）往两边多露一些坐标，不把图压扁。
+    const p=P();
+    // 坐标系是一张固定比例的图：横纵一格一样长（k = 1 的直线就是 45°），显示的范围就是参数给的范围，
+    // 不随右栏形状多露或少露。右栏变了只整体放大缩小、居中摆放；嫌小就用上面的「放大画板」。
     const want=[spec.from ?? -10, spec.to ?? 10, spec.ymin ?? spec.from ?? -10, spec.ymax ?? spec.to ?? 10];
-    const s=Math.min((right-left)/(want[1]-want[0]),(bottom-top)/(want[3]-want[2]));
-    const ex=((right-left)/s-(want[1]-want[0]))/2, ey=((bottom-top)/s-(want[3]-want[2]))/2;
-    const x0=want[0]-ex, x1=want[1]+ex, y0=want[2]-ey, y1=want[3]+ey;
+    const s=Math.min((w-52)/(want[1]-want[0]),(h-50)/(want[3]-want[2]));
+    const left=(w-(want[1]-want[0])*s)/2+4, right=left+(want[1]-want[0])*s;
+    const top=(h-(want[3]-want[2])*s)/2-3, bottom=top+(want[3]-want[2])*s;
+    const [x0,x1,y0,y1]=want;
     const X=x=>left+(x-x0)*s, Y=y=>bottom-(y-y0)*s;
     const unit=[1,2,5,10,20].find(u=>u*s>=12) || 50;
     for (let x=Math.ceil(x0/unit)*unit;x<=x1;x+=unit) line(X(x),top,X(x),bottom,"#e7e4da",1);
@@ -855,7 +1019,7 @@
     arrow(X(ay),bottom,X(ay),top-8,ink,1.6);
     label(right+4,Y(ax)-8,"x",15,"end");
     label(X(ay)+10,top,"y",15,"start");
-    // 刻度数字标在参数给的范围两端（等比例后多露出来的部分只画格子）
+    // 刻度数字标在范围两端
     label(X(want[0]),Y(ax)+18,fmt(want[0]),13);
     label(X(want[1]),Y(ax)+18,fmt(want[1]),13);
     label(X(ay)-6,Y(want[3])+12,fmt(want[3]),13,"end");
@@ -894,7 +1058,7 @@
     return "x" in state ? px=>({x:x0+(px-left)*(x1-x0)/(right-left)}) : ()=>({});
   }
 
-  // ---------- 逐步标注：过程、循环、结构，一步亮一块 ----------
+  // ---------- 逐步标注：过程、循环、结构，一步亮一块。直接点方块（不再另配滑块） ----------
   function steps(w,h) {
     const items=spec.items, n=items.length, cur=state.step, cycle=spec.layout==="cycle";
     const boxes=[];
@@ -926,12 +1090,14 @@
     }
     items.forEach((it,i)=>{
       const b=boxes[i], open=i<cur, now=i===cur-1;
-      svg("rect",{x:b.x,y:b.y,width:b.w,height:b.h,rx:10,"data-step":i,
-        fill:now?gold:open?"#edf5f0":paper,stroke:open?ink:faint,"stroke-width":open?2:1.5,"stroke-dasharray":open?"none":"5 4"});
+      const g=svg("g",{"data-step":i,role:"button",tabindex:now?0:-1,"aria-current":now?"step":"false",
+        "aria-label":"第 "+(i+1)+" 步"+(open?"："+it.label:"，还没看")});
+      svg("rect",{x:b.x,y:b.y,width:b.w,height:b.h,rx:10,
+        fill:now?gold:open?"#edf5f0":paper,stroke:open?ink:faint,"stroke-width":open?2:1.5,"stroke-dasharray":open?"none":"5 4"},null,g);
       const fs=Math.min(16,(b.w-12)/Math.max(it.label.length,1));
-      label(b.x+b.w/2,b.y+b.h/2+fs*.36,open?it.label:"?",fs,"middle",open?ink:faint);
+      svg("text",{x:b.x+b.w/2,y:b.y+b.h/2+fs*.36,"font-size":fs,"text-anchor":"middle",fill:open?ink:faint,"font-weight":600},open?it.label:"?",g);
     });
-    result("第 "+cur+" 步："+items[cur-1].label,items[cur-1].note||"");
+    result("第 "+cur+" 步："+items[cur-1].label,items[cur-1].note||(cur<n?"点下一块，接着往下看":""));
     return (px,py)=>{
       let k=0, bd=Infinity;
       boxes.forEach((b,i)=>{ const [cx,cy]=center(b), d=Math.hypot(cx-px,cy-py); if (d<bd) { bd=d; k=i; } });
@@ -943,22 +1109,25 @@
   const LEVER = {lw:["left","weight","左边钩码"],la:["left","arm","左边力臂（格）"],rw:["right","weight","右边钩码"],ra:["right","arm","右边力臂（格）"]};
   const leverVal = k => k in state ? state[k] : spec[LEVER[k][0]][LEVER[k][1]];
   function lever(w,h) {
-    const lw=leverVal("lw"), la=leverVal("la"), rw=leverVal("rw"), ra=leverVal("ra");
-    const tl=lw*la, tr=rw*ra, cx=w/2, cy=Math.max(54,h*.3), u=Math.min((w-40)/20,34);
-    const tilt=tl===tr ? 0 : (tl>tr ? -1 : 1)*Math.min(12,3+Math.abs(tl-tr)*.6)*Math.PI/180;
+    const lw=leverVal("lw"), la=leverVal("la"), rw=leverVal("rw"), ra=leverVal("ra"), tl=lw*la, tr=rw*ra;
+    // 整张图按固定比例画：杆长、格距、钩码大小、倾角都用同一个单位 u，右栏变了只整体放大缩小，
+    // 十个钩码挂在最远一格、杆子沉下去时也完整露出来。
+    // 不平衡时杠杆转到底（固定 10°），不按两边差多少决定斜多少：真实的杠杆只分平衡和往哪边转。
+    const u=Math.min((w-40)/21.2,(h-30)/10.2), cx=w/2, cy=(h-10.2*u)/2+2.7*u;
+    const tilt=tl===tr ? 0 : (tl>tr ? -1 : 1)*10*Math.PI/180;
     const at=d=>[cx+d*u*Math.cos(tilt),cy+d*u*Math.sin(tilt)];
-    svg("polygon",{points:cx+","+(cy+4)+" "+(cx-16)+","+(cy+34)+" "+(cx+16)+","+(cy+34),fill:"#d7dedc",stroke:ink,"stroke-width":2});
-    line(cx-36,cy+34,cx+36,cy+34,ink,3);
-    const [x1,y1]=at(-10.4), [x2,y2]=at(10.4);
-    line(x1,y1,x2,y2,ink,9);
-    line(x1,y1,x2,y2,"#e9e5da",5);
-    for (let d=-10;d<=10;d++) if (d) { const [hx,hy]=at(d); dot(hx,hy,2,ink); }
-    dot(cx,cy,5,ink);
+    svg("polygon",{points:cx+","+(cy+u*.15)+" "+(cx-u*.6)+","+(cy+u*1.25)+" "+(cx+u*.6)+","+(cy+u*1.25),fill:"#d7dedc",stroke:ink,"stroke-width":2});
+    line(cx-u*1.3,cy+u*1.25,cx+u*1.3,cy+u*1.25,ink,3);
+    const [x1,y1]=at(-10.4), [x2,y2]=at(10.4), bar=Math.max(5,u*.32);
+    line(x1,y1,x2,y2,ink,bar+4);
+    line(x1,y1,x2,y2,"#e9e5da",bar);
+    for (let d=-10;d<=10;d++) if (d) { const [hx,hy]=at(d); dot(hx,hy,Math.max(1.5,u*.07),ink); }
+    dot(cx,cy,Math.max(3.5,u*.17),ink);
     const hang=(d,n,color)=>{
-      const [hx,hy]=at(d), bw=Math.min(22,u*.9), bh=Math.min(14,(h-hy-40)/Math.max(n,1)-2);
-      line(hx,hy,hx,hy+16,ink,1.5);
-      for (let i=0;i<n;i++) svg("rect",{x:hx-bw/2,y:hy+16+i*(bh+2),width:bw,height:bh,rx:3,fill:color,stroke:ink,"stroke-width":1.4});
-      label(hx,hy-10,Math.abs(d)+" 格",13,"middle",teal);
+      const [hx,hy]=at(d), bw=u*.8, bh=u*.42, gap=u*.08, hook=u*.55;
+      line(hx,hy,hx,hy+hook,ink,1.5);
+      for (let i=0;i<n;i++) svg("rect",{x:hx-bw/2,y:hy+hook+i*(bh+gap),width:bw,height:bh,rx:Math.min(3,u*.1),fill:color,stroke:ink,"stroke-width":1.4});
+      label(hx,hy-Math.max(9,u*.35),Math.abs(d)+" 格",13,"middle",teal);
     };
     hang(-la,lw,gold);
     hang(ra,rw,"#9fd3c7");
@@ -966,7 +1135,7 @@
            tl===tr ? "两边相等，杠杆平衡" : tl>tr ? "左边大，杠杆左端下沉" : "右边大，杠杆右端下沉");
     return px=>{
       const key=px<cx ? "la" : "ra";
-      return key in state ? {[key]:Math.abs(px-cx)/u} : {};
+      return key in state ? {[key]:Math.abs(px-cx)/(u*Math.cos(tilt))} : {};
     };
   }
 
@@ -986,19 +1155,22 @@
     function readout() {
       const on=lit(), names=on.map((_,i)=>"L"+(i+1)+(on[i]?" 亮":" 不亮"));
       let note;
-      if (!sw.main) note=(parallel?"干路":"")+"开关断开，电路是断路，灯都不亮";
-      else if (!parallel) note=sw.out.size ? "拧下一个灯，整个电路就断了，灯都不亮" : "通路：电流依次流过每一个灯";
-      else if (on.every(Boolean)) note="每条支路都是通路";
-      else if (on.some(Boolean)) note="断开的那条支路不影响其他支路";
-      else note="所有支路都断开了";
+      if (!sw.main) note=(parallel?"干路":"")+"开关断开，电路是断路，没有电流，灯都不亮";
+      else if (!parallel) note=sw.out.size ? "拧下一个灯，整个电路就断了，灯都不亮" : "通路：电流从正极出发，依次流过每个灯，回到负极";
+      else if (on.every(Boolean)) note="电流从正极出发，在分叉处分开走各条支路，再汇合回到负极";
+      else if (on.some(Boolean)) note="断开的那条支路没有电流，不影响其他支路";
+      else note="所有支路都断开了，没有电流";
       result(names.join("　"),note);
     }
+    // 元件压在导线上：只在两个接线端之间盖住导线，接线端正好碰到导线，合上的开关看起来是接通的。
+    // 点击范围用透明方块放大，不再用底色方块把附近的导线一起盖掉。
     function sw_(x,y,key,horizontal) {
       const closed=sw[key], len=34;
       const g=svg("g",{"data-key":key,role:"button",tabindex:0,"aria-pressed":closed,
         "aria-label":(key==="main"?(parallel?"干路开关":"开关"):"L"+key.slice(1)+" 支路的开关")+(closed?"，合上的":"，断开的")});
-      svg("rect",{x:x-26,y:y-26,width:52,height:52,fill:paper,stroke:"none"},null,g);
+      svg("rect",{x:x-26,y:y-26,width:52,height:52,fill:"transparent",stroke:"none"},null,g);
       const [ax,ay,bx,by]=horizontal?[x-len/2,y,x+len/2,y]:[x,y+len/2,x,y-len/2];
+      svg("rect",horizontal?{x:ax,y:y-5,width:len,height:10}:{x:x-5,y:by,width:10,height:len},null,g).setAttribute("fill",paper);
       const tip=closed?[bx,by]:horizontal?[bx-6,by-18]:[bx+18,by+6];
       svg("line",{x1:ax,y1:ay,x2:tip[0],y2:tip[1],stroke:ink,"stroke-width":3,"stroke-linecap":"round"},null,g);
       svg("circle",{cx:ax,cy:ay,r:4,fill:ink},null,g);
@@ -1011,10 +1183,10 @@
       const key="b"+i, out=sw.out.has(i);
       const g=svg("g",{"data-key":key,role:"button",tabindex:0,"aria-pressed":!out,
         "aria-label":"灯泡 L"+i+(out?"，已经拧下来了":on?"，亮着":"，不亮")});
-      svg("rect",{x:x-22,y:y-22,width:44,height:44,fill:paper,stroke:"none"},null,g);
+      svg("rect",{x:x-22,y:y-22,width:44,height:44,fill:"transparent",stroke:"none"},null,g);
       if (out) {
-        svg("circle",{cx:x,cy:y,r:14,fill:"none",stroke:faint,"stroke-width":2,"stroke-dasharray":"4 4"},null,g);
-        svg("text",{x,y:y+36,"font-size":12,"text-anchor":"middle",fill:red,"font-weight":600},"拧下了",g);
+        // 灯座空了：这里没有导体，导线在这里断开
+        svg("circle",{cx:x,cy:y,r:14,fill:paper,stroke:faint,"stroke-width":2,"stroke-dasharray":"4 4"},null,g);
       } else {
         if (on) svg("circle",{cx:x,cy:y,r:24,fill:gold,"fill-opacity":.25+.45*glow,stroke:"none"},null,g);
         svg("circle",{cx:x,cy:y,r:14,fill:on?gold:paper,stroke:ink,"stroke-width":2.2},null,g);
@@ -1023,40 +1195,60 @@
         svg("line",{x1:x-d,y1:y+d,x2:x+d,y2:y-d,stroke:ink,"stroke-width":2},null,g);
       }
       const flip=x+40>board.clientWidth;   // 贴着右边时标签放左边，别被切掉
+      // 「拧下了」别压在导线上：并联支路是竖线，写在灯名下面；串联在底边横线上，写在灯座下面
+      if (out) svg("text",{"font-size":12,fill:red,"font-weight":600,...(parallel ? {x:flip?x-20:x+20,y:y+6,"text-anchor":flip?"end":"start"} : {x,y:y+36,"text-anchor":"middle"})},"拧下了",g);
       svg("text",{x:flip?x-20:x+20,y:y-16,"font-size":14,"text-anchor":flip?"end":"start",fill:ink,"font-weight":700},"L"+i,g);
     }
+    // 电源竖着放：上面长的一条是正极，下面短的一条是负极，导线正好接在两块极板上
     function battery(x,y,active) {
-      svg("rect",{x:x-16,y:y-12,width:32,height:24,fill:paper,stroke:"none"});
+      svg("rect",{x:x-16,y:y-5,width:32,height:10,fill:paper,stroke:"none"});
       line(x-14,y-5,x+14,y-5,active?teal:ink,2.5);
       line(x-8,y+5,x+8,y+5,active?teal:ink,5);
       label(x-22,y+5,"电源",13,"end",ink);
+      label(x+18,y-6,"+",15,"start",red);
+      label(x+12,y+15,"−",15,"start",ink);
     }
-    function wire(points,active) {
-      svg("polyline",{points:points.map(p=>p.join(",")).join(" "),fill:"none",stroke:active?teal:ink,"stroke-width":active?3.5:2});
+    const wires=[];
+    // points 按电流方向排（正极 → 用电器 → 负极）；current 是这段导线上的电流（一个灯单独接在电源上算 1）
+    function wire(points,current) { wires.push({points,current}); }
+    function drawWires() {
+      const pts=w=>w.points.map(p=>p.join(",")).join(" ");
+      for (const w of wires) svg("polyline",{points:pts(w),fill:"none",stroke:w.current?teal:ink,"stroke-width":w.current?3.5:2});
+      // 亮点沿导线流动：电流越大流得越快（串联两个灯，电流是一个灯时的一半；并联的干路是各支路之和）
+      for (const cls of ["flow-edge","flow"]) for (const w of wires) if (w.current) {
+        svg("polyline",{points:pts(w),class:cls,style:"--t:"+(30.1/(30*w.current)).toFixed(2)+"s"});
+      }
     }
     function layout() {
       const w=board.clientWidth,h=board.clientHeight;
       if (!w || !h) return;
       plot.replaceChildren();
-      const L=Math.max(70,w*.12), R=w-Math.max(48,w*.08), T=Math.max(40,h*.18), B=h-Math.max(46,h*.16), on=lit(), any=on.some(Boolean);
+      wires.length=0;
+      const L=Math.max(70,w*.12), R=w-Math.max(48,w*.08), T=Math.max(40,h*.18), B=h-Math.max(46,h*.16), M=(T+B)/2, on=lit();
       if (!parallel) {
-        wire([[L,T],[R,T],[R,B],[L,B],[L,T]],any);
-        battery(L,(T+B)/2,any);
+        const I=on[0] ? 1/n : 0;
+        wire([[L,M],[L,T],[R,T],[R,B],[L,B],[L,M]],I);
+        drawWires();
+        battery(L,M,I>0);
         sw_(L+(R-L)*.3,T,"main",true);
         for (let i=1;i<=n;i++) bulb(L+(R-L)*i/(n+1),B,i,on[i-1],1/n);
       } else {
         // 支路从 40% 处起均匀排到最右边，干路开关放在电源和第一条支路之间
         const xs=Array.from({length:n},(_,i)=>n===1 ? R : L+(R-L)*(.4+.6*i/(n-1)));
-        const after=k=>on.slice(k).some(Boolean);
-        wire([[L,(T+B)/2],[L,T]],any); wire([[L,(T+B)/2],[L,B]],any);
+        const after=k=>on.slice(k).filter(Boolean).length, total=after(0);
+        wire([[L,M],[L,T]],total);
         let prev=L;
-        xs.forEach((x,k)=>{ wire([[prev,T],[x,T]],after(k)); wire([[prev,B],[x,B]],after(k)); prev=x; });
-        xs.forEach((x,k)=>wire([[x,T],[x,B]],on[k]));
-        battery(L,(T+B)/2,any);
+        xs.forEach((x,k)=>{ wire([[prev,T],[x,T]],after(k)); prev=x; });
+        xs.forEach((x,k)=>wire([[x,T],[x,B]],on[k]?1:0));
+        prev=L;
+        xs.forEach((x,k)=>{ wire([[x,B],[prev,B]],after(k)); prev=x; });
+        wire([[L,B],[L,M]],total);
+        drawWires();
+        battery(L,M,total>0);
         sw_(L+(xs[0]-L)*.45,T,"main",true);
         xs.forEach((x,k)=>{
           if (branch) sw_(x,T+(B-T)*.3,"s"+(k+1),false);
-          bulb(x,branch?T+(B-T)*.68:(T+B)/2,k+1,on[k],1);
+          bulb(x,branch?T+(B-T)*.68:M,k+1,on[k],1);
         });
       }
       readout();
@@ -1086,9 +1278,10 @@
   if (spec.type==="fraction") { initFraction(); return; }
   if (spec.type==="triangle") { initTriangle(); return; }
   if (spec.type==="circuit") { initCircuit(); return; }
+  if (spec.type==="counters") { initCounters(); return; }
 
   // 其余演示通过图形或滑块改变一个或多个参数。
-  const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,counters,bars,function:fn,steps,lever}[spec.type];
+  const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -1112,17 +1305,10 @@
       reserveSeriesSpace();
       control("index",spec.xLabel,0,spec.points.length-1,spec.index||0,i=>fmt(spec.points[i].x));
       break;
-    case "clock": {
-      const step=spec.step||5;
-      control("t","经过时间",0,spec.span||120,0,duration,step);
-      break;
-    }
+    case "clock": param("t",0,spec.span||120,0,spec.step||5); break;
     case "groups":
       control("groups",spec.mode==="divide"?"平均分成几份":"几组",1,10,spec.groups);
       if (spec.mode!=="divide") control("each","每组几个",1,10,spec.each);
-      break;
-    case "counters":
-      control("n",spec.mode==="add"?"再来几个":"划掉几个",0,spec.mode==="add"?20-spec.count:spec.count,spec.n||0);
       break;
     case "bars":
       spec.rows.forEach((r,i)=>{ if (r.move) control("v"+i,r.label,1,barsMax,r.value,fmt,spec.step||1); });
@@ -1133,22 +1319,58 @@
       }
       if ("trace" in spec) control("x","x 的值",spec.from ?? -10,spec.to ?? 10,spec.trace);
       break;
-    case "steps": control("step","第几步",1,spec.items.length,spec.index||1,k=>k+" / "+spec.items.length); break;
+    case "steps": param("step",1,spec.items.length,spec.index||1); break;
     case "lever":
       for (const [k,[side,field,name]] of Object.entries(LEVER)) {
         if (!(spec.fixed||[]).includes(side+field[0].toUpperCase()+field.slice(1))) control(k,name,1,10,spec[side][field]);
       }
       break;
   }
-  if (!sliders.length) byId("controls").remove();
-  let pick;
+  if (!byId("controls").children.length) byId("controls").remove();
+  let pick, focusSel=null;
   function draw() {
     sliders.forEach(s=>s.refresh());
     const w=board.clientWidth,h=board.clientHeight;
     if (!w || !h) return;
+    // 图整张重画，键盘焦点在图上时画完放回原处
+    const hadFocus=plot.contains(document.activeElement);
     plot.replaceChildren();
     pick=render(w,h);
+    if (hadFocus && focusSel) plot.querySelector(focusSel)?.focus({preventScroll:true});
   }
+  function setParam(key,n) {
+    const s=sliders.find(x=>x.key===key);
+    n=s.snap(n);
+    if (state[key]===n) return;
+    state[key]=n; draw(); touched();
+  }
+  board.onfocusin=e=>{
+    const d=e.target.dataset || {};
+    if ("knob" in d) focusSel='[data-knob="'+d.knob+'"]';
+    else if ("step" in d) focusSel='[data-step="'+d.step+'"]';
+  };
+  board.onkeydown=e=>{
+    const d=e.target.dataset || {}, dir={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[e.key];
+    if ("knob" in d) {
+      const s=sliders.find(x=>x.key===d.knob);
+      const n=dir ? state[s.key]+dir*s.step : e.key==="Home" ? s.min : e.key==="End" ? s.max : null;
+      if (n==null) return;
+      e.preventDefault();
+      focusSel='[data-knob="'+d.knob+'"]';
+      setParam(s.key,n);
+    } else if ("step" in d) {
+      let n=null;
+      if (e.key===" " || e.key==="Enter") { if (!e.repeat) n=+d.step+1; }
+      else if (dir) n=state.step+dir;
+      else if (e.key==="Home" || e.key==="End") n=e.key==="Home" ? 1 : spec.items.length;
+      else return;
+      e.preventDefault();
+      if (n==null) return;
+      n=clamp(n,1,spec.items.length);
+      focusSel='[data-step="'+(n-1)+'"]';
+      setParam("step",n);
+    }
+  };
   function move(e) {
     const box=board.getBoundingClientRect();
     const values=pick(e.clientX-box.left,e.clientY-box.top);

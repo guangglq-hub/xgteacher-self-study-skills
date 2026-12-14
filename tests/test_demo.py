@@ -233,6 +233,8 @@ class Demo(unittest.TestCase):
             dict(type="circuit", layout="mixed", bulbs=2),
             dict(type="circuit", layout="series", bulbs=2, branchSwitch=True),
             dict(type="circuit", layout="parallel", bulbs=2, closed="yes"),
+            dict(type="fraction", parts=4, shade=1, lock="first"),
+            dict(type="fraction", parts=4, shade=1, compare={"parts": 8, "shade": 0}, lock="top"),
         ]
         for invalid in bad:
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
@@ -246,6 +248,16 @@ class Demo(unittest.TestCase):
         self.assertIn('"hide": true', demo.render(hidden))
         self.assertIn("拧下来", demo.interaction_prompt(dict(common, type="circuit", layout="series", bulbs=2)))
         self.assertIn("钩码", demo.interaction_prompt(dict(common, type="lever")))
+        # 参考图锁住：提示里说清楚哪个不能改、该涂哪个
+        locked = dict(self.spec, shape="bar", compare={"parts": 8, "shade": 0}, lock="first")
+        demo.validate(locked)
+        self.assertIn("上面的图是参考图", demo.interaction_prompt(locked))
+        self.assertIn("只在下面的图上涂", demo.interaction_prompt(locked))
+        # 计数、钟面、逐步图只在图上直接操作，提示里不再让孩子去拖滑块
+        for spec in (dict(common, type="counters", count=12), dict(common, type="clock", h=3, m=0),
+                     dict(common, type="steps", items=[dict(label="甲"), dict(label="乙")])):
+            self.assertNotIn("滑块", demo.interaction_prompt(spec))
+        self.assertIn("点圆片", demo.interaction_prompt(dict(common, type="counters", count=12)))
 
     def test_teacher_can_read_board_state_without_grading(self):
         self.run_cli("learner.py", "init", "--nickname", "小禾", "--birth", "2018-03", "--grade", "3",
@@ -276,6 +288,20 @@ class Demo(unittest.TestCase):
             self.assertEqual(self.call("xg_demo_state", session=session)["state"], state)
             self.call("xg_clear_demo", session=session)
             self.assertFalse(self.call("xg_demo_state", session=session)["onBoard"])
+        # 学习台没在快速轮询（AI 空闲时 WorkBuddy 不放行页面调用）：不干等，立刻给手上最新的并注明几秒前
+        out = self.call("xg_open_demo", spec=self.spec)
+        session, at = out["session"], out["demoAt"]
+        self.call("xg_desk_poll", demoState=dict(session=session, at=at, state=state,
+                                                 sentAt=(__import__("time").time() - 30) * 1000))
+        st = panel.desk_state(self.lr)
+        st["seenAt"] -= 30
+        panel.save_desk(self.lr, st)
+        t0 = __import__("time").time()
+        r = panel.call_tool("xg_demo_state", dict(workspace=str(self.home), session=session))
+        self.assertLess(__import__("time").time() - t0, 1)
+        self.assertFalse(r["structuredContent"]["fresh"])
+        self.assertEqual(r["structuredContent"]["state"], state)
+        self.assertIn("秒前", r["content"][0]["text"])
         with self.assertRaises(panel.ToolError):
             self.call("xg_demo_state", session="../")
         self.assertEqual(progress, Path(self.lr.progress_path).read_bytes())

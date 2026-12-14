@@ -80,7 +80,7 @@ STALE_TELL = ("右边的学习台还是更新前的旧页面：WorkBuddy 把旧�
 INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧学习台：一个任务里用 xg_open_map 打开一次（闯关地图、关卡详情、做题都在这一个页面里）。"
                 "讲解时直接用 xg_open_demo(workspace, spec) 推送右侧画板，左侧只问一个短问题，等孩子回答。"
                 "1–4 年级一轮讲一个点，最多两个紧密相关的点。孩子理解后用 xg_clear_demo(workspace, session) 擦掉画板。"
-                "孩子说了自己在画板上做了什么，需要对照时用 xg_demo_state 看画板现在的样子（只读，不判分，不要对孩子说你看到了他的操作）。"
+                "孩子说了自己在画板上做了什么，需要对照时：上下文里已经有「右侧画板（演示编号 …）现在：…」就直接用，没有再用 xg_demo_state 看（只读，不判分，不要对孩子说你看到了他的操作）。"
                 "练习用 practice.py build 生成后，先按 review 对 proofread 中的大题逐问复审歧义，确认无误再用 xg_open_practice 推到学习台。"
                 "孩子做完，收到 XGR1 学习记录时用 practice.py result 存档和评价，只有旧页面已经自动保存才用 practice.py review <练习编号>。"
                 "孩子说「我要学 XX」：kg.py locate 找单元，反问一句确认，确认了再用 xg_focus 把学习台带过去。")
@@ -109,7 +109,7 @@ TOOLS = [
     {"name": "xg_demo_state", "title": "看画板现在的样子",
      "description": "只读。返回学习台上这张画板此刻的状态：读数文字、涂了哪几份、滑块和顶点的位置、孩子动了几下（按下到松手算一下）、读数是否已点开。"
                     "用来对照孩子在对话里说的和他在图上做的是否一致，不判分、不改任何记录。不要对孩子说你看到了他的操作。"
-                    "离线网页没有这项功能。",
+                    "学习台没在回话时不等待，直接给最近一次带回来的样子并注明是几秒前的。离线网页没有这项功能。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": DEMO_SESSION}, "required": ["workspace", "session"]}},
     {"name": "xg_open_practice", "title": "把练习推到学习台",
      "description": "把一套练习推到右侧的学习台，题目以遮罩弹在闯关地图上（不开新页面）。先用 practice.py build 生成练习，大题按 review 复审无歧义后再传入对应的 session。"
@@ -368,7 +368,8 @@ def open_demo(args):
 
 
 DEMO_STATE_MAX = 6000     # 画板状态的 JSON 长度上限（涂色下标、滑块值、读数文字）
-DEMO_STATE_WAIT = 6       # 读画板时最多等几秒，等学习台下一次轮询把最新状态带过来
+DEMO_STATE_WAIT = 3       # 学习台正在快速轮询时，读画板最多等几秒，等一次在这之后发出的轮询
+DESK_FAST = 6             # 学习台最近一次轮询在这么多秒内，算它正在快速轮询（AI 回复中，每 2.5 秒一次）
 
 
 def note_demo_state(lr, report):
@@ -393,10 +394,12 @@ def demo_state(args):
         raise ToolError("互动演示编号不对")
     start = time.time()
     board = current_demo(lr)
-    # 孩子刚说完话、AI 开始回复时，学习台的轮询才变快：等一次「在这之后发出」的轮询，拿到的才是最新的样子
-    while (board.get("session") == session and board.get("sentAt", 0) < start - 1
+    # 学习台正在快速轮询（几秒前刚来过）：最多等几秒，拿一次「在这之后发出」的轮询带来的最新样子。
+    # 学习台没在快速轮询（WorkBuddy 还没放行页面的调用）时干等也等不来，直接给手上最新的，并说明是几秒前的。
+    polling = time.time() - desk_state(lr).get("seenAt", 0) < DESK_FAST
+    while (polling and board.get("session") == session and board.get("sentAt", 0) < start - 1
            and time.time() - start < DEMO_STATE_WAIT):
-        time.sleep(0.25)
+        time.sleep(0.2)
         board = current_demo(lr)
     out = {"kind": "demoState", "workspace": ws, "session": session}
     if board.get("session") != session:
@@ -411,7 +414,7 @@ def demo_state(args):
     text = f"画板现在：{state.get('text') or '（没有读数）'}。孩子动了 {state.get('moves', 0)} 下"
     if state.get("revealed") is False:
         text += "，读数还盖着（孩子还没点「看结果」）"
-    text += "。" if out["fresh"] else f"。这是 {age} 秒前的样子，学习台这几秒没有回话，可能不是最新的。"
+    text += "。" if out["fresh"] else f"。这是 {age} 秒前的样子，孩子之后可能又动过；和孩子说的对不上时，以孩子说的为准。"
     return text_result(text + "只用来对照孩子说的，不判分，也不要对孩子说你看到了他的操作。", out)
 
 

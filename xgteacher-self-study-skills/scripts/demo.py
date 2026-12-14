@@ -12,7 +12,7 @@ import xglib as X  # noqa: E402
 
 SESSION = re.compile(r"d[0-9a-f]{16}")
 FIELDS = {
-    "fraction": {"parts", "shade", "shape", "compare"},
+    "fraction": {"parts", "shade", "shape", "compare", "lock"},
     "array": {"rows", "cols"},
     "numberline": {"from", "to", "start", "end"},
     "motion": {"from", "to", "frames", "tick"},
@@ -82,6 +82,9 @@ def validate(spec):
             if not isinstance(other, dict) or set(other) != {"parts", "shade"}:
                 raise ValueError("compare 写第二个分数：{\"parts\": 总份数, \"shade\": 涂几份}")
             integer("shade", 0, integer("parts", 2, 24, other), other)
+        option("lock", ("first", "second"))
+        if "lock" in spec and "compare" not in spec:
+            raise ValueError("lock（把一个图锁成参考图）只在并排比大小 compare 时用")
     elif kind == "array":
         integer("rows", 1, 10)
         integer("cols", 1, 10)
@@ -283,10 +286,9 @@ def prepare(lr, spec):
 
 
 ACTIONS = {
-    "clock": "拖分针或下面的滑块，让时间往后走",
+    "clock": "拖分针，让时间往后走",
     "triangle": "拖三角形的顶点",
-    "steps": "点下一块或拖滑块，一步一步往下看",
-    "counters": "拖滑块，看圆片怎么变",
+    "steps": "点下一块方块，一步一步往下看",
     "lever": "拖钩码挂的位置，或用滑块改钩码个数",
     "circuit": "点开关合上或断开，点灯泡把它拧下来或装回去",
 }
@@ -297,7 +299,14 @@ def interaction_prompt(spec):
         shape = "纸带" if spec.get("shape") == "bar" else "圆饼"
         action = f"直接点{shape}上的任意一份涂色，再点擦掉，也可以划过多份"
         if "compare" in spec:
-            action += "，两个图都能涂"
+            if spec.get("lock"):
+                names = ("上面", "下面") if spec.get("shape") == "bar" else ("左边", "右边")
+                ref, own = names if spec["lock"] == "first" else names[::-1]
+                action += f"。{ref}的图是参考图，锁住了不能改，只在{own}的图上涂"
+            else:
+                action += "，两个图都能涂"
+    elif spec["type"] == "counters":
+        action = "直接点圆片，点一个划掉一个，再点一次放回来" if spec.get("mode") != "add" else "点空格放进一个圆片，再点一次拿走"
     else:
         action = ACTIONS.get(spec["type"], "拖动图形或滑块试一试")
     ask = f"请在左侧对话里让孩子{action}，只问一个短问题，等孩子回答。"
