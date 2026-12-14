@@ -414,6 +414,19 @@ class Demo(unittest.TestCase):
                          dict(type="organic", molecule="dna"), dict(type="organic", family="alkane", molecule="ethanol")):
             with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
                 demo.validate(dict({"node": "chemistry_9a_rjb_cpt3", "title": "试一试"}, **bad_spec))
+        # 圆、平行四边形、向量、圆锥曲线：按知识点名字选好模式
+        for name, kind, mode in (("垂径定理", "circle", "chord"), ("圆内接四边形对角互补", "circle", "cyclic"), ("圆周角定理", "circle", None),
+                                 ("菱形", "quad", None), ("向量的数量积", "vector", "dot"), ("平面向量基本定理", "vector", "basis"),
+                                 ("椭圆", "conic", "ellipse"), ("双曲线的渐近线", "conic", "hyperbola")):
+            g = demo.graph("math")
+            node = next(i for i, n in g.nodes.items() if n["name"] == name and n["kind"] in ("concept", "skill"))
+            spec = demo.suggest(g, node)[0]["spec"]
+            self.assertEqual((spec["type"], spec.get("mode")), (kind, mode), name)
+        for bad_spec in (dict(type="circle", mode="sector"), dict(type="circle", distance=5), dict(type="quad", angle=92),
+                         dict(type="quad", side=9), dict(type="vector", a=[7, 0]), dict(type="vector", mode="scale", b=[1, 1]),
+                         dict(type="vector", k=2), dict(type="conic", mode="parabola", a=2), dict(type="conic", p=2), dict(type="conic", a=6.3)):
+            with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
+                demo.validate(dict({"node": "math_9a_rjb_cpt1", "title": "试一试"}, **bad_spec))
         # 过程类现成的逐步标注图、规律类现成的数据图
         for node, kind, title in (("biology_bx1_rjb_cpt212", "steps", "有丝分裂"), ("chemistry_9a_rjb_cpt3", "concept", None)):
             got = [s["spec"] for s in demo.suggest(demo.graph(X.subject_of(node)), node) if s["spec"]]

@@ -91,6 +91,10 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 | `ph` | `mode` 为 `scale`（默认：`ph` 0–14，`indicator` 为 `litmus` 紫色石蕊、`phenol` 无色酚酞、`paper` pH 试纸）或 `titration`（20 mL 盐酸里滴 NaOH 溶液，`volume` 0–40 mL） | pH 色带、生活里常见物质的 pH、指示剂颜色；滴定时画出 pH 曲线，拖曲线上的黄点加 NaOH，看突跃和酚酞变色 |
 | `solution` | `mode` 为 `dissolve`（默认：`solute` 为 `nacl`、`kno3` 或 `sugar`，`mass` 溶质 0–60 g，`water` 水 50–200 g，每格 10）或 `dilute`（50 g 20% 氯化钠溶液加水稀释） | 烧杯里溶质颗粒均匀分布，超过 20 ℃ 的溶解度就堆在杯底；算出溶质质量分数，说是不是饱和溶液 |
 | `organic` | `molecule`：`methane`、`ethane`、`propane`、`butane`、`isobutane`、`pentane`、`isopentane`、`neopentane`、`ethylene`、`propylene`、`acetylene`、`butadiene`、`cis2butene`、`trans2butene`、`benzene`、`toluene`、`phenol`、`bromobenzene`、`nitrobenzene`、`methanol`、`ethanol`、`glycol`、`glycerol`、`formaldehyde`、`acetaldehyde`、`acetone`、`acetic`、`ester`、`chloromethane`、`bromoethane`、`glycine`；可选 `family`（`alkane`、`unsat`、`aromatic`、`oxygen`、`halide`、`amino`）、`view: "ball"` | 结构式或球棍模型，氢原子自动补齐，官能团涂黄；滑块在同一类分子里换，算出分子式，同分异构体会点出来 |
+| `circle` | `mode` 为 `inscribed`（默认：圆心角和圆周角）、`chord`（垂径定理）、`cyclic`（圆内接四边形）或 `line`（直线和圆的位置关系，`distance` 0–15，单位是 r 的十分之一） | 拖圆上的点，看同弧所对的圆周角不变、等于圆心角的一半；垂直于弦的直径平分弦；对角互补；d 和 r 比大小 |
+| `quad` | 可选 `side`（邻边 AD，2–8，每格 0.5；AB 固定为 5）、`angle`（∠A，30–150°，每格 5°） | 拖顶点 D 改形状，画出两条对角线；说出现在是平行四边形、矩形、菱形还是正方形，对角线长度和夹角 |
+| `vector` | `mode` 为 `add`（默认）、`sub`、`scale`（数乘，`k` −3–3）、`dot`（数量积、夹角、投影）或 `basis`（平面向量基本定理）；`a`、`b` 写成 `[x, y]`，−6 到 6 的整数 | 坐标网格上拖向量终点，画出平行四边形法则、a − b、ka、投影向量或 c = λa + μb，写出坐标运算 |
+| `conic` | `mode` 为 `ellipse`（默认，`a`、`b`）、`hyperbola`（`a`、`b`）或 `parabola`（`p`）；都是 0.5 一格 | 拖曲线上的点 P，画出 P 到焦点（抛物线还有准线）的连线，算出距离之和、距离之差或 |PF| 与到准线的距离，写出方程和离心率 |
 | `concept` | 只写 `node`、`title`，卡片由图谱自动填。可选 `with`：最多 4 个同一学科的知识点编号，排在最前面做「对比」 | 知识关系图：中间是这一关，下面是它属于什么、同类、包括什么、组成部分、相关、先学后学（都没有时用同一节的知识点）。点卡片看定义、公式、例子和它与这一关的关系。**每一关都有这张图**：`kg.py node` 没有别的现成画板时就给它 |
 
 `kg.py node` 给的现成画板里，消化、血液循环、尿的形成、有丝分裂、减数分裂、基因表达、制取氧气、过滤、电解水这类过程已经按教材写好了逐步标注图；溶解度、种群增长、酶和温度、光照强度这类规律写好了数据图（内容见 `scripts/demo_presets.py`），可以直接用，也可以按要讲的内容改。
@@ -326,6 +330,30 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 
 ```json
 {"node":"physics_8a_rjb_cpt23","type":"magnet","title":"电磁感应","mode":"induction"}
+```
+
+**九年级数学 · 圆周角定理**。在左侧问“把 C 在圆上拖来拖去，∠ACB 变不变？它和 ∠AOB 有什么关系？”
+
+```json
+{"node":"math_9a_rjb_cpt1","type":"circle","title":"圆周角和圆心角","mode":"inscribed"}
+```
+
+**八年级数学 · 特殊的平行四边形**。在左侧问“把 ∠A 拖到 90°，对角线有什么变化？这时候是什么图形？”
+
+```json
+{"node":"math_9a_rjb_cpt1","type":"quad","title":"平行四边形的对角线","side":3,"angle":60}
+```
+
+**高一数学 · 向量的数量积**。在左侧问“把 b 拖到和 a 垂直的位置，a·b 等于多少？”
+
+```json
+{"node":"math_9a_rjb_cpt1","type":"vector","title":"向量的数量积","mode":"dot","a":[3,1],"b":[1,3]}
+```
+
+**高二数学 · 椭圆的定义**。在左侧问“把 P 在椭圆上拖一圈，|PF₁| + |PF₂| 变不变？等于什么？”
+
+```json
+{"node":"math_9a_rjb_cpt1","type":"conic","title":"椭圆的定义","mode":"ellipse","a":5,"b":3}
 ```
 
 **高中生物 · 分离定律**。在左侧问“F1 高茎自交，F2 里矮茎占几分之几？为什么矮茎又出现了？”

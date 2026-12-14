@@ -1805,10 +1805,9 @@
     const sq=n=>(n>0?"+":n<0?"−":"")+(Math.abs(n)||"")+(n?"q":"0");
     result(["q₁ "+sq(q1)+"，q₂ "+sq(q2),rel,"E ≈ "+fmt(Math.round(em*9e4)/10)],
       "电场线从正电荷出发，终止于负电荷；越密的地方电场越强。正试探电荷受力方向就是该点的电场方向。库仑定律：F = k·q₁q₂ / r²，距离变为 2 倍，力变为 1/4");
-    return (x,y)=>{
-      const d1=Math.hypot(x-P[0][0],y-P[0][1]), d2=Math.hypot(x-P[1][0],y-P[1][1]), dt=Math.hypot(x-tx,y-ty);
-      if (dt<=Math.min(d1,d2)) return {tx:x/w*100,ty:y/h*100};
-      return d1<d2 ? {x1:x/w*100} : {x2:x/w*100};
+    return (x,y,first)=>{
+      const id=nearest(x,y,first,[{id:"t",x:tx,y:ty},{id:"1",x:P[0][0],y:P[0][1]},{id:"2",x:P[1][0],y:P[1][1]}]);
+      return id==="t" ? {tx:x/w*100,ty:y/h*100} : {["x"+id]:x/w*100};
     };
   }
 
@@ -2052,6 +2051,214 @@
       else if (a[0]==="CH₃") { cnt.C++; cnt.H+=3; } else if (a[0]==="NO₂") { cnt.N++; cnt.O+=2; }
     });
     return ["C","H","Br","Cl","N","O"].filter(k=>cnt[k]).map(k=>k+subs(cnt[k])).join("");
+  }
+
+  // ---------- 几个点都能拖时：按下时选最近的那个，拖动过程中不换 ----------
+  let pickTarget=null;
+  function nearest(px,py,first,cands) {
+    if (first || pickTarget==null || !cands.some(c=>c.id===pickTarget)) {
+      let best=null, bd=1e9;
+      for (const c of cands) { const d=Math.hypot(px-c.x,py-c.y); if (d<bd) { bd=d; best=c.id; } }
+      pickTarget=best;
+    }
+    return pickTarget;
+  }
+  // 坐标系：返回换算函数，画网格和坐标轴
+  function axes(w,h,span,opt={}) {
+    const u=Math.min((w-24)/(2*span),(h-24)/(2*(opt.spanY||span))), cx=w/2+(opt.dx||0)*u, cy=h/2+(opt.dy||0)*u;
+    const X=x=>cx+x*u, Y=y=>cy-y*u;
+    const nx=Math.ceil(w/2/u)+1, ny=Math.ceil(h/2/u)+1;
+    for (let i=-nx;i<=nx;i++) line(X(i),0,X(i),h,i===0?"#5d6d7e":"#e3ebe8",i===0?1.5:1);
+    for (let j=-ny;j<=ny;j++) line(0,Y(j),w,Y(j),j===0?"#5d6d7e":"#e3ebe8",j===0?1.5:1);
+    if (opt.ticks!==false) for (let i=-nx;i<=nx;i++) if (i && i%(opt.every||1)===0 && X(i)>10 && X(i)<w-10) label(X(i),cy+14,fmt(i),10,"middle","#8a9aa8");
+    label(w-6,cy-6,"x",12,"end","#5d6d7e"); label(cx+6,12,"y",12,"start","#5d6d7e");
+    return {u,X,Y,ix:px=>(px-cx)/u,iy:py=>(cy-py)/u};
+  }
+  const toDeg=r=>r*180/Math.PI, toRad=d=>d*Math.PI/180;
+  function angleMark(x,y,a1,a2,r,color=teal,text="") {
+    // 从 a1 逆时针到 a2（屏幕上的角度，弧度，y 向下）
+    let d=a2-a1; while (d<0) d+=2*Math.PI; while (d>2*Math.PI) d-=2*Math.PI;
+    const p1=[x+r*Math.cos(a1),y-r*Math.sin(a1)], p2=[x+r*Math.cos(a2),y-r*Math.sin(a2)];
+    svg("path",{d:`M${p1[0]},${p1[1]} A${r},${r} 0 ${d>Math.PI?1:0} 0 ${p2[0]},${p2[1]}`,fill:"none",stroke:color,"stroke-width":2});
+    if (text) { const m=a1+d/2; label(x+(r+14)*Math.cos(m),y-(r+14)*Math.sin(m)+4,text,12,"middle",color); }
+  }
+
+  // ---------- 圆：圆心角和圆周角、垂径定理、圆内接四边形、直线和圆的位置关系 ----------
+  function circle(w,h) {
+    const mode=spec.mode||"inscribed", R=Math.min(w,h)/2-46, cx=w/2, cy=h/2;
+    svg("circle",{cx,cy,r:R,fill:"#fbfdff",stroke:ink,"stroke-width":2});
+    dot(cx,cy,3.5,ink); label(cx-10,cy+16,"O",14,"middle",ink);
+    const at=a=>[cx+R*Math.cos(toRad(a)),cy-R*Math.sin(toRad(a))];
+    const pt=(k,name)=>{ const [x,y]=at(state[k]); dot(x,y,5,ink); const [lx,ly]=[cx+(R+16)*Math.cos(toRad(state[k])),cy-(R+16)*Math.sin(toRad(state[k]))]; label(lx,ly+5,name,15,"middle",ink); knob(x,y,k,"点 "+name,"在圆上的位置（度）",false,7); return [x,y]; };
+    const ang=(P,Q,S)=>{ const a=Math.atan2(-(P[1]-Q[1]),P[0]-Q[0]), b=Math.atan2(-(S[1]-Q[1]),S[0]-Q[0]); let d=Math.abs(toDeg(a-b)); return d>180?360-d:d; };
+    const O=[cx,cy];
+    if (mode==="line") {
+      const d=state.d/10*R, y=cy-d;   // 直线到圆心的距离
+      line(cx,cy,cx,y,teal,1.5,"5 4"); label(cx+8,(cy+y)/2+4,"d",14,"start",teal);
+      line(8,y,w-8,y,"#b5541a",2.5); label(w-12,y-8,"l",15,"end","#b5541a");
+      let rel, n;
+      if (d>R+0.5) { rel="相离"; n=0; } else if (Math.abs(d-R)<=0.5) { rel="相切"; n=1; dot(cx,y,5,"#b5541a"); } else { rel="相交"; n=2;
+        const hw=Math.sqrt(R*R-d*d); dot(cx-hw,y,5,"#b5541a"); dot(cx+hw,y,5,"#b5541a"); }
+      knob(cx,y,"d","直线","到圆心的距离",true,8);
+      result(["d = "+fmt(state.d/10)+"r",rel,n+" 个公共点"],"d > r 相离（没有公共点），d = r 相切（一个公共点，圆心到切点的半径垂直于切线），d < r 相交（两个公共点）");
+      return (px,py)=>({d:(cy-py)/R*10});
+    }
+    if (mode==="chord") {
+      const A=pt("a","A"), B=pt("b","B"); line(...A,...B,ink,2);
+      const M=[(A[0]+B[0])/2,(A[1]+B[1])/2], dm=Math.hypot(M[0]-cx,M[1]-cy), half=Math.hypot(A[0]-M[0],A[1]-M[1]);
+      if (dm>2) { const k=R/dm, C=[cx+(M[0]-cx)*k,cy+(M[1]-cy)*k]; line(cx,cy,...C,teal,2,"6 4"); label(C[0]+(C[0]-cx)/R*14,C[1]+(C[1]-cy)/R*14+5,"C",14,"middle",teal);
+        const ux=(M[0]-cx)/dm, uy=(M[1]-cy)/dm, s=9; svg("path",{d:`M${M[0]-ux*s},${M[1]-uy*s} l${-uy*s},${ux*s} l${ux*s},${uy*s}`,fill:"none",stroke:teal,"stroke-width":1.5}); }
+      dot(...M,4,teal); label(M[0]+10,M[1]-8,"M",13,"start",teal);
+      line(cx,cy,...A,"#9db7c9",1.5,"3 3");
+      result(["AM = MB "+eq(Math.round(half/R*100)/10*1)+"（半径算 10）","OM "+eq(Math.round(dm/R*100)/10)],
+        "垂径定理：垂直于弦的直径平分这条弦，并且平分弦所对的两条弧。半径、弦心距、半弦构成直角三角形：OA² = OM² + AM²");
+      return (px,py,first)=>{ const id=nearest(px,py,first,[{id:"a",x:A[0],y:A[1]},{id:"b",x:B[0],y:B[1]}]); return {[id]:(toDeg(Math.atan2(cy-py,px-cx))+360)%360}; };
+    }
+    if (mode==="cyclic") {
+      const P=[["a","A"],["b","B"],["c","C"],["e","D"]].map(([k,n])=>pt(k,n));
+      const ord=[0,1,2,3].sort((i,j)=>((state[["a","b","c","e"][i]]%360)-(state[["a","b","c","e"][j]]%360)));
+      for (let i=0;i<4;i++) line(...P[ord[i]],...P[ord[(i+1)%4]],ink,2);
+      const angAt=i=>{ const k=ord.indexOf(i); return ang(P[ord[(k+3)%4]],P[i],P[ord[(k+1)%4]]); };
+      const A=angAt(0), C=angAt(2), B=angAt(1), D=angAt(3);
+      const opp=Math.abs(ord.indexOf(0)-ord.indexOf(2))===2;
+      result(["∠A "+eq(Math.round(A))+"°","∠C "+eq(Math.round(C))+"°",opp?"∠A + ∠C = "+Math.round(A+C)+"°":"∠B + ∠D = "+Math.round(B+D)+"°"],
+        "圆内接四边形的对角互补（相加等于 180°）。拖动任意一个顶点，对角之和都不变");
+      return (px,py,first)=>{ const id=nearest(px,py,first,["a","b","c","e"].map((k,i)=>({id:k,x:P[i][0],y:P[i][1]}))); return {[id]:(toDeg(Math.atan2(cy-py,px-cx))+360)%360}; };
+    }
+    // 圆心角和圆周角
+    const A=pt("a","A"), B=pt("b","B"), C=pt("c","C");
+    line(...A,...B,"#9db7c9",1.5,"4 4");
+    line(cx,cy,...A,teal,2); line(cx,cy,...B,teal,2); line(...C,...A,"#b5541a",2); line(...C,...B,"#b5541a",2);
+    let central=((state.b-state.a)%360+360)%360;   // 从 A 逆时针到 B 的弧
+    const cOn=((state.c-state.a)%360+360)%360 < central;   // C 在这段弧上，就对着另一段弧
+    const arc=cOn?360-central:central;
+    angleMark(cx,cy,cOn?toRad(state.b):toRad(state.a),cOn?toRad(state.a):toRad(state.b),22,teal);
+    const insc=ang(A,C,B);
+    const a1=Math.atan2(-(A[1]-C[1]),A[0]-C[0]), a2=Math.atan2(-(B[1]-C[1]),B[0]-C[0]);
+    let lo=a1, hi=a2; if (((hi-lo)%(2*Math.PI)+2*Math.PI)%(2*Math.PI)>Math.PI) [lo,hi]=[hi,lo];
+    angleMark(C[0],C[1],lo,hi,20,"#b5541a");
+    result(["圆心角 ∠AOB = "+Math.round(arc)+"°","圆周角 ∠ACB "+eq(Math.round(insc*10)/10)+"°"],
+      "同弧所对的圆周角等于它所对的圆心角的一半。把 C 在这段弧以外拖来拖去，∠ACB 不变；AB 是直径时，圆周角是 90°");
+    return (px,py,first)=>{ const id=nearest(px,py,first,[{id:"a",x:A[0],y:A[1]},{id:"b",x:B[0],y:B[1]},{id:"c",x:C[0],y:C[1]}]); return {[id]:(toDeg(Math.atan2(cy-py,px-cx))+360)%360}; };
+  }
+
+  // ---------- 平行四边形和特殊平行四边形：改邻边和角，看对角线 ----------
+  function quad(w,h) {
+    const a=5, b=state.b, th=toRad(state.ang), s=Math.min((w-60)/(a+b*Math.abs(Math.cos(th))+.5),(h-70)/(b*Math.sin(th)+.3),60);
+    const ox=(w-(a+b*Math.cos(th))*s)/2, oy=h/2+b*Math.sin(th)*s/2;
+    const A=[ox,oy], B=[ox+a*s,oy], D=[ox+b*Math.cos(th)*s,oy-b*Math.sin(th)*s], C=[B[0]+D[0]-A[0],D[1]];
+    svg("polygon",{points:[A,B,C,D].map(p=>p.join(",")).join(" "),fill:"#eef6f3",stroke:ink,"stroke-width":2.5});
+    line(...A,...C,teal,2,"6 4"); line(...B,...D,"#b5541a",2,"6 4");
+    const O=[(A[0]+C[0])/2,(A[1]+C[1])/2]; dot(...O,4,ink); label(O[0],O[1]+18,"O",13,"middle",ink);
+    [[A,"A",-12,14],[B,"B",12,14],[C,"C",12,-6],[D,"D",-12,-6]].forEach(([p,n,dx,dy])=>label(p[0]+dx,p[1]+dy,n,15,"middle",ink));
+    angleMark(A[0],A[1],0,th,20,"#5d6d7e");
+    knob(D[0],D[1],"ang","顶点 D","∠A 的度数",false,8);
+    const AC=Math.hypot(C[0]-A[0],C[1]-A[1])/s, BD=Math.hypot(D[0]-B[0],D[1]-B[1])/s;
+    const v1=[C[0]-A[0],C[1]-A[1]], v2=[D[0]-B[0],D[1]-B[1]];
+    const cross=Math.round(toDeg(Math.acos(Math.abs(v1[0]*v2[0]+v1[1]*v2[1])/Math.hypot(...v1)/Math.hypot(...v2))));
+    const rect=state.ang===90, rh=b===a;
+    const kind=rect&&rh?"正方形":rect?"矩形":rh?"菱形":"平行四边形";
+    const why={正方形:"四个角都是直角、四条边都相等；对角线相等、互相垂直平分",矩形:"四个角都是直角；对角线相等且互相平分",
+      菱形:"四条边都相等；对角线互相垂直平分，每条对角线平分一组对角",平行四边形:"两组对边分别平行且相等，对角相等；对角线互相平分（OA = OC，OB = OD）"}[kind];
+    result([kind,"AC "+eq(Math.round(AC*100)/100)+"，BD "+eq(Math.round(BD*100)/100),"对角线夹角 "+cross+"°"],
+      kind+"："+why);
+    return (px,py)=>{ const dx=(px-A[0])/s, dy=(A[1]-py)/s; return {ang:toDeg(Math.atan2(dy,dx)),b:Math.hypot(dx,dy)}; };
+  }
+
+  // ---------- 平面向量：加法、减法、数乘、数量积、基本定理 ----------
+  function vector(w,h) {
+    const mode=spec.mode||"add", G=axes(w,h,7,{every:1});
+    const a=[state.ax,state.ay], b=[state.bx,state.by], P=v=>[G.X(v[0]),G.Y(v[1])];
+    const vec=(from,to,color,name,dash)=>{ arrow(...P(from),...P(to),color,3,dash); if (name) { const m=P([(from[0]+to[0])/2,(from[1]+to[1])/2]); label(m[0]+10,m[1]-8,name,15,"start",color); } };
+    const c0="#1f7a6d", c1="#b5541a", c2="#5b3fa0";
+    const len=v=>Math.hypot(...v), cr=v=>"("+fmt(v[0])+", "+fmt(v[1])+")";
+    vec([0,0],a,c0,"a"); knob(...P(a),"ax","向量 a 的终点","坐标",false,7);
+    const tips=[{id:"a",x:P(a)[0],y:P(a)[1]}];
+    let vals, note;
+    if (mode!=="scale") { vec([0,0],b,c1,"b"); knob(...P(b),"bx","向量 b 的终点","坐标",false,7); tips.push({id:"b",x:P(b)[0],y:P(b)[1]}); }
+    if (mode==="add") {
+      const s=[a[0]+b[0],a[1]+b[1]];
+      vec(a,s,c1,"",[5,4].join(" ")); vec(b,s,c0,"",[5,4].join(" ")); vec([0,0],s,c2,"a + b");
+      vals=["a = "+cr(a),"b = "+cr(b),"a + b = "+cr(s)]; note="平行四边形法则：以 a、b 为邻边作平行四边形，对角线就是 a + b；三角形法则：把 b 的起点接在 a 的终点。坐标相加：(x₁ + x₂, y₁ + y₂)";
+    } else if (mode==="sub") {
+      const s=[a[0]-b[0],a[1]-b[1]];
+      vec(b,a,c2,"a − b"); vec([0,0],s,c2,"",[5,4].join(" "));
+      vals=["a = "+cr(a),"b = "+cr(b),"a − b = "+cr(s)]; note="a − b：从 b 的终点指向 a 的终点（两个向量起点相同）。坐标相减：(x₁ − x₂, y₁ − y₂)";
+    } else if (mode==="scale") {
+      const k=state.k, s=[k*a[0],k*a[1]];
+      if (k) vec([0,0],s,c2,"",""); label(P(s)[0]+10,P(s)[1]+16,k+"a",15,"start",c2);
+      vals=["a = "+cr(a),"k = "+fmt(k),k+"a = "+cr(s),"|"+k+"a| = |k|·|a| "+eq(Math.round(Math.abs(k)*len(a)*100)/100)];
+      note="数乘：k > 0 时 ka 和 a 同向，k < 0 时反向，k = 0 时是零向量；长度变成 |k| 倍。共线向量 b = λa";
+    } else if (mode==="dot") {
+      const d=a[0]*b[0]+a[1]*b[1], la=len(a), lb=len(b), cos=la&&lb?d/la/lb:0, th=toDeg(Math.acos(clamp(cos,-1,1)));
+      if (la) { const pr=d/la/la, f=[pr*a[0],pr*a[1]]; line(...P(b),...P(f),"#8a9aa8",1.5,"4 4"); vec([0,0],f,c2,"",""); }
+      if (la&&lb) angleMark(G.X(0),G.Y(0),Math.atan2(a[1],a[0]),Math.atan2(b[1],b[0]),22,"#5d6d7e");
+      vals=["a·b = "+fmt(a[0])+"×"+fmt(b[0])+" + "+fmt(a[1])+"×"+fmt(b[1])+" = "+fmt(d),"夹角 θ "+eq(Math.round(th*10)/10)+"°",d===0&&la&&lb?"a ⊥ b":""].filter(Boolean);
+      note="a·b = |a||b|cos θ = x₁x₂ + y₁y₂。紫色是 b 在 a 方向上的投影向量。a·b = 0 ⇔ a ⊥ b；θ 是锐角时 a·b > 0，钝角时 a·b < 0";
+    } else {
+      const c=[state.cx,state.cy], det=a[0]*b[1]-a[1]*b[0];
+      vec([0,0],c,c2,"c"); knob(...P(c),"cx","向量 c 的终点","坐标",false,7); tips.push({id:"c",x:P(c)[0],y:P(c)[1]});
+      if (det) { const l=(c[0]*b[1]-c[1]*b[0])/det, m=(a[0]*c[1]-a[1]*c[0])/det, la=[l*a[0],l*a[1]];
+        vec([0,0],la,c0,"",[4,4].join(" ")); vec(la,c,c1,"",[4,4].join(" "));
+        vals=["c = "+fmt(Math.round(l*100)/100)+"a + "+fmt(Math.round(m*100)/100)+"b"]; }
+      else vals=["a、b 共线，不能做基底"];
+      note="平面向量基本定理：a、b 不共线时，平面内任一向量 c 都可以唯一地写成 c = λa + μb。{a, b} 叫基底";
+    }
+    result(vals,note);
+    return (px,py,first)=>{
+      const id=nearest(px,py,first,tips), x=Math.round(G.ix(px)), y=Math.round(G.iy(py));
+      return {[id+"x"]:x,[id+"y"]:y};
+    };
+  }
+
+  // ---------- 圆锥曲线：椭圆、双曲线、抛物线上的点到焦点的距离 ----------
+  function conic(w,h) {
+    const mode=spec.mode||"ellipse";
+    const span=mode==="ellipse"?Math.max(state.a,state.b)+1.5:mode==="hyperbola"?Math.sqrt(state.a**2+state.b**2)+3:8;
+    const G=axes(w,h,span,{dx:mode==="parabola"?-3:0,every:span>7?2:1});
+    const pts=[], X=G.X, Y=G.Y, F=[];
+    let P, vals, note;
+    if (mode==="ellipse") {
+      const A=state.a, B=state.b, big=Math.max(A,B), small=Math.min(A,B), c=Math.sqrt(big*big-small*small), onX=A>=B;
+      for (let i=0;i<=200;i++) { const t=i/200*2*Math.PI; pts.push(X(A*Math.cos(t))+","+Y(B*Math.sin(t))); }
+      F.push(onX?[-c,0]:[0,-c],onX?[c,0]:[0,c]);
+      const t=toRad(state.t); P=[A*Math.cos(t),B*Math.sin(t)];
+      const d1=Math.hypot(P[0]-F[0][0],P[1]-F[0][1]), d2=Math.hypot(P[0]-F[1][0],P[1]-F[1][1]);
+      vals=["x²/"+fmt(A*A)+" + y²/"+fmt(B*B)+" = 1","|PF₁| + |PF₂| "+eq(Math.round((d1+d2)*100)/100)+" = 2a","e = c/a "+eq(Math.round(c/big*100)/100)];
+      note="椭圆：到两个焦点的距离之和等于常数 2a（大于 |F₁F₂|）的点的轨迹。a² = b² + c²，离心率 e = c/a 越接近 1 越扁。焦点在"+(onX?"x":"y")+" 轴上";
+    } else if (mode==="hyperbola") {
+      const A=state.a, B=state.b, c=Math.sqrt(A*A+B*B);
+      for (const sgn of [1,-1]) { const seg=[]; for (let i=-60;i<=60;i++) { const u=i/60*2.6; seg.push(X(sgn*A*Math.cosh(u))+","+Y(B*Math.sinh(u))); }
+        svg("polyline",{points:seg.join(" "),fill:"none",stroke:ink,"stroke-width":2.5}); }
+      line(X(-10),Y(-10*B/A),X(10),Y(10*B/A),"#9db7c9",1.5,"6 5"); line(X(-10),Y(10*B/A),X(10),Y(-10*B/A),"#9db7c9",1.5,"6 5");
+      F.push([-c,0],[c,0]);
+      const u=state.t/40; P=[A*Math.cosh(u),B*Math.sinh(u)];
+      const d1=Math.hypot(P[0]+c,P[1]), d2=Math.hypot(P[0]-c,P[1]);
+      vals=["x²/"+fmt(A*A)+" − y²/"+fmt(B*B)+" = 1","|PF₁| − |PF₂| "+eq(Math.round((d1-d2)*100)/100)+" = 2a","e "+eq(Math.round(c/A*100)/100)];
+      note="渐近线 y = ±"+fmt(Math.round(B/A*100)/100)+"x（虚线）。双曲线：到两个焦点的距离之差的绝对值等于常数 2a（小于 |F₁F₂|）的点的轨迹。c² = a² + b²，e = c/a > 1";
+    } else {
+      const p=state.p;
+      for (let i=-100;i<=100;i++) { const y=i/100*9; pts.push(X(y*y/2/p)+","+Y(y)); }
+      F.push([p/2,0]);
+      line(X(-p/2),0,X(-p/2),h,"#b5541a",2,"6 4"); label(X(-p/2)-6,16,"x = −"+fmt(p/2),12,"end","#b5541a");
+      const y=state.t/10; P=[y*y/2/p,y];
+      line(X(-p/2),Y(y),X(P[0]),Y(y),"#b5541a",1.5,"3 3");
+      const d=Math.hypot(P[0]-p/2,P[1]);
+      vals=["y² = "+fmt(2*p)+"x","|PF| "+eq(Math.round(d*100)/100),"P 到准线的距离 "+eq(Math.round((P[0]+p/2)*100)/100)];
+      note="抛物线：到定点 F（焦点）和定直线 l（准线）距离相等的点的轨迹。y² = 2px 的焦点是 (p/2, 0)，准线是 x = −p/2，e = 1";
+    }
+    if (pts.length) svg("polyline",{points:pts.join(" "),fill:"none",stroke:ink,"stroke-width":2.5});
+    F.forEach((f,i)=>{ line(X(f[0]),Y(f[1]),X(P[0]),Y(P[1]),i?"#b5541a":teal,2); dot(X(f[0]),Y(f[1]),5,i?"#b5541a":teal);
+      label(X(f[0]),Y(f[1])+18,F.length>1?"F"+(i?"₂":"₁"):"F",13,"middle",i?"#b5541a":teal); });
+    dot(X(P[0]),Y(P[1]),5,ink); label(X(P[0])+10,Y(P[1])-10,"P",14,"start",ink);
+    knob(X(P[0]),Y(P[1]),"t","点 P","在曲线上的位置",false,8);
+    result(vals,note);
+    return (px,py)=>{
+      const x=G.ix(px), y=G.iy(py);
+      if (mode==="ellipse") return {t:(toDeg(Math.atan2(y/state.b,x/state.a))+360)%360};
+      if (mode==="hyperbola") return {t:Math.asinh(y/state.b)*40};
+      return {t:y*10};
+    };
   }
 
   // ---------- 杠杆：两边挂钩码，看 钩码数 × 格数 谁大，杠杆往哪边沉 ----------
@@ -2701,7 +2908,7 @@
 
   // 其余演示通过图形或滑块改变一个或多个参数。
   const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever,
-    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field,genetics,ph,solution,organic}[spec.type];
+    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field,genetics,ph,solution,organic,circle,quad,vector,conic}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -2811,6 +3018,33 @@
       control("view","显示",0,1,spec.view==="ball"?1:0,i=>i?"球棍模型":"结构式");
       break;
     }
+    case "circle": {
+      const mode=spec.mode||"inscribed";
+      if (mode==="line") { control("d","圆心到直线的距离",0,15,spec.distance ?? 6,n=>fmt(n/10)+" r"); break; }
+      const init={inscribed:{a:210,b:330,c:100},chord:{a:150,b:30},cyclic:{a:200,b:300,c:20,e:110}}[mode];
+      for (const k in init) param(k,0,359,init[k]);
+      break;
+    }
+    case "quad":
+      control("b","邻边 AD（AB = 5）",2,8,spec.side ?? 3,fmt,.5);
+      control("ang","∠A",30,150,spec.angle ?? 60,n=>n+"°",5);
+      break;
+    case "vector": {
+      const a=spec.a||[3,1], b=spec.b||[1,3];
+      param("ax",-6,6,a[0]); param("ay",-6,6,a[1]);
+      if ((spec.mode||"add")!=="scale") { param("bx",-6,6,b[0]); param("by",-6,6,b[1]); }
+      if (spec.mode==="scale") control("k","k",-3,3,spec.k ?? 2,fmt,.5);
+      if (spec.mode==="basis") { param("cx",-6,6,4); param("cy",-6,6,5); }
+      break;
+    }
+    case "conic": {
+      const mode=spec.mode||"ellipse";
+      if (mode==="parabola") { control("p","p",.5,6,spec.p ?? 2,fmt,.5); param("t",-90,90,40); break; }
+      control("a","a",1,6,spec.a ?? (mode==="ellipse"?5:2),fmt,.5);
+      control("b","b",1,6,spec.b ?? (mode==="ellipse"?3:1.5),fmt,.5);
+      if (mode==="ellipse") param("t",0,359,60); else param("t",-100,100,30);
+      break;
+    }
     case "wave": {
       const mode=spec.mode||"sound";
       if (mode==="sound") { control("A","振幅（响度）",1,5,spec.amplitude||3,n=>n+" 格"); control("f","频率（音调）",100,1000,spec.frequency||400,n=>n+" Hz",100); }
@@ -2907,8 +3141,8 @@
       setParam("step",n);
     }
   };
-  function move(e) {
-    const values=pick(...toPlot(e));
+  function move(e,first=false) {
+    const values=pick(...toPlot(e),first) || {};
     let changed=false;
     for (const s of sliders) {
       if (!(s.key in values)) continue;
@@ -2924,7 +3158,7 @@
     if (!pick || !onHandle(e)) { startPan(e); return; }
     dragId=e.pointerId;
     board.setPointerCapture(e.pointerId);
-    move(e);
+    move(e,true);
   };
   board.onpointermove=e=>{ if (e.pointerId===dragId) move(e); };
   board.onpointerup=board.onpointercancel=board.onlostpointercapture=e=>{ if (e.pointerId===dragId) dragId=null; };

@@ -58,6 +58,17 @@ FIELDS = {
     "ph": {"mode", "ph", "indicator", "volume"},
     "solution": {"mode", "solute", "mass", "water"},
     "organic": {"molecule", "family", "view"},
+    "circle": {"mode", "distance"},
+    "quad": {"side", "angle"},
+    "vector": {"mode", "a", "b", "k"},
+    "conic": {"mode", "a", "b", "p"},
+}
+# 知识点名字里的关键词 → 画板用哪个模式（先对上的先用）
+MODE_WORDS = {
+    "circle": [("垂径|弦心距|弦|弧", "chord"), ("内接四边形", "cyclic"), ("切线|切点|相切|相离|直线和圆|直线与圆|切线长", "line")],
+    "vector": [("数量积|夹角|垂直|投影|模|长度", "dot"), ("基本定理|基底|分解|坐标表示|中点|按比", "basis"), ("数乘|共线|平行", "scale"),
+               ("减法|相反", "sub")],
+    "conic": [("双曲线|渐近线", "hyperbola"), ("抛物线|准线", "parabola")],
 }
 TRAITS = {"height": "D", "color": "Y", "shape": "R", "eyelid": "A"}
 MOLECULES = {"alkane": ("methane", "ethane", "propane", "butane", "isobutane", "pentane", "isopentane", "neopentane"),
@@ -439,6 +450,39 @@ def validate(spec):
         if "family" in spec and spec.get("molecule", MOLECULES[spec["family"]][0]) not in MOLECULES[spec["family"]]:
             raise ValueError("molecule 要在 family 这一组里")
         option("view", ("formula", "ball"))
+    elif kind == "circle":
+        option("mode", ("inscribed", "chord", "cyclic", "line"))
+        if "distance" in spec:
+            if spec.get("mode") != "line":
+                raise ValueError("distance 只用在 mode: line")
+            integer("distance", 0, 15)
+    elif kind == "quad":
+        for key, low, high, st in (("side", 2, 8, .5), ("angle", 30, 150, 5)):
+            v = spec.get(key, low)
+            if type(v) not in (int, float) or not low <= v <= high or round(v / st, 6) % 1:
+                raise ValueError(f"{key} 写 {low} 到 {high}，每格 {st}")
+    elif kind == "vector":
+        option("mode", ("add", "sub", "scale", "dot", "basis"))
+        for key in ("a", "b"):
+            v = spec.get(key, [1, 1])
+            if not isinstance(v, list) or len(v) != 2 or any(type(x) is not int or not -6 <= x <= 6 for x in v):
+                raise ValueError(f"{key} 写成 [x, y]，都是 −6 到 6 的整数")
+        if "b" in spec and spec.get("mode") == "scale":
+            raise ValueError("mode: scale 只有向量 a")
+        if "k" in spec:
+            k = spec["k"]
+            if spec.get("mode") != "scale" or type(k) not in (int, float) or not -3 <= k <= 3 or (k * 2) % 1:
+                raise ValueError("k 只用在 mode: scale，写 −3 到 3，每格 0.5")
+    elif kind == "conic":
+        option("mode", ("ellipse", "hyperbola", "parabola"))
+        mode = spec.get("mode", "ellipse")
+        for key in ("a", "b", "p"):
+            if key in spec:
+                v = spec[key]
+                if (key == "p") != (mode == "parabola"):
+                    raise ValueError("抛物线只写 p；椭圆、双曲线写 a、b")
+                if type(v) not in (int, float) or not (.5 if key == "p" else 1) <= v <= 6 or (v * 2) % 1:
+                    raise ValueError(f"{key} 写 {'0.5' if key == 'p' else '1'} 到 6，每格 0.5")
     elif kind == "energy":
         if type(spec.get("height", 2)) is not int or spec.get("height", 2) not in (1, 2, 3):
             raise ValueError("height（释放高度，米）写 1、2 或 3")
@@ -578,6 +622,12 @@ SUGGEST = [
     ("chemistry", (), r"溶液|溶质|溶剂|质量分数|饱和|稀释|浓溶液|稀溶液|溶解性|溶解|配制|乳化|乳浊液|悬浊液", "solution",
      "改溶质和水的质量，看质量分数和饱和"),
     ("biology", (), r"酸雨|pH", "ph", "改 pH，看酸碱性"),
+    ("math", ("math_9",), r"圆周角|圆心角|垂径|弦|弧|圆内接|切线|切点|相切|相交|相离|直线和圆|点和圆|圆的有关性质|外接圆|内切圆|等圆|半径|直径|圆心", "circle",
+     "拖圆上的点，看圆周角、圆心角、弦"),
+    ("math", ("math_8",), r"平行四边形|矩形|菱形|正方形|对角线|中点四边形", "quad", "改邻边和角，看特殊平行四边形和对角线"),
+    ("math", ("math_bx2",), r"向量|余弦定理|正弦定理", "vector", "拖向量的终点，看坐标运算"),
+    ("math", ("math_xzxbx1",), r"椭圆|双曲线|抛物线|离心率|焦点|准线|渐近线|圆锥曲线|焦距|长轴|短轴|实轴|虚轴", "conic",
+     "拖曲线上的点，看它到焦点的距离"),
     ("math", (), r"函数", "function", "改一个参数看图像怎么变"),
     ("math", (), r"分数|分母|分子|几分之", "fraction", "在纸带或圆饼上涂一涂"),
     ("math", (), r"数轴|相反数|绝对值|负数|有理数", "numberline", "在数轴上走一走"),
@@ -601,7 +651,8 @@ LABELS = {"fraction": "分数", "array": "点阵", "numberline": "数轴", "moti
           "ohm": "欧姆定律", "energy": "动能和势能", "concept": "知识关系图", "cell": "细胞结构",
           "particles": "分子运动", "atom": "原子结构", "reaction": "化学方程式配平",
           "wave": "波和振动", "magnet": "磁场", "field": "电场",
-          "genetics": "遗传图解", "ph": "酸碱度", "solution": "溶液的浓度", "organic": "有机物结构"}
+          "genetics": "遗传图解", "ph": "酸碱度", "solution": "溶液的浓度", "organic": "有机物结构",
+          "circle": "圆的性质", "quad": "平行四边形", "vector": "平面向量", "conic": "圆锥曲线"}
 # 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
 EXAMPLES = {
     "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
@@ -639,6 +690,10 @@ EXAMPLES = {
     "ph": {"type": "ph", "title": "溶液的酸碱度", "ph": 7},
     "solution": {"type": "solution", "title": "溶质的质量分数", "mass": 10, "water": 100},
     "organic": {"type": "organic", "title": "乙醇的结构", "molecule": "ethanol"},
+    "circle": {"type": "circle", "title": "圆周角和圆心角"},
+    "quad": {"type": "quad", "title": "平行四边形的对角线", "side": 3, "angle": 60},
+    "vector": {"type": "vector", "title": "向量的加法", "mode": "add", "a": [3, 1], "b": [1, 3]},
+    "conic": {"type": "conic", "title": "椭圆的定义", "mode": "ellipse", "a": 5, "b": 3},
 }
 
 
@@ -736,6 +791,14 @@ def suggest(graph, node):
                 elif kind == "reaction":
                     word = next((r for w, r in REACTION_WORDS if re.search(w, n.get("name", ""))), "h2o")
                     example["reaction"] = word
+                elif kind in MODE_WORDS:
+                    word = next((m for w, m in MODE_WORDS[kind] if re.search(w, n.get("name", ""))), None)
+                    if word:
+                        example["mode"] = word
+                        if word == "scale":
+                            example.pop("b", None)
+                        if kind == "conic":
+                            example = {"type": "conic", "title": {"hyperbola": "双曲线", "parabola": "抛物线"}[word], "mode": word}
                 elif kind == "organic":
                     example["molecule"] = next((m for w, m in MOLECULE_WORDS if re.search(w, n.get("name", ""))), "methane")
                     example["title"] = n.get("name", "")[:20] or example["title"]
@@ -829,6 +892,10 @@ ACTIONS = {
     "ph": "用下面的滑块改 pH 和指示剂（或滴加的 NaOH 溶液），看颜色和酸碱性",
     "solution": "用下面的滑块改溶质和水的质量，看溶质质量分数，加多了会溶不了",
     "organic": "用下面的滑块换分子、换成球棍模型，看分子式、结构简式和官能团",
+    "circle": "拖圆上的黄点（或下面的滑块），看角、弦和距离怎么变、哪些不变",
+    "quad": "拖顶点 D 或用下面的滑块改邻边和角，看什么时候变成矩形、菱形、正方形，对角线有什么性质",
+    "vector": "拖向量终点的黄点，看坐标和运算结果",
+    "conic": "拖曲线上的点 P，下面的滑块改 a、b（或 p），看到焦点的距离",
 }
 
 
