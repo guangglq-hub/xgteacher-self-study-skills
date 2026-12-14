@@ -73,6 +73,15 @@ class GraphData(unittest.TestCase):
         self.assertEqual(ch8["name"], "分数的初步认识")
         self.assertIn(["math_3a_rjb_skl16", "math_3a_rjb_cpt26"], ch8["roads"])
 
+    def test_map_tells_ai_to_open_boards_without_waiting(self):
+        """地图发给 AI 的话分量最重：写明这一关的现成画板、一开始就开，不能再写「需要时才用」。"""
+        st = {s["id"]: s for c in X.Graph("physics").book_map("physics_8b_rjb")["chapters"] for s in c["stages"]}
+        self.assertEqual(st["physics_8b_rjb_cpt59"]["demo"], "浮力")
+        self.assertNotIn("demo", st.get("physics_8b_rjb_exe1", {}))
+        page = X.read_text(os.path.join(X.ASSETS_DIR, "map", "map.html"))
+        self.assertIn("不用等我要", page)
+        self.assertNotIn("需要看变化时才用右侧画板", page)
+
     def test_sections_and_all_stages(self):
         """初高中知识点按节标注；每一科每一册都能生成地图，且每个单元都有关卡。"""
         for subj in X.SUBJECTS:

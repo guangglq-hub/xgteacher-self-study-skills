@@ -346,6 +346,7 @@ class Graph:
                 layer[i] = 0 if not ps else 1 + max(depth(p, stack + (i,)) for p in ps)
                 return layer[i]
 
+            import demo as D   # 这里才导入：demo 自己也导入 xglib
             stages = []
             for k, i in enumerate(items):
                 n = self.nodes[i]
@@ -356,6 +357,10 @@ class Graph:
                                "text": (n.get("definition") or n.get("description") or "").strip(),
                                "formula": n.get("formula", ""), "layer": depth(i), "order": k,
                                "needs": needs, "unlocksFar": far, **({"sec": sec_of[i]} if i in sec_of else {})})
+                # 这一关配的画板（中文名），地图发给 AI 的消息里会写「这一关有现成的…画板」
+                tip = D.suggest(self, i)
+                if tip:
+                    stages[-1]["demo"] = D.LABELS[tip[0]["type"]]
             nxt = []
             for t in self.out["leads_to"].get(ch["id"], []):
                 if t in self.chapter:

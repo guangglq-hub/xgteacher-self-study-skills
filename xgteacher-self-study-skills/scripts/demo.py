@@ -33,10 +33,15 @@ FIELDS = {
     "liquid": {"liquid", "depth", "dir", "fixed"},
     "buoyancy": {"liquid", "depth", "fixed"},
     "pulley": {"kind", "load", "pulleyWeight", "fixed"},
+    "optics": {"mode", "medium", "from", "angle"},
+    "lens": {"f", "u"},
+    "ohm": {"mode", "voltage", "resistor", "rheostat", "fixed"},
+    "energy": {"height", "mass"},
 }
 # 力学画板里能用 fixed 锁住（不给滑块）的量
 MECH_FIXED = {"friction": ("surface", "weights"), "pressure": ("face", "weights"),
-              "liquid": ("liquid", "dir"), "buoyancy": ("liquid",), "pulley": ("kind",)}
+              "liquid": ("liquid", "dir"), "buoyancy": ("liquid",), "pulley": ("kind",),
+              "ohm": ("voltage", "resistor")}
 LIQUIDS = ("alcohol", "water", "brine")
 LEVER_FIXED = ("leftWeight", "leftArm", "rightWeight", "rightArm")
 COMMON = {"node", "type", "title", "question", "hide"}
@@ -253,6 +258,24 @@ def validate(spec):
             raise ValueError("max（测力计量程，牛）写 2、5 或 10")
         if "n" in spec:
             integer("n", 0, 10)
+    elif kind == "optics":
+        option("mode", ("reflect", "refract"))
+        option("medium", ("water", "glass"))
+        option("from", ("air", "medium"))
+        if spec.get("mode") != "refract" and ("medium" in spec or "from" in spec):
+            raise ValueError("medium、from 只用在折射 refract")
+        if "angle" in spec:
+            integer("angle", 0, 80)
+    elif kind == "lens":
+        if type(spec.get("f", 10)) is not int or spec.get("f", 10) not in (5, 10, 15):
+            raise ValueError("f（焦距，厘米）写 5、10 或 15")
+        if "u" in spec:
+            integer("u", 1, 4 * spec.get("f", 10))
+    elif kind == "energy":
+        if type(spec.get("height", 2)) is not int or spec.get("height", 2) not in (1, 2, 3):
+            raise ValueError("height（释放高度，米）写 1、2 或 3")
+        if type(spec.get("mass", 1)) is not int or spec.get("mass", 1) not in (1, 2):
+            raise ValueError("mass（小球质量，千克）写 1 或 2")
     elif kind in MECH_FIXED:
         fixed = spec.get("fixed", [])
         allowed = MECH_FIXED[kind]
@@ -280,6 +303,19 @@ def validate(spec):
             option("liquid", LIQUIDS)
             if "depth" in spec:
                 integer("depth", 0, 10)
+        elif kind == "ohm":
+            option("mode", ("basic", "rheostat"))
+            v = spec.get("voltage", 3)
+            if type(v) not in (int, float) or not 0 <= v <= 6 or v * 2 != int(v * 2):
+                raise ValueError("voltage（电源电压，伏）写 0 到 6，每格 0.5")
+            if type(spec.get("resistor", 10)) is not int or spec.get("resistor", 10) not in (5, 10, 15, 20):
+                raise ValueError("resistor（定值电阻，欧）写 5、10、15 或 20")
+            if "rheostat" in spec:
+                if spec.get("mode") != "rheostat":
+                    raise ValueError("rheostat 只用在 mode: rheostat")
+                integer("rheostat", 0, 20)
+            if len(fixed) == 2 and spec.get("mode") != "rheostat":
+                raise ValueError("电压和电阻至少留一个能动")
         else:
             option("kind", ("fixed", "movable", "block2", "block3"))
             if "load" in spec:
@@ -310,17 +346,39 @@ def validate(spec):
 
 
 # ---------- 知识点 → 现成画板：kg.py node 带上，小高老师讲这一关时直接开图，不用等孩子要 ----------
-# 每条：(学科, 适用的书（编号前缀，空表示都行）, 匹配知识点名字 / 小节 / 单元的正则, 画板种类, 用它看什么)
+# 每条：(学科, 适用的书（编号前缀，空表示都行）, 匹配知识点名字 / 小节 / 单元的正则, 画板种类, 用它看什么[, 换掉的参数])
+# 第六项可选：同一种画板在这一类关卡要换的参数（比如折射用 optics 的 refract），盖在 EXAMPLES 上
 # 先比名字，名字对不上再比小节、单元；排在前面的优先（浮力在压强前，杠杆在摩擦前）。
+SERIES_SPEED = {"title": "小车每秒前进 2 米", "xLabel": "时间（秒）", "yLabel": "路程（米）", "index": 1,
+                "points": [{"x": 0, "y": 0}, {"x": 1, "y": 2}, {"x": 2, "y": 4}, {"x": 3, "y": 6}, {"x": 4, "y": 8}]}
+SERIES_MELT = {"title": "给碎冰加热（示例）", "xLabel": "时间（分）", "yLabel": "温度（℃）", "index": 0,
+               "points": [{"x": 0, "y": -6}, {"x": 1, "y": -3}, {"x": 2, "y": 0, "note": "冰开始熔化"},
+                          {"x": 3, "y": 0}, {"x": 4, "y": 0}, {"x": 5, "y": 0, "note": "冰全部熔化成水"},
+                          {"x": 6, "y": 3}, {"x": 7, "y": 6}]}
+SERIES_BOIL = {"title": "给水加热（示例）", "xLabel": "时间（分）", "yLabel": "温度（℃）", "index": 0,
+               "points": [{"x": 0, "y": 90}, {"x": 1, "y": 93}, {"x": 2, "y": 96}, {"x": 3, "y": 98},
+                          {"x": 4, "y": 99, "note": "水开始沸腾"}, {"x": 5, "y": 99}, {"x": 6, "y": 99}, {"x": 7, "y": 99}]}
+SERIES_DENSITY = {"title": "不同体积的铝块", "xLabel": "体积（cm³）", "yLabel": "质量（g）", "index": 1,
+                  "points": [{"x": 0, "y": 0}, {"x": 10, "y": 27}, {"x": 20, "y": 54}, {"x": 30, "y": 81}, {"x": 40, "y": 108}]}
 SUGGEST = [
     ("physics", (), r"浮力|阿基米德|排开|浮沉|排水量|漂浮|悬浮", "buoyancy", "测力计吊着铝块慢慢放进液体，看浮力怎么变、浸没后和深度无关"),
     ("physics", (), r"液体.*压强|液体压强|连通器|ρ ?g ?h|压强计", "liquid", "压强计探头往下放，看深度、液体密度和压强的关系"),
     ("physics", (), r"压强|压力|受力面积|帕斯卡", "pressure", "砖块平放、侧放、竖放压海绵，看压力和受力面积怎样影响压强"),
     ("physics", (), r"滑轮|机械效率|有用功|额外功|总功", "pulley", "拉绳子，看拉力是物重的几分之一、绳端要拉多长"),
+    ("physics", (), r"动能|势能|机械能", "energy", "拖小球在轨道上滚，看动能和重力势能怎么互相转化"),
     ("physics", (), r"杠杆|力臂|支点", "lever", "挪钩码，看两边钩码数 × 格数相等才平衡"),
     ("physics", (), r"弹簧|弹力|弹性|测力计|重力", "spring", "一个个挂钩码，看重力和质量成正比、弹簧伸长和拉力成正比"),
     ("physics", (), r"摩擦|二力平衡|力的平衡|平衡力|牛顿第一|惯性|受力分析", "friction", "慢慢加大拉力，看没拉动、匀速、加速时各个力的大小"),
+    ("physics", (), r"欧姆|电阻|电压|变阻器|伏安|电功率|额定|实际功率", "ohm", "改电压、换电阻、拖变阻器，看电流表、电压表怎么变"),
+    ("physics", (), r"凸透镜|透镜|焦点|焦距|成像规律|照相机|投影仪|放大镜|眼睛|眼镜|近视|远视|显微镜|望远镜", "lens", "拖蜡烛，看像在哪、正立还是倒立、放大还是缩小"),
+    ("physics", (), r"反射|镜面|平面镜|漫反射", "optics", "拖光源，看反射角和入射角"),
+    ("physics", (), r"折射|全反射|看起来变浅", "optics", "拖光源，看光从空气进水时怎么偏折",
+     {"title": "光的折射", "mode": "refract", "angle": 40}),
     ("physics", (), r"电路|串联|并联|开关|电流|通路|断路|短路", "circuit", "合开关、拧灯泡，看电流怎么走、哪些灯亮"),
+    ("physics", (), r"速度|匀速直线|变速直线|运动的快慢|测量平均速度", "series", "在路程—时间图上一个点一个点看，每秒走多远", SERIES_SPEED),
+    ("physics", (), r"熔化|凝固|晶体|熔点|凝固点", "series", "沿着温度—时间图看，冰熔化时温度为什么不变", SERIES_MELT),
+    ("physics", (), r"沸腾|沸点|汽化", "series", "沿着温度—时间图看，水沸腾以后温度还升不升", SERIES_BOIL),
+    ("physics", (), r"密度|质量与体积", "series", "看质量—体积图：同种物质，质量和体积成正比", SERIES_DENSITY),
     ("math", (), r"函数", "function", "改一个参数看图像怎么变"),
     ("math", (), r"分数|分母|分子|几分之", "fraction", "在纸带或圆饼上涂一涂"),
     ("math", (), r"数轴|相反数|绝对值|负数|有理数", "numberline", "在数轴上走一走"),
@@ -336,6 +394,12 @@ SUGGEST = [
     ("biology", (), r"消化|循环|呼吸|光合|蒸腾|发育|生殖|反射|食物链|过程", "steps", "一步亮一块，看过程"),
     ("chemistry", (), r"实验|操作|步骤|过滤|蒸发|制取|过程", "steps", "一步亮一块，看操作顺序"),
 ]
+LABELS = {"fraction": "分数", "array": "点阵", "numberline": "数轴", "motion": "双点运动", "rectangle": "长方形",
+          "series": "数据图", "clock": "钟面", "groups": "分组", "counters": "计数圆片", "bars": "线段图",
+          "function": "函数图像", "triangle": "三角形", "steps": "逐步标注图", "lever": "杠杆", "circuit": "电路",
+          "spring": "弹簧测力计", "friction": "摩擦与二力平衡", "pressure": "压强", "liquid": "液体压强",
+          "buoyancy": "浮力", "pulley": "滑轮", "optics": "光的反射和折射", "lens": "凸透镜成像",
+          "ohm": "欧姆定律", "energy": "动能和势能"}
 # 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
 EXAMPLES = {
     "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
@@ -359,6 +423,10 @@ EXAMPLES = {
     "liquid": {"type": "liquid", "title": "液体内部的压强", "depth": 0},
     "buoyancy": {"type": "buoyancy", "title": "浮力"},
     "pulley": {"type": "pulley", "title": "滑轮", "kind": "fixed"},
+    "optics": {"type": "optics", "title": "光的反射", "mode": "reflect", "angle": 40},
+    "lens": {"type": "lens", "title": "凸透镜成像", "f": 10, "u": 30},
+    "ohm": {"type": "ohm", "title": "电流和电压、电阻的关系", "voltage": 3, "resistor": 10},
+    "energy": {"type": "energy", "title": "动能和势能的转化", "height": 2},
 }
 
 
@@ -371,10 +439,12 @@ def suggest(graph, node):
     texts = [n.get("name", ""), where.get("section") or "", where.get("unitName") or ""]
     out = []
     for text in texts:
-        for subject, books, pattern, kind, use in SUGGEST:
+        for subject, books, pattern, kind, use, *extra in SUGGEST:
             if (subject == graph.subject and (not books or node.startswith(books))
                     and re.search(pattern, text) and kind not in [o["type"] for o in out]):
-                example = EXAMPLES.get(kind)
+                example = dict(EXAMPLES.get(kind) or {}, **(extra[0] if extra else {}))
+                if example:
+                    example["type"] = kind
                 out.append({"type": kind, "use": use,
                             "spec": dict({"node": node}, **example) if example else None})
             if len(out) == 2:
@@ -422,6 +492,10 @@ ACTIONS = {
     "liquid": "拖探头上的黄点往下放，看 U 形管两边液面的高度差",
     "buoyancy": "拖铝块上的黄点，把它慢慢放进液体里，看测力计读数怎么变",
     "pulley": "拖绳子末端的黄点拉绳子，看拉力多大、绳端要拉多长",
+    "optics": "拖光源上的黄点改变入射角，看反射光、折射光往哪走",
+    "lens": "拖蜡烛顶上的黄点，左右移动改变物距，看像的位置和大小",
+    "ohm": "用下面的滑块改电压、换电阻，看电流表、电压表的读数",
+    "energy": "拖小球上的黄点，让它沿轨道滚，看重力势能和动能怎么此消彼长",
 }
 
 
@@ -442,6 +516,8 @@ def interaction_prompt(spec):
             action += "。电流方向的小三角先关着：先请孩子说电流从哪里出发、往哪边走，再让他打开下面的「电流方向」开关看"
         else:
             action += "，下面的「电流方向」开关能关掉流动的小三角"
+    elif spec["type"] == "ohm" and spec.get("mode") == "rheostat":
+        action = "拖滑动变阻器上的黄点左右移动，也可以用下面的滑块改电压、换电阻，看电流表、电压表怎么变"
     elif spec["type"] == "counters":
         action = "直接点圆片，点一个划掉一个，再点一次放回来" if spec.get("mode") != "add" else "点空格放进一个圆片，再点一次拿走"
     else:

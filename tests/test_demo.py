@@ -195,6 +195,17 @@ class Demo(unittest.TestCase):
     def test_new_board_types_reject_bad_params(self):
         common = dict(node="math_3a_rjb_cpt26", title="试一试")
         bad = [
+            dict(type="optics", mode="mirror"),
+            dict(type="optics", mode="reflect", medium="water"),
+            dict(type="optics", angle=85),
+            dict(type="lens", f=12),
+            dict(type="lens", f=5, u=21),
+            dict(type="ohm", voltage=6.5),
+            dict(type="ohm", resistor=8),
+            dict(type="ohm", rheostat=5),
+            dict(type="ohm", fixed=["voltage", "resistor"]),
+            dict(type="energy", height=4),
+            dict(type="energy", mass=1.5),
             dict(type="fraction", parts=4, shade=1, compare={"parts": 1, "shade": 0}),
             dict(type="fraction", parts=4, shade=1, compare={"parts": 8}),
             dict(type="fraction", parts=4, shade=1, hide="yes"),
@@ -304,6 +315,28 @@ class Demo(unittest.TestCase):
         self.assertEqual(demo.suggest(g, "physics_8b_rjb_exe1"), [])   # 习题不给画板
         for kind, example in demo.EXAMPLES.items():
             demo.validate(dict(example, node="physics_8b_rjb_cpt51"))
+        # 光学、电学、能量：新画板；速度、熔化、沸腾、密度用现成的数据图；折射关卡拿到的是折射参数
+        for spec in (dict(type="optics", mode="refract", medium="glass", **{"from": "medium"}, angle=80),
+                     dict(type="optics", mode="reflect", angle=0), dict(type="lens", f=15, u=60), dict(type="lens", f=5, u=1),
+                     dict(type="ohm", mode="rheostat", voltage=0, resistor=20, rheostat=20, fixed=["voltage", "resistor"]),
+                     dict(type="ohm", voltage=5.5, fixed=["resistor"]), dict(type="energy", height=3, mass=2)):
+            with self.subTest(spec=spec):
+                demo.validate(dict(common, **spec))
+                self.assertIn('"type": "' + spec["type"] + '"', demo.render(dict(common, **spec)))
+        self.assertIn("滑动变阻器", demo.interaction_prompt(dict(common, type="ohm", mode="rheostat")))
+        want = {"physics_8a_rjb_cpt73": ("optics", "reflect"), "physics_8a_rjb_cpt86": ("optics", "refract"),
+                "physics_8a_rjb_cpt106": ("lens", None), "physics_8a_rjb_cpt116": ("lens", None),
+                "physics_9_rjb_cpt76": ("ohm", None), "physics_8b_rjb_cpt72": ("energy", None),
+                "physics_8a_rjb_cpt11": ("series", None), "physics_8a_rjb_cpt51": ("series", None),
+                "physics_8a_rjb_cpt59": ("series", None), "physics_8a_rjb_cpt129": ("series", None)}
+        for node, (kind, mode) in want.items():
+            with self.subTest(node=node):
+                got = demo.suggest(g, node)[0]
+                self.assertEqual(got["type"], kind)
+                demo.validate(got["spec"])
+                if mode:
+                    self.assertEqual(got["spec"]["mode"], mode)
+        self.assertEqual(set(demo.LABELS), set(demo.FIELDS))
         out = self.run_cli("kg.py", "node", "physics_8b_rjb_cpt59")
         self.assertEqual(out["demo"][0]["type"], "buoyancy")
         self.assertIn("不用等孩子要", out["demoHint"])

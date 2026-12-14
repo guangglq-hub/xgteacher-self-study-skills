@@ -1534,6 +1534,180 @@
     };
   }
 
+  // ---------- 光的反射和折射：拖光源，看入射角、反射角、折射角 ----------
+  const deg = n => (Math.abs(Number(n.toFixed(1))-n)>1e-9 ? "≈ " : "= ")+Number(n.toFixed(1))+"°";
+  function optics(w,h) {
+    const refract=spec.mode==="refract", glass=spec.medium==="glass", n=glass?1.5:1.33, mname=glass?"玻璃":"水";
+    const inside=refract && spec.from==="medium", i=state.i, rad=Math.PI/180, ray="#d9412b";
+    const oy=refract ? h/2 : h*.7, ox=w/2, R=Math.max(40,Math.min(w*.42,refract ? h/2-16 : oy-20));
+    const up=inside ? 1 : -1;   // 入射光在上（从空气射入）还是在下（从水、玻璃射出）
+    if (refract) {
+      svg("rect",{x:0,y:oy,width:w,height:h-oy,fill:glass?"#dfeee9":"#d6ebf7",stroke:"none"});
+      label(12,oy-10,"空气",13,"start",ink); label(12,oy+22,mname,13,"start",ink);
+      line(0,oy,w,oy,ink,2);
+    } else {
+      line(ox-R-10,oy,ox+R+10,oy,ink,4);
+      for (let x=ox-R-10;x<ox+R+10;x+=10) line(x,oy+2,x+7,oy+9,ink,1.2);
+      label(ox+R+6,oy+20,"平面镜",13,"end",ink);
+    }
+    line(ox,oy-R,ox,refract ? oy+R : oy,"#7d97a8",1.4,"6 5");
+    label(ox+4,oy-R+12,"法线",12,"start","#6b7b8c");
+    const pt=(a,side,vert)=>[ox+side*R*Math.sin(a*rad),oy+vert*R*Math.cos(a*rad)];
+    const beam=(from,to,color=ray,width=2.6,op=1)=>{
+      const g=svg("g",{opacity:op});
+      svg("line",{x1:from[0],y1:from[1],x2:to[0],y2:to[1],stroke:color,"stroke-width":width},null,g);
+      const mx=(from[0]+to[0])/2, my=(from[1]+to[1])/2, a=Math.atan2(to[1]-from[1],to[0]-from[0]);
+      svg("path",{d:"M"+(mx+7*Math.cos(a))+","+(my+7*Math.sin(a))+" L"+(mx-7*Math.cos(a-.5))+","+(my-7*Math.sin(a-.5))+" L"+(mx-7*Math.cos(a+.5))+","+(my-7*Math.sin(a+.5))+"Z",fill:color},null,g);
+    };
+    const arc=(a,side,vert,r,color,text)=>{
+      if (a<.5) return;
+      const s=[ox,oy+vert*r], e=[ox+side*r*Math.sin(a*rad),oy+vert*r*Math.cos(a*rad)];
+      const sweep=(side*vert<0)?1:0;
+      svg("path",{d:"M"+s[0]+","+s[1]+" A"+r+","+r+" 0 0 "+sweep+" "+e[0]+","+e[1],fill:"none",stroke:color,"stroke-width":2});
+      const m=[ox+side*(r+14)*Math.sin(a/2*rad),oy+vert*(r+14)*Math.cos(a/2*rad)+4];
+      label(m[0],m[1],text,12,"middle",color);
+    };
+    const src=pt(i,-1,up), n1=inside?n:1, n2=inside?1:n, s=n1/n2*Math.sin(i*rad), total=refract && s>1;
+    const r=refract && !total ? Math.asin(s)/rad : i;
+    beam(src,[ox,oy]);
+    beam([ox,oy],pt(i,1,up),ray,refract ? (total ? 2.6 : 1.6) : 2.6,refract && !total ? .35 : 1);
+    if (refract && !total) beam([ox,oy],pt(r,1,-up));
+    arc(i,-1,up,34,ray,"i");
+    if (!refract || total) arc(i,1,up,34,ray,"r");
+    if (refract && !total) arc(r,1,-up,34,teal,"r");
+    knob(src[0],src[1],"i","光源，入射角 "+i+" 度","入射角 "+i+" 度",false,9);
+    label(src[0]-12,src[1]+(up<0?-8:18),"光源",12,"end",ink);
+    const crit=Math.asin(1/n)/rad;
+    if (!refract) result(["入射角 i = "+i+"°","反射角 r = "+i+"°"],
+      i===0 ? "光垂直射到镜面上，沿原路反射回去：入射角、反射角都是 0°" :
+      "反射角等于入射角；反射光线和入射光线分居法线两侧");
+    else result(["入射角 i = "+i+"°",total ? "没有折射光" : "折射角 r "+deg(r)],
+      i===0 ? "光垂直射到分界面上，传播方向不变" :
+      total ? "入射角超过约 "+Math.round(crit)+"°，光全部反射回"+mname+"里，叫全反射" :
+      inside ? "光从"+mname+"斜射入空气，折射光线偏离法线，折射角大于入射角（所以水里的东西看起来变浅了）" :
+      "光从空气斜射入"+mname+"，折射光线向法线偏折，折射角小于入射角；入射角变大，折射角也变大");
+    return (px,py)=>{
+      const a=Math.atan2(ox-px,up*(py-oy))/rad;
+      return {i:Math.round(a)};
+    };
+  }
+
+  // ---------- 凸透镜成像：拖蜡烛，看像在哪、正立还是倒立、放大还是缩小 ----------
+  function lens(w,h) {
+    const f=spec.f||10, u=state.u, H=f*.5, span=4*f;
+    // 竖直方向单独放大（只是拉高，光线的交点不变），蜡烛才看得清：放大到 2 倍的像正好顶到边
+    const k=Math.max(1,(w/2-24)/span), ky=Math.max(k,Math.min(2*k,(h/2-22)/(2.1*H))), cx=w/2, cy=h/2, X=c=>cx+c*k, Y=c=>cy-c*ky, ray="#d9412b";
+    line(8,cy,w-8,cy,ink,1.5);
+    const L=Math.min(cy-10,H*ky*1.6);
+    svg("ellipse",{cx,cy,rx:Math.max(6,Math.min(12,L*.08)),ry:L,fill:"#d6ebf7","fill-opacity":.7,stroke:ink,"stroke-width":1.8});
+    for (const [c,t] of [[-f,"F"],[f,"F"],[-2*f,"2F"],[2*f,"2F"]]) { dot(X(c),cy,3.5,ink); label(X(c),cy+18,t,12,"middle",ink); }
+    label(X(-u),cy+34,"u",12,"middle",teal);
+    // 物体：一根向上的箭头当蜡烛
+    arrow(X(-u),cy,X(-u),Y(H),"#e07b20",3.5);
+    const edge=(x1,y1,x2,y2)=>{   // 从 (x1,y1) 往 (x2,y2) 方向延长到画板边上
+      const dx=x2-x1, dy=y2-y1, t=Math.max(((dx>0?w-6:6)-X(x1))/(dx*k||1e-9),0);
+      return [x1+dx*t,y1+dy*t];
+    };
+    const seg=(a,b,dash="none",op=1)=>svg("line",{x1:X(a[0]),y1:Y(a[1]),x2:X(b[0]),y2:Y(b[1]),stroke:ray,"stroke-width":2,"stroke-dasharray":dash,opacity:op});
+    let kind, note, v=null, hi=null;
+    if (u===f) {
+      seg([-u,H],[0,H]); seg([0,H],edge(0,H,f,0)); seg([-u,H],edge(-u,H,0,0));
+      kind="不成像"; note="物体在焦点上：折射光平行，不能成像（一个点光源放在焦点上，就得到平行光）";
+    } else {
+      v=u*f/(u-f); hi=-H*v/u;
+      seg([-u,H],[0,H]); seg([0,H],edge(0,H,f,0)); seg([-u,H],edge(-u,H,0,0));
+      const fits=Math.abs(X(v)-cx)<w/2-6 && Math.abs(hi*ky)<cy-6;
+      if (v>0) {
+        if (fits) arrow(X(v),cy,X(v),Y(hi),"#b5541a",3);
+        kind=u>2*f ? "倒立、缩小的实像" : u===2*f ? "倒立、等大的实像" : "倒立、放大的实像";
+        note=u>2*f ? "物体在 2 倍焦距以外：照相机就是这样成像的" : u===2*f ? "物距等于 2 倍焦距：像和物一样大，像距也是 2 倍焦距" :
+             "物体在 1 倍和 2 倍焦距之间：投影仪就是这样成像的";
+      } else {
+        seg([0,H],[v,hi],"5 5",.6); seg([0,0],[v,hi],"5 5",.6);
+        if (fits) arrow(X(v),cy,X(v),Y(hi),"#b5541a",3,"6 4");
+        kind="正立、放大的虚像"; note="物体在焦点以内：像和物体在同一侧，要透过透镜才看得到，放大镜就是这样";
+      }
+      if (!fits) note+="（像离得太远，画板里画不下）";
+    }
+    knob(X(-u),Y(H),"u","蜡烛，物距 "+u+" 厘米","物距 "+u+" 厘米，"+kind,false,8);
+    result(["f = "+f+" cm","u = "+u+" cm",v==null ? "v：没有像" : v>0 ? "v "+eq(v)+" cm" : "虚像在蜡烛这一侧",kind],note);
+    return px=>({u:Math.round((cx-px)/k)});
+  }
+
+  // ---------- 欧姆定律：改电压、换电阻、拖滑动变阻器，看电流表、电压表 ----------
+  const RS=[5,10,15,20];
+  const OM={U:spec.voltage ?? 3, R:Math.max(0,RS.indexOf(spec.resistor||10))};
+  function ohm(w,h) {
+    const rheo=spec.mode==="rheostat", U=val("U",OM.U), R=RS[val("R",OM.R)], Rp=rheo ? state.p : 0, I=U/(R+Rp), UR=I*R, on=I>0;
+    const L=Math.max(30,w*.12), Rt=w-Math.max(24,w*.08), T=Math.max(34,h*.16), B=h-Math.max(rheo ? 40 : 14,h*.16), M=(T+B)/2, wc=on?teal:ink;
+    svg("polyline",{points:[[L,M],[L,T],[Rt,T],[Rt,B],[L,B],[L,M]].map(q=>q.join(",")).join(" "),fill:"none",stroke:wc,"stroke-width":on?3:2});
+    // 电源（竖放，上正下负）
+    svg("rect",{x:L-16,y:M-5,width:32,height:10,fill:paper,stroke:"none"});
+    line(L-14,M-5,L+14,M-5,ink,2.5); line(L-8,M+5,L+8,M+5,ink,5);
+    label(L+18,M-6,"+",15,"start",red); label(L+14,M+24,"电源 "+fmt(U)+" V",13,"start",ink);
+    const meter=(x,y,t,text)=>{ svg("circle",{cx:x,cy:y,r:15,fill:paper,stroke:ink,"stroke-width":2}); label(x,y+5,t,15,"middle",ink);
+      label(x,y-22,text,13,"middle",teal); };
+    meter(L+(Rt-L)*.3,T,"A","I "+eq(I)+" A");
+    // 定值电阻和并在它两端的电压表
+    const rx=L+(Rt-L)*.68, rw=Math.min(70,(Rt-L)*.18);
+    svg("rect",{x:rx-rw/2,y:T-9,width:rw,height:18,fill:paper,stroke:ink,"stroke-width":2});
+    label(rx,T+5,"R",13,"middle",ink); label(rx,T-16,R+" Ω",13,"middle",ink);
+    const vy=T+(B-T)*.38;
+    svg("polyline",{points:[[rx-rw/2-8,T],[rx-rw/2-8,vy],[rx-15,vy]].map(q=>q.join(",")).join(" "),fill:"none",stroke:ink,"stroke-width":1.6});
+    svg("polyline",{points:[[rx+rw/2+8,T],[rx+rw/2+8,vy],[rx+15,vy]].map(q=>q.join(",")).join(" "),fill:"none",stroke:ink,"stroke-width":1.6});
+    dot(rx-rw/2-8,T,3,ink); dot(rx+rw/2+8,T,3,ink);
+    svg("circle",{cx:rx,cy:vy,r:15,fill:paper,stroke:ink,"stroke-width":2}); label(rx,vy+5,"V",15,"middle",ink);
+    label(rx,vy+32,"U"+(rheo?"R":"")+" "+eq(UR)+" V",13,"middle",teal);
+    if (rheo) {
+      // 滑动变阻器在下面那条导线上：滑片往右，接进电路的电阻丝变长
+      const a=L+(Rt-L)*.3, b=L+(Rt-L)*.7, py=B;
+      svg("rect",{x:a,y:py-9,width:b-a,height:18,fill:"#efe7d6",stroke:ink,"stroke-width":2});
+      for (let x=a+4;x<b;x+=6) line(x,py-9,x,py+9,"#b59b6a",1);
+      const kx=a+(b-a)*Rp/20;
+      svg("rect",{x:a,y:py-9,width:kx-a,height:18,fill:gold,"fill-opacity":.35,stroke:"none"});
+      line(kx,py-22,kx,py-9,ink,2);
+      label((a+b)/2,py+28,"滑动变阻器 R滑 = "+Rp+" Ω",13,"middle",ink);
+      knob(kx,py-24,"p","滑动变阻器的滑片","接入 "+Rp+" 欧",false,9);
+    }
+    const vals=["U = "+fmt(U)+" V","R = "+R+" Ω"].concat(rheo ? ["R滑 = "+Rp+" Ω","I "+eq(I)+" A","UR "+eq(UR)+" V"] :
+      ["I = U/R "+eq(I)+" A","P = UI "+eq(U*I)+" W"]);
+    result(vals, U===0 ? "电压为 0，没有电流" : rheo ? "I = U/(R + R滑)。滑片往右，接进电路的电阻变大，电流变小，R 两端的电压也变小（串联分压）" :
+      "电阻一定时，电流和电压成正比；电压一定时，电流和电阻成反比");
+    return px=>{
+      const a=L+(Rt-L)*.3, b=L+(Rt-L)*.7;
+      return {p:(px-a)/(b-a)*20};
+    };
+  }
+
+  // ---------- 动能和势能：小球在光滑轨道上滚，拖小球看重力势能和动能怎么互相转化 ----------
+  function energy(w,h) {
+    // 轨道 y = 3x²（米），x 从 −1 到 1。state.x 是 −100 到 100：±100 正好在释放高度上（不计摩擦，球到不了更高）
+    const H0=spec.height||2, m=spec.mass||1, Ht=3, xm=Math.sqrt(H0/Ht);
+    const x=state.x/100*xm, hh=Math.min(H0,Ht*x*x), E=m*10*H0, Ep=m*10*hh, Ek=Math.max(0,E-Ep), v=Math.sqrt(2*Ek/m);
+    // 轨道只是示意：水平、竖直各自铺满，高度读数按真实的米算
+    const tw=w*.6, cx=20+tw/2, gy=h-24, sx=Math.max(30,(tw-40)/2), sy=Math.max(10,(h-50)/Ht), pts=[];
+    for (let t=-1;t<=1.0001;t+=.04) pts.push([cx+t*sx,gy-Ht*t*t*sy]);
+    svg("polyline",{points:pts.map(p=>p.join(",")).join(" "),fill:"none",stroke:ink,"stroke-width":3});
+    line(10,gy,20+tw,gy,ink,1.5);
+    line(cx-sx,gy-H0*sy,cx+sx,gy-H0*sy,faint,1.5,"6 5");
+    label(cx+sx,gy-H0*sy-6,"释放高度 "+H0+" m",12,"end","#6b7b8c");
+    const bx=cx+x*sx, by=gy-hh*sy;
+    if (hh>.01) { line(bx+16,gy,bx+16,by,teal,1.6,"3 3"); label(bx+20,(gy+by)/2+4,"h",12,"start",teal); }
+    knob(bx,by-10,"x","小球","高度 "+fmt(hh)+" 米",false,10);
+    // 右边三根能量柱：重力势能、动能、机械能（总量）
+    const bw=Math.min(34,w*.06), base=gy, top=24, sc=(base-top)/(m*10*Ht), x0=20+tw+Math.max(14,w*.04);
+    [["Ep",Ep,"#6fa8dc"],["Ek",Ek,"#f0a35e"],["E",E,"#c9c9c9"]].forEach(([n,val,col],j)=>{
+      const x=x0+j*(bw+10);
+      svg("rect",{x,y:base-val*sc,width:bw,height:val*sc,fill:col,stroke:ink,"stroke-width":1.4});
+      label(x+bw/2,base+14,n,12,"middle",ink);
+    });
+    const vals=["h "+eq(hh)+" m","Ep "+eq(Ep)+" J","Ek "+eq(Ek)+" J","v "+eq(v)+" m/s"];
+    result(vals, Math.abs(hh-H0)<.02 ? "最高点：速度为 0，动能为 0，重力势能最大" :
+      hh<.01 ? "最低点：重力势能最小，动能最大，速度最快" :
+      "往下滚，重力势能转化为动能；往上滚，动能转化为重力势能。不计摩擦，机械能总是 "+E+" J");
+    return px=>({x:Math.round((px-cx)/sx/xm*100)});
+  }
+
   // ---------- 电路：点开关合上或断开，点灯泡拧下或装回，看哪些灯亮 ----------
   function initCircuit() {
     const n=spec.bulbs, parallel=spec.layout==="parallel", branch=parallel && spec.branchSwitch===true;
@@ -1717,7 +1891,7 @@
 
   // 其余演示通过图形或滑块改变一个或多个参数。
   const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever,
-    spring,friction,pressure,liquid,buoyancy,pulley}[spec.type];
+    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -1784,6 +1958,17 @@
       if (!fixedHas("kind")) control("kind","装置",0,3,PL.kind,i=>KINDS[i][0]);
       param("h",0,10,0);
       break;
+    case "optics": param("i",0,80,spec.angle ?? 40); break;
+    case "lens": param("u",1,4*(spec.f||10),spec.u ?? 3*(spec.f||10)); break;
+    case "ohm":
+      if (!fixedHas("voltage")) control("U","电源电压",0,6,OM.U,n=>fmt(n)+" V",.5);
+      if (!fixedHas("resistor")) control("R","定值电阻",0,3,OM.R,i=>RS[i]+" Ω");
+      if (spec.mode==="rheostat") param("p",0,20,spec.rheostat ?? 5);
+      break;
+    case "energy": {
+      param("x",-100,100,-100);
+      break;
+    }
   }
   if (!byId("controls").children.length) byId("controls").remove();
   let pick, focusSel=null;

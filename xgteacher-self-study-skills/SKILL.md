@@ -72,7 +72,7 @@ python3 <skill>/scripts/learner.py status
 
 一关 = 一个知识点（概念或技能），按顺序走，每一步都要落到学习档案：
 
-1. **听讲解** [learn/explain.md](learn/explain.md)：在 Agent 对话里短问短答。先接住孩子的想法，每次只问一个问题就等他回复。需要观察变化时右侧才画图，同一张图可以聊好几轮。孩子能解释当前变化或举一反三时就擦掉图，继续在对话里讲。
+1. **听讲解** [learn/explain.md](learn/explain.md)：在 Agent 对话里短问短答。先接住孩子的想法，每次只问一个问题就等他回复。能动手看的关卡（`kg.py node` 返回 `demo`，地图发来的消息里也会写「这一关有现成的…画板」）一开始讲就主动在右侧开图，不等孩子要；同一张图可以聊好几轮。孩子能解释当前变化或举一反三时就擦掉图，继续在对话里讲。
 2. **自己讲** [learn/retell.md](learn/retell.md)：费曼复述，对照图谱要点检查；关键定义背一遍。→ 记成 `explained`（讲过）
 3. **练习** [learn/practice.md](learn/practice.md)：用练习网页模板出题，读孩子的操作记录评价。→ 通过记成 `practiced`（练习通过）
 4. **举一反三** [learn/transfer.md](learn/transfer.md)：中等难度，要想两步以上。→ 通过记成 `mastered`（举一反三通过，只有这一档才算会）

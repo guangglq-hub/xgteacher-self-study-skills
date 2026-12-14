@@ -71,9 +71,13 @@ export function makeCore(XG, inPanel) {
   }
 
   const who = () => (learner.nickname || "我") + "（" + (learner.grade || "") + "）";
-  const explainLine = () => "按 learn/explain.md 在对话里和我一问一答，每次问一句就停，等我回答，也让我随时追问。" +
+  // 这句话是以孩子的名义发给 AI 的，分量比技能里的规则重：画板要写成「主动开」，不能写成「需要时才用」
+  // （以前写「需要看变化时才用右侧画板」，AI 就总等孩子开口才开图）。s.demo 是图谱给这一关配的画板名字。
+  const explainLine = (s) => "按 learn/explain.md 在对话里和我一问一答，每次问一句就停，等我回答，也让我随时追问。" +
     (/^[一二三四1-4]年级$/.test(learner.grade) ? "每次只讲一个点，最多两个相关的点。" : "") +
-    "需要看变化时才用右侧画板，沿用同一张图，不在画板上答题。听出我明白了就擦掉这张图。";
+    (s && s.demo ? "这一关有现成的「" + s.demo + "」画板：一开始讲就在右侧打开它（参数用 kg.py node 返回的 demo），让我边动手边回答，不用等我要。"
+                 : "讲到能动手看、能拖一拖的地方，就主动在右侧打开画板，不用等我要。") +
+    "沿用同一张图，不在画板上答题。听出我明白了就擦掉这张图。";
   const where = (hit) => "人教版" + (XG.subjectName || "") + hit.book.name + " 第" + CN[hit.ch.order - 1] + "单元《" + hit.ch.name + "》";
   function pointsOf(s) {
     let t = (s.text || "").replace(/\s+/g, "");
@@ -99,7 +103,7 @@ export function makeCore(XG, inPanel) {
       "学习者：" + who() + "\n" +
       (start ? "从这一关开始：" + start.id + "（" + start.name + "）\n" : "") +
       "这一步请你：\n1. 按闯关地图的顺序，一关一关带我学，每一关都走 讲解 → 我用自己的话讲一遍 → 练习 → 举一反三。\n" +
-      explainLine() + "\n2. " + backLine() + "\n3. 每过一关就更新我的闯关地图，告诉我下一关是什么；一次不要学太多，我说累了就停。";
+      explainLine(start) + "\n2. " + backLine() + "\n3. 每过一关就更新我的闯关地图，告诉我下一关是什么；一次不要学太多，我说累了就停。";
   }
 
   // ---------- 单元小结：复习从第一关点亮起开放，全部点亮后可挑战一道难题
@@ -178,7 +182,7 @@ export function makeCore(XG, inPanel) {
       title: "下一步：听讲解，再用自己的话讲一遍",
       text: "【xgteacher 自学闯关 · 开始新的一关】\n请用 xgteacher-self-study-skills 技能带我学这一关。\n阶段：讲解和复述（explain）\n" + head +
         "我现在：这一关还没学过\n这一步请你：\n" +
-        "1. 按我的年龄和年级，用我听得懂的话讲「" + s.name + "」。" + explainLine() + "我说听不懂，就换一种更简单的讲法。\n" +
+        "1. 按我的年龄和年级，用我听得懂的话讲「" + s.name + "」。" + explainLine(s) + "我说听不懂，就换一种更简单的讲法。\n" +
         "2. 讲完让我用自己的话讲一遍，对照这些要点检查我讲全了没有：" + pointsOf(s) + "。漏了哪一点就提醒我、引导我补上。\n" +
         "3. 关键定义让我自己背一遍。\n" +
         "4. 我讲对了，就把这一关记成「讲过」，更新我的闯关地图。",
