@@ -387,6 +387,19 @@ class Demo(unittest.TestCase):
         for ok_spec in (dict(type="reaction", reaction="kmno4", balanced=True), dict(type="atom", z=17, e=18, level="senior"),
                         dict(type="particles", mode="gas", volume=1.5, temp=200), dict(type="particles", mode="diffuse", temp=100)):
             demo.validate(dict({"node": "chemistry_9a_rjb_cpt3", "title": "试一试"}, **ok_spec))
+        # 波和振动、磁场、电场：按知识点名字选好模式
+        phys = demo.graph("physics")
+        by_name = {n["name"]: i for i, n in phys.nodes.items() if n["kind"] in ("concept", "skill")}
+        for name, kind, mode in (("音调", "wave", "sound"), ("横波", "wave", "rope"), ("简谐运动", "wave", "spring"),
+                                 ("通电螺线管", "magnet", "solenoid"), ("楞次定律", "magnet", "induction"), ("磁感线", "magnet", "bar"),
+                                 ("库仑定律", "field", None)):
+            spec = demo.suggest(phys, by_name[name])[0]["spec"]
+            self.assertEqual((spec["type"], spec.get("mode")), (kind, mode), name)
+        for bad_spec in (dict(type="wave", mode="rope", frequency=300), dict(type="wave", frequency=150),
+                         dict(type="wave", compare={"amplitude": 2}), dict(type="magnet", mode="horseshoe"),
+                         dict(type="field", q1=4), dict(type="magnet", lines="yes")):
+            with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
+                demo.validate(dict({"node": "physics_8a_rjb_cpt23", "title": "试一试"}, **bad_spec))
         # 过程类现成的逐步标注图、规律类现成的数据图
         for node, kind, title in (("biology_bx1_rjb_cpt212", "steps", "有丝分裂"), ("chemistry_9a_rjb_cpt3", "concept", None)):
             got = [s["spec"] for s in demo.suggest(demo.graph(X.subject_of(node)), node) if s["spec"]]

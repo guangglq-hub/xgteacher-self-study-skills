@@ -51,6 +51,9 @@ FIELDS = {
     "particles": {"mode", "temp", "volume"},
     "atom": {"z", "n", "e", "level", "fixed"},
     "reaction": {"reaction", "balanced"},
+    "wave": {"mode", "amplitude", "frequency", "wavelength", "compare"},
+    "magnet": {"mode", "lines"},
+    "field": {"q1", "q2"},
 }
 REACTIONS = ("h2o", "co2", "co", "p2o5", "mgo", "fe3o4", "ch4", "c2h5oh", "h2o2", "kclo3", "kmno4", "electrolysis",
              "caco3", "fe2o3", "fecuso4", "neutral", "nah2o", "cl2naoh", "nh3")
@@ -351,6 +354,32 @@ def validate(spec):
             raise ValueError("reaction 可用 " + " / ".join(REACTIONS))
         if "balanced" in spec and type(spec["balanced"]) is not bool:
             raise ValueError("balanced 写 true（一开始就是配平好的）或 false（系数都从 1 开始）")
+    elif kind == "wave":
+        option("mode", ("sound", "rope", "spring"))
+        mode = spec.get("mode", "sound")
+        top = {"sound": 5, "rope": 4, "spring": 5}[mode]
+        if "amplitude" in spec:
+            integer("amplitude", 1, top)
+        if "frequency" in spec:
+            if mode != "sound" or type(spec["frequency"]) is not int or spec["frequency"] % 100 or not 100 <= spec["frequency"] <= 1000:
+                raise ValueError("frequency 只用在 mode: sound，写 100 到 1000，每格 100（Hz）")
+        if "wavelength" in spec:
+            if mode != "rope" or type(spec["wavelength"]) is not int or spec["wavelength"] % 5 or not 5 <= spec["wavelength"] <= 40:
+                raise ValueError("wavelength 只用在 mode: rope，写 5 到 40，每格 5（cm）")
+        if "compare" in spec:
+            c = spec["compare"]
+            if (mode != "sound" or not isinstance(c, dict) or set(c) != {"amplitude", "frequency"}
+                    or type(c["amplitude"]) is not int or not 1 <= c["amplitude"] <= 5
+                    or type(c["frequency"]) is not int or c["frequency"] % 100 or not 100 <= c["frequency"] <= 1000):
+                raise ValueError("compare 只用在 mode: sound，写 {\"amplitude\": 1–5, \"frequency\": 100–1000}，画一条虚线做对照")
+    elif kind == "magnet":
+        option("mode", ("bar", "solenoid", "wire", "induction"))
+        if "lines" in spec and type(spec["lines"]) is not bool:
+            raise ValueError("lines 写 true（一开始显示磁感线）或 false")
+    elif kind == "field":
+        for key in ("q1", "q2"):
+            if key in spec:
+                integer(key, -3, 3)
     elif kind == "energy":
         if type(spec.get("height", 2)) is not int or spec.get("height", 2) not in (1, 2, 3):
             raise ValueError("height（释放高度，米）写 1、2 或 3")
@@ -449,6 +478,18 @@ SUGGEST = [
     ("physics", (), r"杠杆|力臂|支点", "lever", "挪钩码，看两边钩码数 × 格数相等才平衡"),
     ("physics", (), r"弹簧|弹力|弹性|测力计|重力", "spring", "一个个挂钩码，看重力和质量成正比、弹簧伸长和拉力成正比"),
     ("physics", (), r"摩擦|二力平衡|力的平衡|平衡力|牛顿第一|惯性|受力分析", "friction", "慢慢加大拉力，看没拉动、匀速、加速时各个力的大小"),
+    ("physics", (), r"电磁感应|感应电流|感应电动势|发电机|楞次|法拉第|磁通量|动生|感生|自感|互感", "magnet",
+     "把磁铁插进、拔出线圈，看电流表指针", {"mode": "induction", "title": "电磁感应"}),
+    ("physics", (), r"螺线管|电磁铁|安培定则|右手螺旋", "magnet", "调转电流，看螺线管的 N、S 极和磁场", {"mode": "solenoid", "title": "通电螺线管的磁场"}),
+    ("physics", (), r"电流的磁效应|奥斯特|通电导线|通电直导线|直线电流", "magnet", "调转电流，看直导线周围的磁场", {"mode": "wire", "title": "通电直导线的磁场"}),
+    ("physics", (), r"磁(?!波)|指南针|司南", "magnet", "挪小磁针，看磁体周围各处磁场的方向"),
+    ("physics", (), r"电荷|电场|库仑|静电|电场线|试探电荷|元电荷|起电|电势|等势面|电容", "field", "挪电荷，看电场线和试探电荷受的力"),
+    ("physics", ("physics_8",), r"声|音调|响度|音色|频率|振幅|振动|波形|超声|次声|回声|噪声|分贝", "wave",
+     "改振幅和频率，看声音的波形怎么变"),
+    ("physics", (), r"简谐|机械振动|振子|回复力|单摆|受迫振动|共振|阻尼", "wave", "看振子来回振动和它的位移—时间图像",
+     {"mode": "spring", "title": "弹簧振子"}),
+    ("physics", (), r"机械波|横波|纵波|波长|波速|波峰|波谷|波的|简谐波|电磁波|干涉|衍射|多普勒", "wave", "改波长和频率，看绳上的波怎么传、质点怎么振动",
+     {"mode": "rope", "title": "绳上的横波"}),
     ("physics", (), r"欧姆|电阻|电压|变阻器|伏安|电功率|额定|实际功率", "ohm", "改电压、换电阻、拖变阻器，看电流表、电压表怎么变"),
     ("physics", (), r"凸透镜|透镜|焦点|焦距|成像规律|照相机|投影仪|放大镜|眼睛|眼镜|近视|远视|显微镜|望远镜", "lens", "拖蜡烛，看像在哪、正立还是倒立、放大还是缩小"),
     ("physics", (), r"反射|镜面|平面镜|漫反射", "optics", "拖光源，看反射角和入射角"),
@@ -489,7 +530,8 @@ LABELS = {"fraction": "分数", "array": "点阵", "numberline": "数轴", "moti
           "spring": "弹簧测力计", "friction": "摩擦与二力平衡", "pressure": "压强", "liquid": "液体压强",
           "buoyancy": "浮力", "pulley": "滑轮", "optics": "光的反射和折射", "lens": "凸透镜成像",
           "ohm": "欧姆定律", "energy": "动能和势能", "concept": "知识关系图", "cell": "细胞结构",
-          "particles": "分子运动", "atom": "原子结构", "reaction": "化学方程式配平"}
+          "particles": "分子运动", "atom": "原子结构", "reaction": "化学方程式配平",
+          "wave": "波和振动", "magnet": "磁场", "field": "电场"}
 # 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
 EXAMPLES = {
     "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
@@ -520,6 +562,9 @@ EXAMPLES = {
     "particles": {"type": "particles", "title": "分子在不停地运动", "mode": "state", "temp": 20},
     "atom": {"type": "atom", "title": "原子的结构", "z": 11},
     "reaction": {"type": "reaction", "title": "配平化学方程式", "reaction": "h2o"},
+    "wave": {"type": "wave", "title": "声音的波形", "mode": "sound"},
+    "magnet": {"type": "magnet", "title": "条形磁体的磁场", "mode": "bar"},
+    "field": {"type": "field", "title": "两个点电荷的电场", "q1": 2, "q2": -2},
 }
 
 
@@ -688,6 +733,9 @@ ACTIONS = {
     "particles": "用下面的滑块改温度，看分子运动得多快、排列得多紧",
     "atom": "用下面的滑块改质子数、中子数、电子数，看是哪种元素，是原子还是离子，核外电子怎么排",
     "reaction": "用下面的加减号改每种物质前面的系数，看两边各种原子的个数是不是相等",
+    "wave": "用下面的滑块改振幅、频率（或波长、周期），看波形怎么变",
+    "magnet": "拖黄点挪小磁针，看各处磁场的方向；下面的开关调转磁体或电流方向、显示磁感线",
+    "field": "拖黄点挪电荷和试探电荷，下面的滑块改电荷的正负和大小，看电场线和受力",
 }
 
 

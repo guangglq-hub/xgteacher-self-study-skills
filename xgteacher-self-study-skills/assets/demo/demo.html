@@ -1593,6 +1593,225 @@
     return null;
   }
 
+  // ---------- 动画：画板每帧调一次 ANIM(t)（秒）。系统设了减少动画时只画第一帧 ----------
+  let ANIM=null, animRaf=0;
+  function animate(fn) {
+    ANIM=fn;
+    if (reduceMotion) { fn(0); return; }
+    if (!animRaf) { const loop=t=>{ if (ANIM) ANIM(t/1000); animRaf=requestAnimationFrame(loop); }; animRaf=requestAnimationFrame(loop); }
+  }
+
+  // ---------- 波和振动：示波器上的声波、绳上的横波、弹簧振子 ----------
+  function wave(w,h) {
+    const mode=spec.mode||"sound";
+    if (mode==="sound") {
+      const A=state.A, f=state.f, L=24, R=w-12, top=14, H=h-28, cy=top+H/2, amp=A/5*(H/2-8);
+      svg("rect",{x:L-6,y:top,width:R-L+12,height:H,fill:"#0f2a24",rx:8});
+      for (let i=0;i<=10;i++) line(L+i*(R-L)/10,top,L+i*(R-L)/10,top+H,"#24443c",1);
+      for (let j=0;j<=6;j++) line(L-6,top+j*H/6,R+6,top+j*H/6,"#24443c",1);
+      const cyc=f/100, pts=[], ref=[];
+      for (let i=0;i<=400;i++) { const x=i/400; pts.push((L+x*(R-L))+","+(cy-amp*Math.sin(2*Math.PI*cyc*x))); }
+      if (spec.compare) { const a0=spec.compare.amplitude/5*(H/2-8), c0=spec.compare.frequency/100;
+        for (let i=0;i<=400;i++) { const x=i/400; ref.push((L+x*(R-L))+","+(cy-a0*Math.sin(2*Math.PI*c0*x))); }
+        svg("polyline",{points:ref.join(" "),fill:"none",stroke:"#f0c060","stroke-width":2,"stroke-dasharray":"6 5"}); }
+      svg("polyline",{points:pts.join(" "),fill:"none",stroke:"#7cf0b4","stroke-width":2.6});
+      const pitch=f<=300?"低":f<=600?"中":"高", loud=A<=2?"小":A<=3?"中":"大";
+      result(["频率 f = "+f+" Hz","振幅 "+A+" 格","音调"+pitch+"、响度"+loud],
+        "同样一段时间里波形越密，频率越高，音调越高；波形起伏越大，振幅越大，响度越大"+(spec.compare?"。虚线是对照的声音":""));
+      ANIM=null;
+      return null;
+    }
+    if (mode==="rope") {
+      const A=state.A, lam=state.lam, f=state.f/10, L=20, R=w-20, cy=h/2, k=(R-L)/40, amp=A*k*.9;   // 横轴 40 cm
+      line(L,cy,R,cy,faint,1,"4 4");
+      const n=41, dots=[], rope=svg("polyline",{points:"",fill:"none",stroke:"#8a6a3a","stroke-width":2.5});
+      for (let i=0;i<n;i++) dots.push(dot(0,0,i===8?6:3.5,i===8?red:ink));
+      arrow(R-90,22,R-30,22,teal,2.5); label(R-60,14,"传播方向",12,"middle",teal);
+      result(["A = "+A+" cm","λ = "+lam+" cm","f = "+fmt(f)+" Hz","v = λf "+eq(lam*f)+" cm/s"],
+        "红点只在原地上下振动，不随波往前走；波传过去的是振动的形式和能量。一个周期，波向前传播一个波长");
+      animate(t=>{
+        const ys=[];
+        for (let i=0;i<=200;i++) { const x=i/200*40; ys.push((L+x*k)+","+(cy-amp*Math.sin(2*Math.PI*(f*t-x/lam)))); }
+        rope.setAttribute("points",ys.join(" "));
+        dots.forEach((d,i)=>{ const x=i;
+          d.setAttribute("cx",L+x*k); d.setAttribute("cy",cy-amp*Math.sin(2*Math.PI*(f*t-x/lam))); });
+      });
+      return null;
+    }
+    // 弹簧振子：上面是振子，下面是位移—时间图像，跟着时间往右画
+    const A=state.A, T=state.T/10, L=30, R=w-20, wall=L, top=20, gy=Math.max(top+70,h*.38), k=(R-L-60)/2/5;
+    const eqx=(L+R)/2, gTop=gy+40, gH=h-gTop-16, gcy=gTop+gH/2;
+    line(wall,top,wall,gy+14,ink,4); line(wall,gy+14,R,gy+14,ink,2);
+    const spring=svg("polyline",{points:"",fill:"none",stroke:"#5d7fb0","stroke-width":2});
+    const block=svg("rect",{x:0,y:gy-18,width:36,height:32,rx:4,fill:"#9fd3c7",stroke:ink,"stroke-width":2});
+    line(eqx,top+6,eqx,gy+18,faint,1.2,"4 4"); label(eqx,top,"平衡位置 O",11,"middle","#6b7b8c");
+    line(L,gcy,R,gcy,"#8fa9b8",1); line(L,gTop,L,gTop+gH,"#8fa9b8",1);
+    label(L-4,gTop+8,"x",12,"end","#6b7b8c"); label(R,gcy+14,"t",12,"end","#6b7b8c");
+    const trace=svg("polyline",{points:"",fill:"none",stroke:red,"stroke-width":2});
+    result(["A = "+A+" cm","T = "+fmt(T)+" s","f = 1/T "+eq(1/T)+" Hz"],
+      "简谐运动：位移随时间按正弦规律变化。振子在最大位移处速度为 0，回复力最大；经过平衡位置时速度最大");
+    let t0=null;
+    animate(t=>{
+      if (t0===null) t0=t;
+      const tt=t-t0, x=A*Math.cos(2*Math.PI*tt/T), bx=eqx+x*k;
+      block.setAttribute("x",bx-18);
+      const zig=[]; const n=14;
+      for (let i=0;i<=n;i++) { const xx=wall+(bx-18-wall)*i/n, yy=gy-2+(i===0||i===n?0:(i%2?-7:7)); zig.push(xx+","+yy); }
+      spring.setAttribute("points",zig.join(" "));
+      const span=4*T, pts=[];   // 图像显示最近 4 个周期
+      for (let i=0;i<=160;i++) { const s=Math.max(0,tt-span)+i/160*Math.min(tt,span); pts.push((L+(s-Math.max(0,tt-span))/span*(R-L))+","+(gcy-A*Math.cos(2*Math.PI*s/T)/5*(gH/2-4))); }
+      trace.setAttribute("points",pts.join(" "));
+    });
+    return null;
+  }
+
+  // ---------- 磁场：条形磁体、通电螺线管、直导线的磁场，小磁针指向；电磁感应：把磁铁插进线圈 ----------
+  function magnet(w,h) {
+    const mode=spec.mode||"bar", cx=w/2, cy=h/2, half=Math.min(w*.2,90), thick=Math.max(18,Math.min(30,h*.09));
+    const flip=state.dir===1;   // 螺线管、直导线：电流方向；条形磁体：调转磁体
+    let poles=[];   // 磁极当作「磁荷」算磁场：N 正 S 负
+    if (mode==="bar" || mode==="solenoid") poles=flip ? [[cx+half,cy,1],[cx-half,cy,-1]] : [[cx-half,cy,-1],[cx+half,cy,1]];
+    if (mode==="induction") poles=[];
+    const B=(x,y)=>{
+      if (mode==="wire") { const dx=x-cx, dy=y-cy, r2=dx*dx+dy*dy+400, s=flip?-1:1; return [-dy*s/r2*900,dx*s/r2*900]; }
+      let bx=0, by=0;
+      for (const [px,py,q] of poles) { const dx=x-px, dy=y-py, r=Math.hypot(dx,dy)+8; bx+=q*dx/r**3*8000; by+=q*dy/r**3*8000; }
+      return [bx,by];
+    };
+    if (mode!=="induction" && state.lines===1) {
+      // 磁感线：从 N 极出发顺着磁场走（直导线是一圈圈同心圆）
+      if (mode==="wire") for (const r of [40,70,105,145]) svg("circle",{cx,cy,r,fill:"none",stroke:"#9db7c9","stroke-width":1.4});
+      else {
+        const [nx,ny]=poles.find(p=>p[2]>0);
+        for (let i=0;i<14;i++) {
+          const a=i/14*2*Math.PI+.11; let x=nx+10*Math.cos(a), y=ny+10*Math.sin(a); const pts=[[x,y]];
+          for (let s=0;s<600;s++) { const [bx,by]=B(x,y), m=Math.hypot(bx,by)||1; x+=bx/m*4; y+=by/m*4; pts.push([x,y]);
+            if (x<-40||x>w+40||y<-40||y>h+40) break; if (poles.some(([px,py,q])=>q<0&&Math.hypot(x-px,y-py)<10)) break; }
+          svg("polyline",{points:pts.map(p=>p.join(",")).join(" "),fill:"none",stroke:"#9db7c9","stroke-width":1.4});
+        }
+      }
+    }
+    const needle=(x,y,size,strong)=>{
+      const [bx,by]=B(x,y), a=Math.atan2(by,bx), dx=Math.cos(a)*size, dy=Math.sin(a)*size;
+      svg("polygon",{points:[x+dx,y+dy,x-dy*.25,y+dx*.25,x+dy*.25,y-dx*.25].join(","),fill:red,opacity:strong?1:.8});
+      svg("polygon",{points:[x-dx,y-dy,x-dy*.25,y+dx*.25,x+dy*.25,y-dx*.25].join(","),fill:"#4a6274",opacity:strong?1:.8});
+    };
+    if (mode==="induction") return induction(w,h);
+    // 磁体或线圈本体
+    if (mode==="bar") {
+      const [l,r]=flip?["N","S"]:["S","N"];
+      svg("rect",{x:cx-half,y:cy-thick/2,width:half,height:thick,fill:l==="N"?"#e06b5b":"#6f8fb3",stroke:ink,"stroke-width":2});
+      svg("rect",{x:cx,y:cy-thick/2,width:half,height:thick,fill:r==="N"?"#e06b5b":"#6f8fb3",stroke:ink,"stroke-width":2});
+      label(cx-half/2,cy+6,l,18,"middle","#fff"); label(cx+half/2,cy+6,r,18,"middle","#fff");
+    } else if (mode==="solenoid") {
+      svg("rect",{x:cx-half,y:cy-thick,width:2*half,height:2*thick,fill:"#f3ead8",stroke:"#b59b6a","stroke-width":1.5,rx:6});
+      const turns=8;
+      for (let i=0;i<turns;i++) { const x=cx-half+(i+.5)*2*half/turns; line(x-6,cy+thick,x+6,cy-thick,"#c47a2c",3); }
+      // 电流方向：线圈正面导线上的小箭头
+      const up=!flip;
+      for (let i=0;i<turns;i+=3) { const x=cx-half+(i+.5)*2*half/turns; arrow(x+(up?-4:4),cy+(up?thick*.5:-thick*.5),x+(up?4:-4),cy+(up?-thick*.5:thick*.5),red,2); }
+      label(cx-half-14,cy+6,flip?"N":"S",16,"middle",ink); label(cx+half+14,cy+6,flip?"S":"N",16,"middle",ink);
+      label(cx,cy+thick+18,"电流从"+(flip?"右":"左")+"端流入",12,"middle","#6b7b8c");
+    } else {
+      dot(cx,cy,14,"#f3ead8",ink,2);
+      if (flip) { line(cx-7,cy-7,cx+7,cy+7,ink,2.5); line(cx-7,cy+7,cx+7,cy-7,ink,2.5); } else dot(cx,cy,4,ink);
+      label(cx,cy+32,flip?"电流垂直纸面向里":"电流垂直纸面向外",12,"middle","#6b7b8c");
+    }
+    // 一排排小磁针（红色是 N 极）；黄点是能拖的那一个
+    const gap=Math.max(42,Math.min(w,h)/6);
+    for (let y=gap/2;y<h;y+=gap) for (let x=gap/2;x<w;x+=gap) {
+      if (mode==="bar"||mode==="solenoid") { if (Math.abs(y-cy)<thick+8 && Math.abs(x-cx)<half+10) continue; }
+      else if (Math.hypot(x-cx,y-cy)<26) continue;
+      needle(x,y,gap*.28,false);
+    }
+    const px=state.px/100*w, py=state.py/100*h;
+    svg("circle",{cx:px,cy:py,r:gap*.42,fill:"#fffdf2",stroke:ink,"stroke-width":1.5});
+    needle(px,py,gap*.36,true);
+    knob(px,py+gap*.42,"px","小磁针","在画板上的位置",false,7);
+    const [bx,by]=B(px,py), deg=Math.round((Math.atan2(-by,bx)*180/Math.PI+360)%360);
+    const dirText=["向右","右上","向上","左上","向左","左下","向下","右下"][Math.round(deg/45)%8];
+    const note={bar:"磁体外部，磁感线从 N 极出来回到 S 极；小磁针静止时 N 极所指的方向就是该点的磁场方向",
+      solenoid:"安培定则：右手握住螺线管，四指指向电流方向，大拇指所指的那端就是 N 极。调换电流方向，N、S 极也调换",
+      wire:"通电直导线周围的磁感线是一圈圈同心圆：右手握导线，大拇指指电流方向，四指弯曲的方向就是磁感线方向"}[mode];
+    result(["小磁针 N 极指向："+dirText],note);
+    return (x,y)=>({px:x/w*100,py:(y-(gap*.42))/h*100});
+  }
+  // 电磁感应：拖磁铁进出线圈，看电流表指针
+  let indPrev=null;
+  function induction(w,h) {
+    const cy=h*.42, coilX=w*.62, coilW=Math.min(120,w*.22), mx=state.mx/100*w, mw=Math.min(110,w*.2), mh=26;
+    // 线圈
+    svg("rect",{x:coilX-coilW/2,y:cy-34,width:coilW,height:68,fill:"#f3ead8",stroke:"#b59b6a",rx:6});
+    for (let i=0;i<9;i++) { const x=coilX-coilW/2+(i+.5)*coilW/9; line(x-5,cy+34,x+5,cy-34,"#c47a2c",3); }
+    // 电流表
+    const gx=coilX, gy=Math.min(h-30,cy+110), gr=34;
+    line(coilX-coilW/2+4,cy+34,coilX-coilW/2+4,gy,ink,1.5); line(coilX-coilW/2+4,gy,gx-gr,gy,ink,1.5);
+    line(coilX+coilW/2-4,cy+34,coilX+coilW/2-4,gy,ink,1.5); line(coilX+coilW/2-4,gy,gx+gr,gy,ink,1.5);
+    svg("path",{d:"M"+(gx-gr)+","+gy+" A"+gr+","+gr+" 0 0 1 "+(gx+gr)+","+gy,fill:"#fffdf7",stroke:ink,"stroke-width":2});
+    label(gx,gy-gr*.35,"G",13,"middle",ink);
+    // 磁铁：N 极朝右（朝着线圈）
+    svg("rect",{x:mx-mw/2,y:cy-mh/2,width:mw/2,height:mh,fill:"#6f8fb3",stroke:ink,"stroke-width":2});
+    svg("rect",{x:mx,y:cy-mh/2,width:mw/2,height:mh,fill:"#e06b5b",stroke:ink,"stroke-width":2});
+    label(mx-mw/4,cy+6,"S",15,"middle","#fff"); label(mx+mw/4,cy+6,"N",15,"middle","#fff");
+    knob(mx,cy-mh/2-10,"mx","磁铁","磁铁的位置",false,9);
+    // 磁通量随磁铁位置变化，指针偏转正比于它变化得多快
+    const flux=x=>1/(1+((x+mw/4-coilX)/(coilW*.7))**2);
+    const now=performance.now(), cur=flux(mx);
+    let rate=0;
+    if (indPrev && now-indPrev.t<400) rate=(cur-indPrev.f)/Math.max(16,now-indPrev.t)*1000;
+    indPrev={t:now,f:cur};
+    const defl=clamp(rate*.9,-1,1), a=-Math.PI/2+defl*1.1;
+    line(gx,gy,gx+gr*.85*Math.cos(a),gy+gr*.85*Math.sin(a),red,2.5);
+    clearTimeout(induction.timer);
+    if (Math.abs(defl)>.02) induction.timer=setTimeout(()=>{ indPrev=null; draw(); },350);   // 不动了，指针回到 0
+    const moving=Math.abs(defl)>.02;
+    result([moving ? (defl>0?"指针向右偏：有感应电流":"指针向左偏：电流方向相反") : "指针不偏：没有感应电流"],
+      "闭合电路的一部分导体做切割磁感线运动（这里是穿过线圈的磁感线条数在变）时，电路中产生感应电流。磁铁停着不动就没有电流；插入、拔出方向相反，电流方向也相反；动得越快电流越大");
+    return x=>({mx:x/w*100});
+  }
+
+  // ---------- 静电场：两个点电荷的电场线，拖试探电荷看受力 ----------
+  function field(w,h) {
+    const q1=state.q1, q2=state.q2, k=1;
+    const P=[[state.x1/100*w,h/2,q1],[state.x2/100*w,h/2,q2]];
+    const E=(x,y)=>{ let ex=0, ey=0; for (const [px,py,q] of P) { const dx=x-px, dy=y-py, r=Math.hypot(dx,dy)+6; ex+=q*dx/r**3; ey+=q*dy/r**3; } return [ex,ey]; };
+    // 电场线：从正电荷出发（没有正电荷时从负电荷反着画）
+    const src=P.filter(p=>p[2]>0).length ? P.filter(p=>p[2]>0) : P.filter(p=>p[2]<0);
+    for (const [sx,sy,q] of src) {
+      const n=Math.abs(q)*6, sgn=q>0?1:-1;
+      for (let i=0;i<n;i++) {
+        const a=i/n*2*Math.PI+.2; let x=sx+12*Math.cos(a), y=sy+12*Math.sin(a); const pts=[[x,y]];
+        for (let s=0;s<700;s++) { const [ex,ey]=E(x,y), m=Math.hypot(ex,ey)||1; x+=sgn*ex/m*4; y+=sgn*ey/m*4; pts.push([x,y]);
+          if (x<-30||x>w+30||y<-30||y>h+30) break;
+          if (P.some(([px,py,qq])=>qq*q<0&&Math.hypot(x-px,y-py)<12)) break; }
+        svg("polyline",{points:pts.map(p=>p.join(",")).join(" "),fill:"none",stroke:"#9db7c9","stroke-width":1.4});
+        const m=pts[Math.floor(pts.length/2)], m2=pts[Math.floor(pts.length/2)+1];
+        if (m2) { const a2=Math.atan2((m2[1]-m[1])*sgn,(m2[0]-m[0])*sgn); svg("path",{d:"M"+(m[0]+6*Math.cos(a2))+","+(m[1]+6*Math.sin(a2))+" L"+(m[0]-5*Math.cos(a2-.5))+","+(m[1]-5*Math.sin(a2-.5))+" L"+(m[0]-5*Math.cos(a2+.5))+","+(m[1]-5*Math.sin(a2+.5))+"Z",fill:"#7d97a8"}); }
+      }
+    }
+    P.forEach(([x,y,q],i)=>{
+      if (q===0) { svg("circle",{cx:x,cy:y,r:13,fill:"#f4f4f4",stroke:faint,"stroke-dasharray":"3 3"}); return; }
+      dot(x,y,14,q>0?"#e06b5b":"#5b8ed6",ink,2);
+      label(x,y+5,(q>0?"+":"−")+(Math.abs(q)>1?Math.abs(q):""),14,"middle","#fff");
+      knob(x,y+24,"x"+(i+1),"电荷 "+(i+1),"位置",false,7);
+    });
+    // 试探电荷（正，电荷量很小）：受力方向就是电场方向
+    const tx=state.tx/100*w, ty=state.ty/100*h, [ex,ey]=E(tx,ty), em=Math.hypot(ex,ey), sc=Math.min(60,em*9000);
+    if (em>0) arrow(tx,ty,tx+ex/em*sc,ty+ey/em*sc,"#b5541a",2.5);
+    dot(tx,ty,6,"#f0a35e",ink,1.5);
+    knob(tx,ty-14,"tx","试探电荷","位置",false,7);
+    const r=Math.abs(P[1][0]-P[0][0])/40, F=Math.abs(q1*q2)/(r*r||1);
+    const rel=q1*q2>0?"互相排斥":q1*q2<0?"互相吸引":"没有作用力";
+    const sq=n=>(n>0?"+":n<0?"−":"")+(Math.abs(n)||"")+(n?"q":"0");
+    result(["q₁ "+sq(q1)+"，q₂ "+sq(q2),rel,"E ≈ "+fmt(Math.round(em*9e4)/10)],
+      "电场线从正电荷出发，终止于负电荷；越密的地方电场越强。正试探电荷受力方向就是该点的电场方向。库仑定律：F = k·q₁q₂ / r²，距离变为 2 倍，力变为 1/4");
+    return (x,y)=>{
+      const d1=Math.hypot(x-P[0][0],y-P[0][1]), d2=Math.hypot(x-P[1][0],y-P[1][1]), dt=Math.hypot(x-tx,y-ty);
+      if (dt<=Math.min(d1,d2)) return {tx:x/w*100,ty:y/h*100};
+      return d1<d2 ? {x1:x/w*100} : {x2:x/w*100};
+    };
+  }
+
   // ---------- 杠杆：两边挂钩码，看 钩码数 × 格数 谁大，杠杆往哪边沉 ----------
   const LEVER = {lw:["left","weight","左边钩码"],la:["left","arm","左边力臂（格）"],rw:["right","weight","右边钩码"],ra:["right","arm","右边力臂（格）"]};
   const leverVal = k => k in state ? state[k] : spec[LEVER[k][0]][LEVER[k][1]];
@@ -2240,7 +2459,7 @@
 
   // 其余演示通过图形或滑块改变一个或多个参数。
   const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever,
-    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction}[spec.type];
+    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -2326,6 +2545,27 @@
       control("T","温度",mode==="state"?-40:0,mode==="state"?140:mode==="gas"?200:100,spec.temp ?? (mode==="state"?20:20),n=>fmt(n)+" ℃",mode==="state"?5:10);
       break;
     }
+    case "wave": {
+      const mode=spec.mode||"sound";
+      if (mode==="sound") { control("A","振幅（响度）",1,5,spec.amplitude||3,n=>n+" 格"); control("f","频率（音调）",100,1000,spec.frequency||400,n=>n+" Hz",100); }
+      else if (mode==="rope") { control("A","振幅",1,4,spec.amplitude||2,n=>n+" cm"); control("lam","波长",5,40,spec.wavelength||20,n=>n+" cm",5);
+        control("f","频率",5,20,10,n=>fmt(n/10)+" Hz",1); }
+      else { control("A","振幅",1,5,spec.amplitude||3,n=>n+" cm"); control("T","周期",10,40,20,n=>fmt(n/10)+" s",5); }
+      break;
+    }
+    case "magnet": {
+      const mode=spec.mode||"bar";
+      if (mode==="induction") { param("mx",0,100,12); break; }
+      control("dir",mode==="bar"?"磁体":"电流方向",0,1,0,i=>mode==="bar"?(i?"调转了":"N 极在右"):(i?"反过来":"原来的方向"));
+      control("lines","磁感线",0,1,spec.lines===false?0:1,i=>i?"显示":"不显示");
+      param("px",0,100,22); param("py",0,100,18);
+      break;
+    }
+    case "field":
+      control("q1","电荷 1",-3,3,spec.q1 ?? 2,n=>(n>0?"+":n<0?"−":"")+Math.abs(n)+" q");
+      control("q2","电荷 2",-3,3,spec.q2 ?? -2,n=>(n>0?"+":n<0?"−":"")+Math.abs(n)+" q");
+      param("x1",5,95,30); param("x2",5,95,70); param("tx",0,100,50); param("ty",0,100,25);
+      break;
     case "atom": {
       const Z=spec.z||11, fx=k=>(spec.fixed||[]).includes(k);
       if (!fx("z")) control("z","质子数（核电荷数）",1,20,Z);
