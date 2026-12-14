@@ -100,6 +100,12 @@
   .track::before, .track::after { content: ""; position: absolute; top: 19px; left: 0; height: 6px; pointer-events: none; }
   .track::before { width: 100%; background: #d7dedc; }
   .track::after { width: var(--pos); background: var(--teal); }
+  /* 带关键时刻的时间轴：轨道上的小圆点，下面标秒数 */
+  .track.marked { height: 62px; }
+  .mark { position: absolute; top: 17px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%;
+    background: var(--ink); box-shadow: 0 0 0 2px var(--card); pointer-events: none; z-index: 0; }
+  .mark::after { content: attr(data-text); position: absolute; top: 24px; left: 50%; transform: translateX(-50%);
+    font-size: 12px; font-weight: 600; color: #315559; white-space: nowrap; }
   input[type=range] { position: relative; z-index: 1; display: block; width: 100%; height: 44px; margin: 0; padding: 0;
     appearance: none; -webkit-appearance: none; border: 0; background: transparent; cursor: grab; touch-action: pan-y; }
   input[type=range]:active { cursor: grabbing; }
@@ -275,7 +281,7 @@
   }
 
   // ---------- 滑块：整数或固定步长；values 给出时按下标在列表里取值 ----------
-  function control(key,name,min,max,initial,format=fmt,step=1) {
+  function control(key,name,min,max,initial,format=fmt,step=1,marks=null) {
     const snap = n => clamp(Number((Math.round((n-min)/step)*step+min).toFixed(3)),min,max);
     state[key] = snap(initial);
     const section = document.createElement("div");
@@ -311,6 +317,19 @@
     }
     const minus = nudge(-1), plus = nudge(1);
     track.append(input);
+    if (marks) {
+      // 关键时刻标在滑块轨道上：圆点对准滑块圆心能到的位置，下面写数，挤在一起的数不写
+      track.classList.add("marked");
+      let lastPct=-1;
+      marks.forEach(([n,text],i)=>{
+        const pct=(n-min)*100/(max-min), m=document.createElement("span");
+        m.className="mark";
+        m.setAttribute("aria-hidden","true");
+        m.style.left="calc(14px + "+pct/100+" * (100% - 28px))";
+        if (i===0 || i===marks.length-1 || (pct-lastPct>=11 && 100-pct>=11)) { m.dataset.text=text; lastPct=pct; }
+        track.append(m);
+      });
+    }
     rail.append(minus,track,plus);
     section.append(readout,rail);
     byId("controls").append(section);
@@ -388,7 +407,9 @@
     board.classList.add("panning");
   }
   // 按下的位置是不是在能拖的东西上（屏幕上 22 像素以内都算，手指好按）
-  function onHandle(e,tol=22) {
+  // 放大后东西本身就大了，多给的余量跟着收小，免得拖空白处时误抓到点
+  const slop=()=>clamp(22/view.z,10,22);
+  function onHandle(e,tol=slop()) {
     for (const el of plot.querySelectorAll("[data-handle]")) {
       const r=el.getBoundingClientRect();
       const dx=Math.max(r.left-e.clientX,0,e.clientX-r.right), dy=Math.max(r.top-e.clientY,0,e.clientY-r.bottom);
@@ -645,8 +666,9 @@
     board.onpointerdown=e=>{
       if (!e.isPrimary || e.button!==0 || !geo) return;
       const [px,py]=toPlot(e);
-      let best=-1, bd=30;
-      pts.forEach((p,i)=>{ const d=Math.hypot(geo.X(p[0])-px,geo.Y(p[1])-py); if (d<bd) { bd=d; best=i; } });
+      // 按屏幕像素算：按在顶点圆上或圆边外一点点才算抓住顶点，其余是拖画布
+      let best=-1, bd=10+slop()/view.z;
+      pts.forEach((p,i)=>{ const d=Math.hypot(geo.X(p[0])-px,geo.Y(p[1])-py); if (d<=bd) { bd=d; best=i; } });
       if (best<0) { startPan(e); return; }
       board.setPointerCapture(e.pointerId);
       drag={id:e.pointerId,i:best};
@@ -769,7 +791,7 @@
       const shown=Number(v.toFixed(d));
       return (Math.abs(shown-v)>1e-9 ? " ≈ " : " = ")+String(shown).replace("-","−");
     }
-    const dx=(w-72)/(to-from), X=n=>36+(n-from)*dx, y=h*.4;
+    const dx=(w-72)/(to-from), X=n=>36+(n-from)*dx, y=h*.5;
     const px=X(p/span), qx=X(q/span);
     if (distance) line(px,y,qx,y,gold,14);
     line(14,y,w-14,y);
@@ -792,15 +814,9 @@
     marker("q",qx,q,false,red);
     dot(px,y,Math.abs(px-qx)<13?10:7,teal,paper,1.5);
     dot(qx,y,Math.abs(px-qx)<13?5:7,red,paper,1.5);
-    const left=54,right=w-72, trackY=h-20, timeX=tick=>left+(right-left)*tick/last;
-    label(10,trackY+5,"0 秒",14,"start");
-    label(w-10,trackY+5,last/10+" 秒",14,"end");
-    grab(line(left,trackY,right,trackY,faint,4));
-    line(left,trackY,timeX(t),trackY,teal,4);
-    for (const frame of frames) dot(timeX(frame.t*10),trackY,3.5,ink);
-    grab(dot(timeX(t),trackY,7,gold,ink));
+    // 时间只在下面一条滑块上调（带关键时刻标记和加减号），画板里不再重复画时间轴
     result("间距 PQ"+format(distance),distance===0 ? "P 和 Q 重合" : p<q ? "P 在 Q 的左边" : "P 在 Q 的右边");
-    return x=>({tick:(x-left)*last/(right-left)});
+    return null;
   }
 
   function seriesValue(p) { return spec.yLabel+" = "+fmt(p.y); }
@@ -1459,7 +1475,7 @@
       break;
     case "numberline": control("end","终点",spec.from,spec.to,spec.end); break;
     case "motion": control("tick","经过时间",0,spec.frames[spec.frames.length-1].t*10,spec.tick||0,
-      n=>(n/10).toFixed(1)+" 秒"); break;
+      n=>(n/10).toFixed(1)+" 秒",1,spec.frames.map((f,i,a)=>[f.t*10,fmt(f.t)+(i===a.length-1?" 秒":"")])); break;
     case "series":
       reserveSeriesSpace();
       control("index",spec.xLabel,0,spec.points.length-1,spec.index||0,i=>fmt(spec.points[i].x));
@@ -1544,8 +1560,8 @@
   // 按在能拖的点、钩码、线段上才改图；按在空白处是拖画布
   let dragId=null;
   board.onpointerdown=e=>{
-    if (!e.isPrimary || e.button!==0 || !pick) return;
-    if (!onHandle(e)) { startPan(e); return; }
+    if (!e.isPrimary || e.button!==0) return;
+    if (!pick || !onHandle(e)) { startPan(e); return; }
     dragId=e.pointerId;
     board.setPointerCapture(e.pointerId);
     move(e);
