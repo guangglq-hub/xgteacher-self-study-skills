@@ -2622,6 +2622,248 @@
     return (px,py)=>{ let d=toDeg(Math.atan2(cy-py,px-cx)); if (d<0) d+=180; return {t:d}; };
   }
 
+  // ---------- 观察物体：小正方体搭的立体，从正面、左面、上面看 ----------
+  function views(w,h) {
+    const H=spec.heights||[[1,1,0],[2,1,1]], R=H.length, C=H[0].length;
+    const ht=(r,c)=>state["h"+r+"_"+c];
+    // 左边画立体（斜二测：前面是正方形，往后往右上退）
+    const s=Math.min((w*.5)/(C+R*.5+1),(h*.55)/(3+R*.4+1),46), k=.5*Math.SQRT1_2;
+    const ox=16, oy=h*.62;
+    const P=(x,b,z)=>[ox+(x+b*k)*s,oy-(z+b*k)*s];
+    const face=(pts,fill)=>svg("polygon",{points:pts.map(p=>p.join(",")).join(" "),fill,stroke:ink,"stroke-width":1.3,"stroke-linejoin":"round"});
+    for (let r=0;r<R;r++) { const b=R-1-r;   // r=0 是最后一排
+      for (let c=0;c<C;c++) for (let z=0;z<ht(r,c);z++) {
+        face([P(c,b,z),P(c+1,b,z),P(c+1,b,z+1),P(c,b,z+1)],"#9fd3c7");
+        face([P(c,b,z+1),P(c+1,b,z+1),P(c+1,b+1,z+1),P(c,b+1,z+1)],"#d9f0ea");
+        face([P(c+1,b,z),P(c+1,b+1,z),P(c+1,b+1,z+1),P(c+1,b,z+1)],"#6fb3a5");
+      } }
+    label(ox+C*s/2,oy+20,"正面 ↑",12,"middle","#6b7b8c");
+    // 右边三个视图
+    const g=Math.min(22,(w*.42)/(Math.max(C,R)*2+2)), vx=w*.56, front=[], left=[];
+    for (let c=0;c<C;c++) front.push(Math.max(...H.map((_,r)=>ht(r,c))));
+    for (let r=0;r<R;r++) left.push(Math.max(...H[r].map((_,c)=>ht(r,c))));
+    const drawView=(x0,y0,cols,title,fn)=>{
+      label(x0,y0-6,title,12,"start",ink);
+      for (let c=0;c<cols.length;c++) for (let z=0;z<cols[c];z++) svg("rect",{x:x0+c*g,y:y0+(3-1-z)*g+4,width:g,height:g,fill:"#cfe8e0",stroke:ink,"stroke-width":1.2});
+      line(x0-4,y0+3*g+4,x0+Math.max(cols.length,1)*g+4,y0+3*g+4,"#9db7c9",1);
+    };
+    drawView(vx,24,front,"从正面看");
+    drawView(vx+Math.max(C,2)*g+28,24,left,"从左面看");   // 左视图：左边是后排，右边是前排
+    // 从上面看：也是点这里加减小正方体
+    const ty=24+3*g+40;
+    label(vx,ty-6,"从上面看（点格子加一层）",12,"start",ink);
+    const cells=[];
+    for (let r=0;r<R;r++) for (let c=0;c<C;c++) {
+      const x=vx+c*(g+6), y=ty+r*(g+6), n=ht(r,c);
+      svg("rect",{x,y,width:g+4,height:g+4,fill:n?"#cfe8e0":"#f7faf9",stroke:n?ink:"#c9d8d3","stroke-width":1.2,"data-handle":""});
+      if (n) label(x+g/2+2,y+g/2+7,String(n),12,"middle","#4a5b6c");
+      cells.push([r,c,x,y]);
+    }
+    label(vx,ty+R*(g+6)+14,"↑ 正面",11,"start","#6b7b8c");
+    const total=H.reduce((s,row,r)=>s+row.reduce((t,_,c)=>t+ht(r,c),0),0);
+    result(["一共 "+total+" 个小正方体"],"从正面看，每一列只看到最高的那一摞；从左面看，前后排着的只看到一个；从上面看，只看到每一摞最上面的那个面。格子里的数是这一摞有几层");
+    return (px,py,first)=>{
+      if (!first) return {};
+      const hit=cells.find(([r,c,x,y])=>px>=x-2&&px<=x+g+6&&py>=y-2&&py<=y+g+6);
+      if (!hit) return {};
+      const [r,c]=hit; return {["h"+r+"_"+c]:(ht(r,c)+1)%4};
+    };
+  }
+
+  // ---------- 立体图形：长方体、正方体、圆柱、圆锥、棱柱、棱锥、棱台、圆台、球；展开图；表面积和体积 ----------
+  function solid(w,h) {
+    const kind=spec.shape||"cuboid", unfold=state.view===1;
+    const a=state.a, b=state.b, c=state.c;   // 长、宽、高（圆的是 半径、高）
+    const PI="π";
+    if (unfold && ["cube","cuboid","cylinder","cone"].includes(kind)) {
+      let vals, note;
+      if (kind==="cube"||kind==="cuboid") {
+        const A=a, B=kind==="cube"?a:b, Hh=kind==="cube"?a:c, s=Math.min((w-30)/(2*A+2*B),(h-30)/(2*B+Hh),40);
+        const ox=(w-(2*A+2*B)*s)/2, oy=(h-(2*B+Hh)*s)/2+B*s;
+        const rect=(x,y,ww,hh,f)=>svg("rect",{x:ox+x*s,y:oy+y*s,width:ww*s,height:hh*s,fill:f,stroke:ink,"stroke-width":1.5});
+        rect(0,0,B,Hh,"#cfe8e0"); rect(B,0,A,Hh,"#9fd3c7"); rect(B+A,0,B,Hh,"#cfe8e0"); rect(2*B+A,0,A,Hh,"#9fd3c7");
+        rect(B,-B,A,B,"#e8f4f0"); rect(B,Hh,A,B,"#e8f4f0");
+        const S=2*(A*B+A*Hh+B*Hh);
+        vals=["表面积 S = 2(ab + ah + bh) = "+S];
+        note="长方体有 6 个面，相对的面完全相同。展开后上下、前后、左右三组面各两个，表面积就是 6 个面的面积和";
+      } else if (kind==="cylinder") {
+        const r=a, H2=b, Lr=2*Math.PI*r, s=Math.min((w-40)/(Lr),(h-30)/(H2+4*r),40);
+        const ox=(w-Lr*s)/2, oy=(h-(H2+4*r)*s)/2+2*r*s;
+        svg("rect",{x:ox,y:oy,width:Lr*s,height:H2*s,fill:"#cfe8e0",stroke:ink,"stroke-width":1.5});
+        svg("circle",{cx:ox+Lr*s/2,cy:oy-r*s,r:r*s,fill:"#e8f4f0",stroke:ink,"stroke-width":1.5});
+        svg("circle",{cx:ox+Lr*s/2,cy:oy+H2*s+r*s,r:r*s,fill:"#e8f4f0",stroke:ink,"stroke-width":1.5});
+        label(ox+Lr*s/2,oy+H2*s/2+5,"长 = 底面周长 2πr",12,"middle",ink);
+        vals=["侧面积 2πrh = "+fmt(2*r*H2)+PI,"表面积 = 侧面积 + 2πr² = "+fmt(2*r*H2+2*r*r)+PI];
+        note="圆柱的侧面展开是一个长方形：长等于底面周长，宽等于圆柱的高";
+      } else {
+        const r=a, H2=b, l=Math.hypot(r,H2), ang=2*Math.PI*r/l, s=Math.min((w-40)/(2*l),(h-30)/(l+2*r+.5),40);
+        const cx=w/2, cy=(h-(l+2*r)*s)/2+8, a0=Math.PI/2-ang/2, a1=Math.PI/2+ang/2;
+        const p0=[cx+l*s*Math.cos(a0),cy+l*s*Math.sin(a0)], p1=[cx+l*s*Math.cos(a1),cy+l*s*Math.sin(a1)];
+        svg("path",{d:`M${cx},${cy} L${p0[0]},${p0[1]} A${l*s},${l*s} 0 ${ang>Math.PI?1:0} 1 ${p1[0]},${p1[1]} Z`,fill:"#cfe8e0",stroke:ink,"stroke-width":1.5});
+        svg("circle",{cx,cy:cy+l*s+r*s+4,r:r*s,fill:"#e8f4f0",stroke:ink,"stroke-width":1.5});
+        vals=["母线 l "+eq(Math.round(l*100)/100),"扇形圆心角 "+eq(Math.round(ang*180/Math.PI))+"°","侧面积 πrl "+eq(Math.round(r*l*100)/100)+PI];
+        note="圆锥的侧面展开是一个扇形：半径是母线长 l，弧长等于底面周长 2πr";
+      }
+      result(vals,note);
+      return null;
+    }
+    // 立体：正交投影，转一转（yaw），从斜上方看；看不见的棱画虚线
+    const yaw=toRad(state.yaw), pitch=toRad(22);
+    const proj=([x,y,z])=>{ const x1=x*Math.cos(yaw)-y*Math.sin(yaw), y1=x*Math.sin(yaw)+y*Math.cos(yaw);
+      return [x1, z*Math.cos(pitch)-y1*Math.sin(pitch), y1*Math.cos(pitch)+z*Math.sin(pitch)]; };
+    let V=[], F=[], round=null, vals=[], note="", size=1;
+    const poly=(n,r,z)=>Array.from({length:n},(_,i)=>{ const t=2*Math.PI*i/n+Math.PI/n; return [r*Math.cos(t),r*Math.sin(t),z]; });
+    if (kind==="cube"||kind==="cuboid"||kind==="prism") {
+      const A=a, B=kind==="cube"?a:b, Hh=kind==="cube"?a:c;
+      if (kind==="prism") { const n=state.n; V=poly(n,a,0).concat(poly(n,a,c)); F=[Array.from({length:n},(_,i)=>n-1-i),Array.from({length:n},(_,i)=>n+i)];
+        for (let i=0;i<n;i++) F.push([i,(i+1)%n,n+(i+1)%n,n+i]); size=Math.max(2*a,c);
+        const base=n*a*a*Math.sin(2*Math.PI/n)/2; vals=[n+" 棱柱",(n+2)+" 个面，"+(3*n)+" 条棱，"+(2*n)+" 个顶点","V = Sh "+eq(Math.round(base*c*100)/100)];
+        note="棱柱：上下两个底面平行且全等，侧棱平行且相等，侧面都是平行四边形。体积 V = 底面积 × 高"; }
+      else { V=[[0,0,0],[A,0,0],[A,B,0],[0,B,0],[0,0,Hh],[A,0,Hh],[A,B,Hh],[0,B,Hh]].map(([x,y,z])=>[x-A/2,y-B/2,z]);
+        F=[[3,2,1,0],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]; size=Math.max(A,B,Hh)*1.2;
+        vals=kind==="cube"?["V = a³ = "+A**3,"S = 6a² = "+6*A*A]:["V = abh = "+A*B*Hh,"S = 2(ab + ah + bh) = "+2*(A*B+A*Hh+B*Hh)];
+        note=kind==="cube"?"正方体有 6 个面都是正方形，12 条棱都相等，8 个顶点":"长方体有 6 个面，相对的面完全相同；12 条棱分成长、宽、高三组，每组 4 条"; }
+    } else if (kind==="pyramid"||kind==="frustum") {
+      const n=state.n, top=kind==="frustum"?a*.5:0;
+      V=poly(n,a,0); F=[Array.from({length:n},(_,i)=>n-1-i)];
+      if (kind==="pyramid") { V.push([0,0,c]); for (let i=0;i<n;i++) F.push([i,(i+1)%n,n]);
+        const base=n*a*a*Math.sin(2*Math.PI/n)/2; vals=[n+" 棱锥",(n+1)+" 个面，"+(2*n)+" 条棱","V = ⅓Sh "+eq(Math.round(base*c/3*100)/100)];
+        note="棱锥：底面是多边形，侧面是有一个公共顶点的三角形。体积是同底等高棱柱的三分之一"; }
+      else { V=V.concat(poly(n,top,c)); F.push(Array.from({length:n},(_,i)=>n+i)); for (let i=0;i<n;i++) F.push([i,(i+1)%n,n+(i+1)%n,n+i]);
+        const S1=n*a*a*Math.sin(2*Math.PI/n)/2, S2=S1/4; vals=[n+" 棱台","V = ⅓h(S + √(SS′) + S′) "+eq(Math.round(c/3*(S1+Math.sqrt(S1*S2)+S2)*100)/100)];
+        note="棱台：用平行于底面的平面截棱锥，底面和截面之间的部分。侧棱延长后交于一点"; }
+      size=Math.max(2*a,c);
+    } else {
+      round=kind; size=Math.max(2*a,kind==="sphere"?2*a:b);
+      const r=a, Hh=b;
+      vals={cylinder:["V = πr²h = "+fmt(r*r*Hh)+PI,"S = 2πr² + 2πrh = "+fmt(2*r*r+2*r*Hh)+PI],
+        cone:["V = ⅓πr²h "+eq(Math.round(r*r*Hh/3*100)/100)+PI,"母线 l "+eq(Math.round(Math.hypot(r,Hh)*100)/100)],
+        truncone:["上底半径 "+fmt(r/2)+"，下底半径 "+r,"V = ⅓πh(r² + rr′ + r′²) "+eq(Math.round(Hh/3*(r*r+r*r/2+r*r/4)*100)/100)+PI],
+        sphere:["V = ⁴⁄₃πr³ "+eq(Math.round(4/3*r**3*100)/100)+PI,"S = 4πr² = "+fmt(4*r*r)+PI]}[kind];
+      note={cylinder:"圆柱：以矩形的一边所在直线为轴旋转一周形成。上下底面是相等的圆，侧面展开是长方形",
+        cone:"圆锥：以直角三角形的一条直角边所在直线为轴旋转一周形成。体积是同底等高圆柱的三分之一",
+        truncone:"圆台：用平行于底面的平面截圆锥，底面和截面之间的部分",sphere:"球：半圆以直径所在直线为轴旋转一周形成。球面上每一点到球心的距离都等于半径"}[kind];
+    }
+    // 按立体的大小放进画板：水平方向看底面半径，竖直方向看高加上底面椭圆的厚度（转动时大小不变）
+    const rxy=round?a:Math.max(...V.map(([x,y])=>Math.hypot(x,y)));
+    const z0=round==="sphere"?-a:round?0:Math.min(...V.map(v=>v[2])), z1=round==="sphere"?a:round?b:Math.max(...V.map(v=>v[2]));
+    const lo=round==="sphere"?-a:z0*Math.cos(pitch)-rxy*Math.sin(pitch), hi=round==="sphere"?a:z1*Math.cos(pitch)+rxy*Math.sin(pitch);
+    const sc=Math.min(w*.84/(2*rxy),h*.84/(hi-lo)), cx=w/2, cy=h/2+(hi+lo)/2*sc;
+    const S=p=>{ const q=proj(p); return [cx+q[0]*sc,cy-q[1]*sc]; };
+    if (round) {
+      const r=a*sc, Hh=(round==="sphere"?0:b)*sc, ry=r*Math.sin(pitch), topR=round==="truncone"?r/2:round==="cone"?0:r;
+      const bY=cy, tY=cy-Hh*Math.cos(pitch);
+      if (round==="sphere") { const c0=cy-a*sc*.0; svg("circle",{cx,cy:c0,r,fill:"#e3f2ee",stroke:ink,"stroke-width":2});
+        svg("path",{d:`M${cx-r},${c0} A${r},${ry} 0 0 0 ${cx+r},${c0}`,fill:"none",stroke:ink,"stroke-width":1.5});
+        svg("path",{d:`M${cx-r},${c0} A${r},${ry} 0 0 1 ${cx+r},${c0}`,fill:"none",stroke:ink,"stroke-width":1.2,"stroke-dasharray":"5 4"});
+        dot(cx,c0,3,ink); line(cx,c0,cx+r,c0,"#b5541a",1.5,"4 3"); label(cx+r/2,c0-6,"r",13,"middle","#b5541a"); }
+      else {
+        svg("path",{d:`M${cx-r},${bY} L${cx-topR},${tY} ${topR?`A${topR},${topR*Math.sin(pitch)} 0 0 1 ${cx+topR},${tY}`:""} L${cx+r},${bY} A${r},${ry} 0 0 1 ${cx-r},${bY} Z`,fill:"#e3f2ee",stroke:"none"});
+        line(cx-r,bY,cx-topR,tY,ink,2); line(cx+r,bY,cx+topR,tY,ink,2);
+        svg("path",{d:`M${cx-r},${bY} A${r},${ry} 0 0 0 ${cx+r},${bY}`,fill:"none",stroke:ink,"stroke-width":2});
+        svg("path",{d:`M${cx-r},${bY} A${r},${ry} 0 0 1 ${cx+r},${bY}`,fill:"none",stroke:ink,"stroke-width":1.4,"stroke-dasharray":"5 4"});
+        if (topR) svg("ellipse",{cx,cy:tY,rx:topR,ry:topR*Math.sin(pitch),fill:"#f1f9f6",stroke:ink,"stroke-width":2});
+        line(cx,bY,cx,tY,"#b5541a",1.5,"4 3"); label(cx+6,(bY+tY)/2,"h",13,"start","#b5541a");
+        line(cx,bY,cx+r,bY,"#b5541a",1.5,"4 3"); label(cx+r/2,bY+16,"r",13,"middle","#b5541a");
+      }
+      result(vals,note);
+      return null;
+    }
+    const PV=V.map(proj), vis=F.map(f=>{ const [p,q,r]=f.map(i=>PV[i]);
+      const n=(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]); return n>0; });
+    F.forEach((f,k)=>{ if (vis[k]) svg("polygon",{points:f.map(i=>S(V[i]).join(",")).join(" "),fill:k%2?"#d9f0ea":"#cfe8e0",stroke:"none"}); });
+    const edges=new Map();
+    F.forEach((f,k)=>f.forEach((v,i)=>{ const u=f[(i+1)%f.length], key=Math.min(u,v)+"-"+Math.max(u,v); edges.set(key,(edges.get(key)||false)||vis[k]); }));
+    edges.forEach((v,key)=>{ const [i,j]=key.split("-").map(Number); line(...S(V[i]),...S(V[j]),ink,v?2:1.3,v?"none":"5 4"); });
+    knob(...S(V[0]),"yaw","立体","转动的角度",false,8);
+    result(vals,note+"。拖黄点转一转，看不见的棱画成虚线");
+    return px=>({yaw:(px-cx)/(w/2)*180});
+  }
+
+  // ---------- 图形的运动：轴对称、平移、旋转 ----------
+  const SHAPES={flag:[[0,0],[0,4],[3,3],[0,2]],arrow:[[0,1],[2,1],[2,0],[4,2],[2,4],[2,3],[0,3]],triangle:[[0,0],[3,0],[0,2]],L:[[0,0],[1,0],[1,3],[3,3],[3,4],[0,4]],house:[[0,0],[3,0],[3,2],[1.5,4],[0,2]]};
+  function transform(w,h) {
+    const mode=spec.mode||"reflect", shape=SHAPES[spec.shape||"flag"], N=14, M=10;
+    const cs=Math.min((w-20)/N,(h-20)/M), L=(w-cs*N)/2, T=(h-cs*M)/2;
+    for (let i=0;i<=N;i++) line(L+i*cs,T,L+i*cs,T+M*cs,"#e3ebe8",1);
+    for (let j=0;j<=M;j++) line(L,T+j*cs,L+N*cs,T+j*cs,"#e3ebe8",1);
+    const G=([x,y])=>[L+x*cs,T+(M-y)*cs];
+    const base=shape.map(([x,y])=>[x+(mode==="reflect"?2:mode==="rotate"?5:1),y+(mode==="rotate"?5:2)]);
+    const draw=(pts,fill,dash)=>svg("polygon",{points:pts.map(p=>G(p).join(",")).join(" "),fill,stroke:ink,"stroke-width":2,"stroke-dasharray":dash||"none",opacity:.9});
+    draw(base,"#9fd3c7");
+    let img, vals, note;
+    if (mode==="reflect") {
+      const ax=state.ax; line(...G([ax,-.3]),...G([ax,M+.3]),"#b5541a",2.5,"8 5");
+      img=base.map(([x,y])=>[2*ax-x,y]);
+      const p=base[2], q=img[2]; line(...G(p),...G(q),"#9b72c9",1.5,"3 3");
+      knob(...G([ax,M-.4]),"ax","对称轴","在第几条竖线",false,8);
+      vals=["对称轴在 x = "+fmt(ax),"对应点到对称轴的距离都相等"];
+      note="轴对称：沿对称轴对折，两边的图形能完全重合。对应点的连线被对称轴垂直平分（紫色虚线）";
+    } else if (mode==="translate") {
+      const dx=state.dx, dy=state.dy; img=base.map(([x,y])=>[x+dx,y+dy]);
+      if (dx||dy) arrow(...G(base[0]),...G(img[0]),"#b5541a",2.5);
+      knob(...G(img[0]),"dx","平移后的图形","向右平移的格数",false,8);
+      vals=[(dx>0?"向右平移 "+dx+" 格":dx<0?"向左平移 "+(-dx)+" 格":"左右不动")+"，"+(dy>0?"向上平移 "+dy+" 格":dy<0?"向下平移 "+(-dy)+" 格":"上下不动")];
+      note="平移：图形沿着某个方向移动一定的距离，形状、大小、方向都不变。数格子时看一个点（比如顶点）移动了几格";
+    } else {
+      const ang=state.ang, O=base[0], t=toRad(ang);
+      img=base.map(([x,y])=>[O[0]+(x-O[0])*Math.cos(t)-(y-O[1])*Math.sin(t),O[1]+(x-O[0])*Math.sin(t)+(y-O[1])*Math.cos(t)]);
+      dot(...G(O),5,"#b5541a"); label(G(O)[0]-10,G(O)[1]+16,"O",13,"middle","#b5541a");
+      if (ang) angleMark(...G(O),Math.atan2(base[1][1]-O[1],base[1][0]-O[0]),Math.atan2(img[1][1]-O[1],img[1][0]-O[0]),cs*1.6,"#b5541a");
+      vals=["绕点 O "+(ang>0?"逆时针":ang<0?"顺时针":"")+"旋转 "+Math.abs(ang)+"°"];
+      note="旋转：图形绕一个点转动一定的角度，形状、大小不变；每个点到旋转中心 O 的距离不变，转过的角度都相等。"+(Math.abs(ang)===180?"旋转 180° 后和原来的图形关于点 O 中心对称":"");
+    }
+    draw(img,"rgba(255,212,71,.55)","6 4");
+    result(vals,note);
+    return (px,py)=>{ const x=(px-L)/cs, y=M-(py-T)/cs;
+      if (mode==="reflect") return {ax:Math.round(x*2)/2};
+      if (mode==="translate") return {dx:Math.round(x-base[0][0]),dy:Math.round(y-base[0][1])};
+      return null; };
+  }
+
+  // ---------- 空间点、直线、平面：正方体里的两条直线、直线和平面 ----------
+  const CUBEV={A:[0,0,0],B:[1,0,0],C:[1,1,0],D:[0,1,0],A1:[0,0,1],B1:[1,0,1],C1:[1,1,1],D1:[0,1,1]};
+  const CLINES=["AB","BC","CD","DA","A1B1","B1C1","C1D1","D1A1","AA1","BB1","CC1","DD1","AC","BD","A1C1","B1D1","AB1","A1B","BC1","B1C","AD1","A1D","CD1","AC1","BD1"];
+  const CPLANES=["ABCD","A1B1C1D1","ABB1A1","BCC1B1","CDD1C1","ADD1A1","AA1C1C","BB1D1D","A1BD"];
+  const splitPts=s=>s.match(/[A-D]1?/g);
+  function space(w,h) {
+    const sc=Math.min(w*.62,h*.66)/1.4, k=.5*Math.SQRT1_2, ox=(w-sc*(1+k))/2, oy=h/2+sc*(1+k)/2;
+    const P=([x,y,z])=>[ox+(x+y*k)*sc,oy-(z+y*k)*sc];
+    const sub=(a,b)=>a.map((v,i)=>v-b[i]), dotp=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0), cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]], len=a=>Math.hypot(...a);
+    const mode=spec.mode||"lines";
+    if (mode==="plane") {
+      const pn=CPLANES[state.p], pts=splitPts(pn).map(n=>CUBEV[n]);
+      svg("polygon",{points:pts.map(p=>P(p).join(",")).join(" "),fill:"rgba(91,142,214,.22)",stroke:"#5b8ed6","stroke-width":1.5});
+    }
+    for (const [u,v] of [["A","B"],["B","C"],["C","D"],["D","A"],["A1","B1"],["B1","C1"],["C1","D1"],["D1","A1"],["A","A1"],["B","B1"],["C","C1"],["D","D1"]]) {
+      const hid=u==="D"||v==="D"; line(...P(CUBEV[u]),...P(CUBEV[v]),"#8fa9b8",1.5,hid?"5 4":"none"); }
+    for (const [n,p] of Object.entries(CUBEV)) { const q=P(p), dx=p[0]?12:-12, dy=p[2]?-8:16; label(q[0]+dx,q[1]+dy,n.replace("1","₁"),13,"middle",ink); }
+    const drawLine=(name,color)=>{ const [u,v]=splitPts(name).map(n=>CUBEV[n]); line(...P(u),...P(v),color,3.5); return [u,v]; };
+    const nice=s=>s.replace(/1/g,"₁");
+    if (mode==="plane") {
+      const ln=CLINES[state.l1], [u,v]=drawLine(ln,"#b5541a"), pn=CPLANES[state.p], pts=splitPts(pn).map(n=>CUBEV[n]);
+      const nrm=cross(sub(pts[1],pts[0]),sub(pts[2],pts[0])), d=sub(v,u);
+      const onP=p=>Math.abs(dotp(sub(p,pts[0]),nrm))<1e-9;
+      let rel, ang;
+      if (onP(u)&&onP(v)) { rel="直线在平面内"; ang=0; }
+      else if (Math.abs(dotp(d,nrm))<1e-9) { rel="直线和平面平行"; ang=0; }
+      else { ang=Math.round(Math.asin(Math.abs(dotp(d,nrm))/len(d)/len(nrm))*180/Math.PI*10)/10; rel=ang===90?"直线和平面垂直":"直线和平面相交"; }
+      result([nice(ln)+" 与平面 "+nice(pn),rel,rel.includes("相交")||rel.includes("垂直")?"所成的角 "+eq(ang)+"°":""].filter(Boolean),
+        "直线和平面的位置关系：在平面内、平行、相交（垂直是相交的特殊情况）。斜线和平面所成的角，是斜线和它在平面内的射影所成的角");
+      return null;
+    }
+    const n1=CLINES[state.l1], n2=CLINES[state.l2], [a1,a2]=drawLine(n1,"#b5541a"), [b1,b2]=drawLine(n2,"#1f7a6d");
+    const d1=sub(a2,a1), d2=sub(b2,b1), cr=cross(d1,d2);
+    let rel;
+    if (n1===n2) rel="同一条直线";
+    else if (len(cr)<1e-9) rel="平行";
+    else rel=Math.abs(dotp(sub(b1,a1),cr))<1e-9?"相交":"异面";
+    const ang=Math.round(Math.acos(Math.abs(dotp(d1,d2))/len(d1)/len(d2))*180/Math.PI*10)/10;
+    result([nice(n1)+" 与 "+nice(n2),rel,rel==="平行"||rel==="同一条直线"?"":(rel==="异面"?"所成的角 ":"夹角 ")+eq(ang)+"°"+(ang===90?"（垂直）":"")].filter(Boolean),
+      "空间两条直线的位置关系：平行、相交（这两种在同一平面内）、异面（不同在任何一个平面内）。异面直线所成的角：平移其中一条，使它和另一条相交，所成的锐角或直角");
+    return null;
+  }
+
   // ---------- 杠杆：两边挂钩码，看 钩码数 × 格数 谁大，杠杆往哪边沉 ----------
   const LEVER = {lw:["left","weight","左边钩码"],la:["left","arm","左边力臂（格）"],rw:["right","weight","右边钩码"],ra:["right","arm","右边力臂（格）"]};
   const leverVal = k => k in state ? state[k] : spec[LEVER[k][0]][LEVER[k][1]];
@@ -3269,7 +3511,7 @@
 
   // 其余演示通过图形或滑块改变一个或多个参数。
   const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever,
-    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field,genetics,ph,solution,organic,circle,quad,vector,conic,chance,stats,scatter,placevalue,column,position,angle:anglebd}[spec.type];
+    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field,genetics,ph,solution,organic,circle,quad,vector,conic,chance,stats,scatter,placevalue,column,position,angle:anglebd,views,solid,transform,space}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -3456,6 +3698,38 @@
         control("pair","看哪一对角",0,2,0,i=>["同位角","内错角","同旁内角"][i]);
         control("t","截线和 a 的夹角",30,150,spec.angle ?? 60,n=>n+"°",5);
         control("tilt","把 b 转一转",-20,20,0,n=>(n>0?"+":"")+n+"°",5);
+      }
+      break;
+    }
+    case "views":
+      (spec.heights||[[1,1,0],[2,1,1]]).forEach((row,r)=>row.forEach((v,c)=>param("h"+r+"_"+c,0,3,v)));
+      break;
+    case "solid": {
+      const kind=spec.shape||"cuboid";
+      if (["cube","cuboid","cylinder","cone"].includes(kind)) control("view","看",0,1,spec.unfold?1:0,i=>i?"展开图":"立体图");
+      if (kind==="cube") control("a","棱长",1,6,spec.a ?? 3);
+      else if (kind==="cuboid") { control("a","长",1,8,spec.a ?? 4); control("b","宽",1,6,spec.b ?? 3); control("c","高",1,6,spec.c ?? 2); }
+      else if (["prism","pyramid","frustum"].includes(kind)) { control("n","底面边数",3,6,spec.sides ?? 4); control("c","高",1,6,spec.c ?? 3); param("a",1,4,2); }
+      else { control("a","半径 r",1,5,spec.a ?? (kind==="sphere"?3:2)); if (kind!=="sphere") control("b","高 h",1,8,spec.b ?? 4); }
+      if (!["cylinder","cone","truncone","sphere"].includes(kind)) param("yaw",-180,180,25);
+      break;
+    }
+    case "transform": {
+      const mode=spec.mode||"reflect";
+      if (mode==="reflect") param("ax",0,14,spec.axis ?? 7,.5);
+      else if (mode==="translate") { control("dx","左右平移",-4,8,spec.dx ?? 4,n=>n>0?"向右 "+n+" 格":n<0?"向左 "+(-n)+" 格":"不动"); control("dy","上下平移",-2,4,spec.dy ?? 0,n=>n>0?"向上 "+n+" 格":n<0?"向下 "+(-n)+" 格":"不动"); }
+      else control("ang","旋转角度",-180,180,spec.angle ?? 90,n=>n>0?"逆时针 "+n+"°":n<0?"顺时针 "+(-n)+"°":"0°",15);
+      break;
+    }
+    case "space": {
+      const nice=s=>s.replace(/1/g,"₁");
+      if ((spec.mode||"lines")==="plane") {
+        control("l1","直线",0,CLINES.length-1,CLINES.indexOf(spec.line||"AC1"),i=>nice(CLINES[i]));
+        control("p","平面",0,CPLANES.length-1,CPLANES.indexOf(spec.plane||"ABCD"),i=>nice(CPLANES[i]));
+      } else {
+        const [x,y]=spec.lines||["AB","CC1"];
+        control("l1","第一条直线",0,CLINES.length-1,CLINES.indexOf(x),i=>nice(CLINES[i]));
+        control("l2","第二条直线",0,CLINES.length-1,CLINES.indexOf(y),i=>nice(CLINES[i]));
       }
       break;
     }

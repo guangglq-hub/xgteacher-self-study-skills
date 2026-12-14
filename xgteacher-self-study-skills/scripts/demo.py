@@ -69,7 +69,14 @@ FIELDS = {
     "column": {"op", "a", "b"},
     "position": {"mode", "center", "target", "places", "angle", "distance", "col", "row", "x", "y"},
     "angle": {"mode", "angle"},
+    "views": {"heights"},
+    "solid": {"shape", "a", "b", "c", "sides", "unfold"},
+    "transform": {"mode", "shape", "axis", "dx", "dy", "angle"},
+    "space": {"mode", "lines", "line", "plane"},
 }
+CUBE_LINES = ("AB", "BC", "CD", "DA", "A1B1", "B1C1", "C1D1", "D1A1", "AA1", "BB1", "CC1", "DD1", "AC", "BD", "A1C1", "B1D1",
+              "AB1", "A1B", "BC1", "B1C", "AD1", "A1D", "CD1", "AC1", "BD1")
+CUBE_PLANES = ("ABCD", "A1B1C1D1", "ABB1A1", "BCC1B1", "CDD1C1", "ADD1A1", "AA1C1C", "BB1D1D", "A1BD")
 # 知识点名字里的关键词 → 画板用哪个模式（先对上的先用）
 MODE_WORDS = {
     "circle": [("垂径|弦心距|弦|弧", "chord"), ("内接四边形", "cyclic"), ("切线|切点|相切|相离|直线和圆|直线与圆|切线长", "line")],
@@ -81,7 +88,12 @@ MODE_WORDS = {
     "position": [("数对|列|行", "pair"), ("方向与距离|北偏|南偏|路线|距离|比例尺", "bearing"), ("坐标|象限", "coord")],
     "angle": [("对顶角|邻补角|相交|垂直|垂线|垂足|垂线段", "cross"), ("平行|同位角|内错角|同旁内角|截线|三线八角", "parallel")],
     "column": [("减|退位", "sub"), ("乘", "mul")],
+    "transform": [("平移", "translate"), ("旋转|中心对称", "rotate")],
+    "space": [("直线与平面|直线和平面|线面|斜线|射影|平面的垂线|垂直于平面|平面.*平行|二面角|平面与平面|面面", "plane")],
 }
+# 知识点名字里的关键词 → 画哪种立体图形
+SOLID_WORDS = [("圆台", "truncone"), ("圆柱", "cylinder"), ("圆锥", "cone"), ("棱台", "frustum"), ("棱锥", "pyramid"),
+               ("棱柱|平行六面体|多面体", "prism"), ("(?<!摸)球", "sphere"), ("正方体", "cube")]
 TRAITS = {"height": "D", "color": "Y", "shape": "R", "eyelid": "A"}
 MOLECULES = {"alkane": ("methane", "ethane", "propane", "butane", "isobutane", "pentane", "isopentane", "neopentane"),
              "unsat": ("ethylene", "propylene", "acetylene", "butadiene", "cis2butene", "trans2butene"),
@@ -575,6 +587,53 @@ def validate(spec):
             integer("angle", low, high)
             if mode != "measure" and spec["angle"] % 5:
                 raise ValueError("angle 每格 5°")
+    elif kind == "views":
+        hs = spec.get("heights", [[1]])
+        if (not isinstance(hs, list) or not 1 <= len(hs) <= 4 or any(not isinstance(r, list) or len(r) != len(hs[0]) or not 1 <= len(r) <= 4 for r in hs)
+                or any(type(v) is not int or not 0 <= v <= 3 for r in hs for v in r)):
+            raise ValueError("heights 写 1–4 排、每排一样多（1–4 个）的整数 0–3，第一排是最后面的一排")
+    elif kind == "solid":
+        option("shape", ("cube", "cuboid", "cylinder", "cone", "truncone", "sphere", "prism", "pyramid", "frustum"))
+        shape = spec.get("shape", "cuboid")
+        ranges = {"cube": {"a": 6}, "cuboid": {"a": 8, "b": 6, "c": 6}, "prism": {"c": 6, "sides": 6}, "pyramid": {"c": 6, "sides": 6},
+                  "frustum": {"c": 6, "sides": 6}, "sphere": {"a": 5}}.get(shape, {"a": 5, "b": 8})
+        for key in ("a", "b", "c", "sides"):
+            if key in spec:
+                if key not in ranges:
+                    raise ValueError(f"{shape} 不用 {key}")
+                integer(key, 3 if key == "sides" else 1, ranges[key])
+        if "unfold" in spec and (type(spec["unfold"]) is not bool or shape not in ("cube", "cuboid", "cylinder", "cone")):
+            raise ValueError("unfold 写 true 或 false，只有正方体、长方体、圆柱、圆锥有展开图")
+    elif kind == "transform":
+        option("mode", ("reflect", "translate", "rotate"))
+        option("shape", ("flag", "arrow", "triangle", "L", "house"))
+        mode = spec.get("mode", "reflect")
+        allowed = {"reflect": {"axis"}, "translate": {"dx", "dy"}, "rotate": {"angle"}}[mode]
+        for key in ("axis", "dx", "dy", "angle"):
+            if key in spec and key not in allowed:
+                raise ValueError(f"{key} 不用在 mode: {mode}")
+        if "axis" in spec and (type(spec["axis"]) not in (int, float) or not 0 <= spec["axis"] <= 14 or (spec["axis"] * 2) % 1):
+            raise ValueError("axis 写 0 到 14，每格 0.5")
+        if "dx" in spec:
+            integer("dx", -4, 8)
+        if "dy" in spec:
+            integer("dy", -2, 4)
+        if "angle" in spec:
+            integer("angle", -180, 180)
+            if spec["angle"] % 15:
+                raise ValueError("angle 每格 15°（正数逆时针，负数顺时针）")
+    elif kind == "space":
+        option("mode", ("lines", "plane"))
+        mode = spec.get("mode", "lines")
+        if "lines" in spec and (mode != "lines" or not isinstance(spec["lines"], list) or len(spec["lines"]) != 2
+                                or any(x not in CUBE_LINES for x in spec["lines"])):
+            raise ValueError("lines 写两条正方体 ABCD-A1B1C1D1 里的直线，如 [\"AB\", \"C1D1\"]，可用 " + "、".join(CUBE_LINES))
+        if ("line" in spec or "plane" in spec) and mode != "plane":
+            raise ValueError("line、plane 用在 mode: plane")
+        if "line" in spec and spec["line"] not in CUBE_LINES:
+            raise ValueError("line 可用 " + "、".join(CUBE_LINES))
+        if "plane" in spec and spec["plane"] not in CUBE_PLANES:
+            raise ValueError("plane 可用 " + "、".join(CUBE_PLANES))
     elif kind == "energy":
         if type(spec.get("height", 2)) is not int or spec.get("height", 2) not in (1, 2, 3):
             raise ValueError("height（释放高度，米）写 1、2 或 3")
@@ -714,6 +773,14 @@ SUGGEST = [
     ("chemistry", (), r"溶液|溶质|溶剂|质量分数|饱和|稀释|浓溶液|稀溶液|溶解性|溶解|配制|乳化|乳浊液|悬浊液", "solution",
      "改溶质和水的质量，看质量分数和饱和"),
     ("biology", (), r"酸雨|pH", "ph", "改 pH，看酸碱性"),
+    ("math", ("math_2", "math_4", "math_5", "math_9"), r"观察物体|从.*面看|三视图|视图|主视图|俯视图|左视图|搭|从不同方向观察|不同方向观察", "views",
+     "加减小正方体，看从三个方向看到的形状"),
+    ("math", ("math_1", "math_5", "math_6", "math_bx2"), r"长方体|正方体|圆柱|圆锥|棱柱|棱锥|棱台|圆台|(?<!摸)球|立体图形|多面体|旋转体|展开图|表面积|体积|容积|几何体",
+     "solid", "转一转立体图形，看展开图、表面积和体积"),
+    ("math", ("math_2", "math_4", "math_5", "math_8", "math_9"), r"轴对称|对称轴|平移|旋转|中心对称|图形的运动|对折|翻折", "transform",
+     "拖对称轴、平移、旋转，看图形怎么动"),
+    ("math", ("math_bx2",), r"异面|空间.*直线|直线与平面|直线和平面|平面与平面|线面|面面|二面角|空间点|位置关系|平行公理|基本事实|斜线|射影|平面的垂线|直线与直线", "space",
+     "在正方体里选两条直线，看位置关系和所成的角"),
     ("math", ("math_9",), r"圆周角|圆心角|垂径|弦|弧|圆内接|切线|切点|相切|相交|相离|直线和圆|点和圆|圆的有关性质|外接圆|内切圆|等圆|半径|直径|圆心", "circle",
      "拖圆上的点，看圆周角、圆心角、弦"),
     ("math", ("math_8",), r"平行四边形|矩形|菱形|正方形|对角线|中点四边形", "quad", "改邻边和角，看特殊平行四边形和对角线"),
@@ -756,7 +823,8 @@ LABELS = {"fraction": "分数", "array": "点阵", "numberline": "数轴", "moti
           "genetics": "遗传图解", "ph": "酸碱度", "solution": "溶液的浓度", "organic": "有机物结构",
           "circle": "圆的性质", "quad": "平行四边形", "vector": "平面向量", "conic": "圆锥曲线",
           "chance": "概率和频率", "stats": "统计图表", "scatter": "散点图和回归",
-          "placevalue": "计数器和数位", "column": "竖式计算", "position": "位置和方向", "angle": "角和平行线"}
+          "placevalue": "计数器和数位", "column": "竖式计算", "position": "位置和方向", "angle": "角和平行线",
+          "views": "观察物体", "solid": "立体图形", "transform": "图形的运动", "space": "空间的线和面"}
 # 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
 EXAMPLES = {
     "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
@@ -805,6 +873,10 @@ EXAMPLES = {
     "column": {"type": "column", "title": "笔算加法", "op": "add", "a": 47, "b": 38},
     "position": {"type": "position", "title": "认识方向", "mode": "direction"},
     "angle": {"type": "angle", "title": "角的度量", "mode": "measure", "angle": 60},
+    "views": {"type": "views", "title": "从三个方向观察", "heights": [[1, 1, 0], [2, 1, 1]]},
+    "solid": {"type": "solid", "title": "长方体", "shape": "cuboid"},
+    "transform": {"type": "transform", "title": "轴对称图形", "mode": "reflect"},
+    "space": {"type": "space", "title": "空间两条直线的位置关系", "mode": "lines", "lines": ["AB", "CC1"]},
 }
 
 
@@ -908,6 +980,12 @@ def suggest(graph, node):
                         example["mode"] = word
                         if word == "scale":
                             example.pop("b", None)
+                        if kind == "transform":
+                            example = {"type": "transform", "title": {"translate": "平移", "rotate": "旋转"}[word], "mode": word}
+                            if "中心对称" in n.get("name", ""):
+                                example.update(angle=180, title="中心对称")
+                        if kind == "space":
+                            example = {"type": "space", "title": "直线和平面的位置关系", "mode": "plane", "line": "AC1", "plane": "ABCD"}
                         if kind == "column":
                             example = {"type": "column", "title": example["title"], "op": word, **({"a": 62, "b": 27} if word == "sub" else {"a": 124, "b": 23})}
                             if "小数" in n.get("name", ""):
@@ -921,6 +999,12 @@ def suggest(graph, node):
                             del example["mode"]
                         if kind == "conic":
                             example = {"type": "conic", "title": {"hyperbola": "双曲线", "parabola": "抛物线"}[word], "mode": word}
+                elif kind == "solid":
+                    name = n.get("name", "")
+                    shape = next((m for w, m in SOLID_WORDS if re.search(w, name)), "cuboid")
+                    example = {"type": "solid", "title": name[:20] or "立体图形", "shape": shape}
+                    if shape in ("cube", "cuboid", "cylinder", "cone") and re.search(r"展开|表面积|侧面", name):
+                        example["unfold"] = True
                 elif kind == "placevalue":
                     name, book = n.get("name", ""), node.split("_")[1][:1]
                     if "小数" in name or book == "5":
@@ -1039,6 +1123,10 @@ ACTIONS = {
     "column": "用下面的滑块一步一步往下算，看每一位怎么算、哪里进位或退位",
     "position": "拖黄点或点地点，看方向、数对或坐标怎么说",
     "angle": "拖角的边（或截线），看度数和角的关系",
+    "views": "点「从上面看」里的格子加一层小正方体，看三个方向看到的形状",
+    "solid": "拖黄点转一转，下面的滑块改尺寸、换成展开图，看表面积和体积",
+    "transform": "拖对称轴（或用下面的滑块平移、旋转），看图形怎么动、哪些不变",
+    "space": "用下面的滑块在正方体里选两条直线（或一条直线和一个平面），看位置关系和所成的角",
 }
 
 

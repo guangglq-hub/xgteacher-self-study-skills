@@ -456,6 +456,21 @@ class Demo(unittest.TestCase):
             with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
                 demo.validate(dict({"node": "math_4a_rjb_cpt1", "title": "试一试"}, **bad_spec))
         demo.validate(dict(node="math_4a_rjb_cpt1", title="小数", type="column", op="sub", a=8.5, b=2.76))
+        # 观察物体、立体图形、图形的运动、空间的线和面
+        for name, kind, field, want in (("从不同方向观察物体", "views", "type", "views"), ("圆柱的侧面展开图", "solid", "unfold", True),
+                                        ("圆锥体积", "solid", "shape", "cone"), ("旋转", "transform", "mode", "rotate"),
+                                        ("二面角", "space", "mode", "plane"), ("异面直线所成的角", "space", "mode", "lines")):
+            g = demo.graph("math")
+            node = next((i for i, n in g.nodes.items() if n["name"] == name and n["kind"] in ("concept", "skill")), None)
+            self.assertIsNotNone(node, name)
+            spec = demo.suggest(g, node)[0]["spec"]
+            self.assertEqual((spec["type"], spec.get(field)), (kind, want), name)
+        for bad_spec in (dict(type="views", heights=[[4]]), dict(type="views", heights=[[1, 2], [1]]), dict(type="solid", shape="torus"),
+                         dict(type="solid", shape="sphere", b=3), dict(type="solid", shape="prism", unfold=True),
+                         dict(type="transform", mode="rotate", angle=20), dict(type="transform", dx=2),
+                         dict(type="space", lines=["AB", "XY"]), dict(type="space", plane="ABCD")):
+            with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
+                demo.validate(dict({"node": "math_4a_rjb_cpt1", "title": "试一试"}, **bad_spec))
         # 过程类现成的逐步标注图、规律类现成的数据图
         for node, kind, title in (("biology_bx1_rjb_cpt212", "steps", "有丝分裂"), ("chemistry_9a_rjb_cpt3", "concept", None)):
             got = [s["spec"] for s in demo.suggest(demo.graph(X.subject_of(node)), node) if s["spec"]]

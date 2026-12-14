@@ -102,6 +102,10 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 | `column` | `op` 为 `add`、`sub` 或 `mul`；`a`、`b`：加减法小于 100000、最多两位小数（减法 a ≥ b），乘法 a 是 1–9999、b 是 1–99 的整数 | 竖式一步一步算（下面的滑块），进位写成红色小 1，退位在被减数上点红点；乘法写出每一次的部分积再相加 |
 | `position` | `mode` 为 `direction`（默认：八个方向，可选 `center`、`places` 8 个地名）、`pair`（数对，`col` 1–8、`row` 1–6）、`bearing`（方向和距离，`angle` 0–90°、`distance` 100–500 m，可选 `center`、`target`）或 `coord`（平面直角坐标系，`x`、`y` −6 到 6） | 点地点说出方向，两地方向相对；拖小旗写出数对；拖地点说出「北偏东 40° 方向 300 m 处」；拖点写出坐标和象限 |
 | `angle` | `mode` 为 `measure`（默认：量角，`angle` 0–360）、`cross`（两条直线相交，`angle` 10–170）或 `parallel`（两条直线被第三条直线所截，`angle` 30–150） | 量角器上拖角的边，说出锐角、直角、钝角、平角、周角；相交时标出对顶角、邻补角；截线时标出同位角、内错角、同旁内角，把 b 转一转看平行的条件 |
+| `views` | `heights`：1–4 排、每排一样多的整数 0–3，第一排是最后面一排，数是这一摞有几个小正方体 | 左边画出小正方体搭的立体，右边画出从正面、左面、上面看到的形状；点「从上面看」的格子加一层 |
+| `solid` | `shape`：`cube`、`cuboid`（默认）、`cylinder`、`cone`、`truncone`（圆台）、`sphere`、`prism`、`pyramid`、`frustum`（棱台）；尺寸 `a`、`b`、`c`（长宽高，圆的是 `a` 半径、`b` 高），棱柱类用 `sides` 3–6 和 `c`；`unfold: true` 一开始就看展开图（正方体、长方体、圆柱、圆锥） | 立体图形能拖着转，看不见的棱画虚线；写出体积、表面积公式和结果；展开图画出长方体的 6 个面、圆柱的长方形和两个圆、圆锥的扇形 |
+| `transform` | `mode` 为 `reflect`（默认：轴对称，`axis` 0–14）、`translate`（平移，`dx` −4–8、`dy` −2–4）或 `rotate`（旋转，`angle` −180–180，每格 15°，正数逆时针）；`shape` 为 `flag`、`arrow`、`triangle`、`L`、`house` | 方格纸上画出原图形和运动后的图形；拖对称轴、平移格数、旋转角度，说出对应点和不变的量；旋转 180° 是中心对称 |
+| `space` | `mode` 为 `lines`（默认：`lines` 两条直线，如 `["AB", "CC1"]`）或 `plane`（`line` 一条直线、`plane` 一个平面，如 `"ABCD"`、`"AA1C1C"`、`"A1BD"`） | 正方体 ABCD-A₁B₁C₁D₁ 里选直线和平面，说出平行、相交、异面（或在平面内、平行、相交、垂直），算出所成的角 |
 | `concept` | 只写 `node`、`title`，卡片由图谱自动填。可选 `with`：最多 4 个同一学科的知识点编号，排在最前面做「对比」 | 知识关系图：中间是这一关，下面是它属于什么、同类、包括什么、组成部分、相关、先学后学（都没有时用同一节的知识点）。点卡片看定义、公式、例子和它与这一关的关系。**每一关都有这张图**：`kg.py node` 没有别的现成画板时就给它 |
 
 `kg.py node` 给的现成画板里，消化、血液循环、尿的形成、有丝分裂、减数分裂、基因表达、制取氧气、过滤、电解水这类过程已经按教材写好了逐步标注图；溶解度、种群增长、酶和温度、光照强度这类规律写好了数据图（内容见 `scripts/demo_presets.py`），可以直接用，也可以按要讲的内容改。
@@ -337,6 +341,30 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 
 ```json
 {"node":"physics_8a_rjb_cpt23","type":"magnet","title":"电磁感应","mode":"induction"}
+```
+
+**五年级数学 · 观察物体**。在左侧问“从正面看和从左面看，为什么看到的不一样？再加一个小正方体，哪个视图会变？”
+
+```json
+{"node":"math_4a_rjb_cpt1","type":"views","title":"从三个方向观察","heights":[[1,1,0],[2,1,1]]}
+```
+
+**六年级数学 · 圆柱的表面积**。在左侧问“侧面展开后的长方形，长是圆柱的什么？”
+
+```json
+{"node":"math_4a_rjb_cpt1","type":"solid","title":"圆柱的展开图","shape":"cylinder","unfold":true}
+```
+
+**八年级数学 · 轴对称**。在左侧问“把对称轴往右挪一格，右边的图形要挪几格？”
+
+```json
+{"node":"math_4a_rjb_cpt1","type":"transform","title":"轴对称","mode":"reflect","shape":"flag"}
+```
+
+**高一数学 · 异面直线**。在左侧问“AB 和 CC₁ 在同一个平面里吗？它们所成的角是多少？”
+
+```json
+{"node":"math_4a_rjb_cpt1","type":"space","title":"异面直线","mode":"lines","lines":["AB","CC1"]}
 ```
 
 **四年级数学 · 亿以内数的读法**。在左侧问“302400000 中间有几个 0？读的时候读几个「零」？”
