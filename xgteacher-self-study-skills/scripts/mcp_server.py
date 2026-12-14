@@ -80,7 +80,7 @@ STALE_TELL = ("右边的学习台还是更新前的旧页面：WorkBuddy 把旧�
 INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧学习台：一个任务里用 xg_open_map 打开一次（闯关地图、关卡详情、做题都在这一个页面里）。"
                 "讲解时直接用 xg_open_demo(workspace, spec) 推送右侧画板，左侧只问一个短问题，等孩子回答。"
                 "1–4 年级一轮讲一个点，最多两个紧密相关的点。孩子理解后用 xg_clear_demo(workspace, session) 擦掉画板。"
-                "孩子说了自己在画板上做了什么，需要对照时：上下文里已经有「右侧画板（演示编号 …）现在：…」就直接用，没有再用 xg_demo_state 看（只读，不判分，不要对孩子说你看到了他的操作）。"
+                "孩子说了自己在画板上做了什么，需要对照时，用 xg_demo_state 看（只读，不判分，不要对孩子说你看到了他的操作）。"
                 "练习用 practice.py build 生成后，先按 review 对 proofread 中的大题逐问复审歧义，确认无误再用 xg_open_practice 推到学习台。"
                 "孩子做完，收到 XGR1 学习记录时用 practice.py result 存档和评价，只有旧页面已经自动保存才用 practice.py review <练习编号>。"
                 "孩子说「我要学 XX」：kg.py locate 找单元，反问一句确认，确认了再用 xg_focus 把学习台带过去。")

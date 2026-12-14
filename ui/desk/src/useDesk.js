@@ -31,7 +31,10 @@ export function useDesk(H, a, onProgress) {
   });
   // 另一条路：用 ui/update-model-context 把画板读数直接放进 AI 下一轮能看到的上下文（不是工具调用，不用家长确认）。
   // 宿主不支持就报错或超时，之后这一页不再试。
-  let ctxOff = !(H && H.setContext), ctxBusy = false, ctxTimer = 0, ctxShown = false;
+  // 现在不用：孩子每次在对话里说话都会带上画板读数，没有必要。接口留着，要用时把 PUSH_CONTEXT 改成 true，
+  // 并恢复 mcp_server.py 说明、learn/explain.md、build/demo.md 里「上下文已有就直接用」那句。
+  const PUSH_CONTEXT = false;
+  let ctxOff = !PUSH_CONTEXT || !(H && H.setContext), ctxBusy = false, ctxTimer = 0, ctxShown = false;
   function pushContext() {
     if (ctxOff) return;
     clearTimeout(ctxTimer);
