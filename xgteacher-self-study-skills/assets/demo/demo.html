@@ -58,7 +58,10 @@
   #plot [data-vertex] { cursor: grab; }
   #plot [data-vertex]:focus { outline: none; }
   #plot [data-vertex]:focus-visible { stroke: var(--teal); stroke-width: 5; }
-  #plot [data-step] { cursor: pointer; }
+  #plot [data-step], #plot [data-key] { cursor: pointer; }
+  /* 鼠标点开关、灯泡不画焦点框；键盘 Tab 过来时才画 */
+  #plot [data-key]:focus:not(:focus-visible) { outline: none; }
+  #plot [data-key]:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
   .note-size::before, .value-size::before { content: attr(data-text); }
   #controls { display: grid; grid-template-columns: minmax(0,1fr); gap: clamp(6px,1.5vh,16px);
     padding: clamp(8px,1.8vh,18px) clamp(12px,3vw,28px); font-size: clamp(16px,2.25vw,18px); }
@@ -205,7 +208,25 @@
       try { window.parent.postMessage({xgDemo: "state", state: snapshot}, "*"); } catch (e) { /* 宿主不在了 */ }
     }, 250);
   }
-  function touched() { moves++; report(); }
+  // moves 数的是「孩子动了几下」：按下到松手算一下（拖滑块、划过好几格、拖顶点都只算一下），
+  // 点一次加减号算一下；键盘连按（含按住不放）半秒内的算同一下。不按图上变了几格来数。
+  let gesture=null, lastKey=0;
+  window.addEventListener("pointerdown",()=>{ gesture={counted:false}; },true);
+  // click 在 pointerup 之后才触发（加减号就是靠 click 改值），所以松手后等这一轮事件走完再结束这一下
+  for (const type of ["pointerup","pointercancel"]) window.addEventListener(type,()=>{
+    const g=gesture;
+    setTimeout(()=>{ if (gesture===g) gesture=null; },0);
+  },true);
+  function touched() {
+    if (gesture) {
+      if (!gesture.counted) { moves++; gesture.counted=true; }
+    } else {
+      const now=Date.now();
+      if (now-lastKey>500) moves++;
+      lastKey=now;
+    }
+    report();
+  }
 
   // ---------- 滑块：整数或固定步长；values 给出时按下标在列表里取值 ----------
   function control(key,name,min,max,initial,format=fmt,step=1) {
@@ -818,10 +839,15 @@
     return p.k===0 ? "k = 0 时不是反比例函数" : "图像在第"+(p.k>0?"一、三":"二、四")+"象限";
   }
   function fn(w,h) {
-    const x0=spec.from ?? -10, x1=spec.to ?? 10, y0=spec.ymin ?? x0, y1=spec.ymax ?? x1, p=P();
-    const left=30, right=w-22, top=22, bottom=h-28;
-    const X=x=>left+(x-x0)*(right-left)/(x1-x0), Y=y=>bottom-(y-y0)*(bottom-top)/(y1-y0);
-    const spanX=x1-x0, unit=spanX<=20?1:spanX<=40?2:5;
+    const p=P(), left=30, right=w-22, top=22, bottom=h-28;
+    // 横纵用同一个比例尺（一格一样长），k = 1 的直线才是 45°。参数给的范围一定显示全，
+    // 多出来的那一边（右栏又宽又矮时是横向）往两边多露一些坐标，不把图压扁。
+    const want=[spec.from ?? -10, spec.to ?? 10, spec.ymin ?? spec.from ?? -10, spec.ymax ?? spec.to ?? 10];
+    const s=Math.min((right-left)/(want[1]-want[0]),(bottom-top)/(want[3]-want[2]));
+    const ex=((right-left)/s-(want[1]-want[0]))/2, ey=((bottom-top)/s-(want[3]-want[2]))/2;
+    const x0=want[0]-ex, x1=want[1]+ex, y0=want[2]-ey, y1=want[3]+ey;
+    const X=x=>left+(x-x0)*s, Y=y=>bottom-(y-y0)*s;
+    const unit=[1,2,5,10,20].find(u=>u*s>=12) || 50;
     for (let x=Math.ceil(x0/unit)*unit;x<=x1;x+=unit) line(X(x),top,X(x),bottom,"#e7e4da",1);
     for (let y=Math.ceil(y0/unit)*unit;y<=y1;y+=unit) line(left,Y(y),right,Y(y),"#e7e4da",1);
     const ax=clamp(0,y0,y1), ay=clamp(0,x0,x1);
@@ -829,10 +855,13 @@
     arrow(X(ay),bottom,X(ay),top-8,ink,1.6);
     label(right+4,Y(ax)-8,"x",15,"end");
     label(X(ay)+10,top,"y",15,"start");
-    label(X(x0),Y(ax)+18,fmt(x0),13);
-    label(X(x1),Y(ax)+18,fmt(x1),13);
-    label(X(ay)-6,Y(y1)+12,fmt(y1),13,"end");
-    label(X(ay)-6,Y(y0),fmt(y0),13,"end");
+    // 刻度数字标在参数给的范围两端（等比例后多露出来的部分只画格子）
+    label(X(want[0]),Y(ax)+18,fmt(want[0]),13);
+    label(X(want[1]),Y(ax)+18,fmt(want[1]),13);
+    label(X(ay)-6,Y(want[3])+12,fmt(want[3]),13,"end");
+    label(X(ay)-6,Y(want[2])+4,fmt(want[2]),13,"end");
+    // 两轴各标一个「1」，孩子能比出横竖一格一样长
+    if (s>=14 && want[1]>=1 && want[3]>=1) { label(X(1),Y(ax)+18,"1",12,"middle",teal); label(X(ay)-6,Y(1)+4,"1",12,"end",teal); }
     if (x0<0 && x1>0 && y0<0 && y1>0) label(X(0)-6,Y(0)+16,"O",13,"end");
     const id="clip"+Math.random().toString(36).slice(2,8);
     const clip=svg("clipPath",{id});
@@ -910,11 +939,156 @@
     };
   }
 
+  // ---------- 杠杆：两边挂钩码，看 钩码数 × 格数 谁大，杠杆往哪边沉 ----------
+  const LEVER = {lw:["left","weight","左边钩码"],la:["left","arm","左边力臂（格）"],rw:["right","weight","右边钩码"],ra:["right","arm","右边力臂（格）"]};
+  const leverVal = k => k in state ? state[k] : spec[LEVER[k][0]][LEVER[k][1]];
+  function lever(w,h) {
+    const lw=leverVal("lw"), la=leverVal("la"), rw=leverVal("rw"), ra=leverVal("ra");
+    const tl=lw*la, tr=rw*ra, cx=w/2, cy=Math.max(54,h*.3), u=Math.min((w-40)/20,34);
+    const tilt=tl===tr ? 0 : (tl>tr ? -1 : 1)*Math.min(12,3+Math.abs(tl-tr)*.6)*Math.PI/180;
+    const at=d=>[cx+d*u*Math.cos(tilt),cy+d*u*Math.sin(tilt)];
+    svg("polygon",{points:cx+","+(cy+4)+" "+(cx-16)+","+(cy+34)+" "+(cx+16)+","+(cy+34),fill:"#d7dedc",stroke:ink,"stroke-width":2});
+    line(cx-36,cy+34,cx+36,cy+34,ink,3);
+    const [x1,y1]=at(-10.4), [x2,y2]=at(10.4);
+    line(x1,y1,x2,y2,ink,9);
+    line(x1,y1,x2,y2,"#e9e5da",5);
+    for (let d=-10;d<=10;d++) if (d) { const [hx,hy]=at(d); dot(hx,hy,2,ink); }
+    dot(cx,cy,5,ink);
+    const hang=(d,n,color)=>{
+      const [hx,hy]=at(d), bw=Math.min(22,u*.9), bh=Math.min(14,(h-hy-40)/Math.max(n,1)-2);
+      line(hx,hy,hx,hy+16,ink,1.5);
+      for (let i=0;i<n;i++) svg("rect",{x:hx-bw/2,y:hy+16+i*(bh+2),width:bw,height:bh,rx:3,fill:color,stroke:ink,"stroke-width":1.4});
+      label(hx,hy-10,Math.abs(d)+" 格",13,"middle",teal);
+    };
+    hang(-la,lw,gold);
+    hang(ra,rw,"#9fd3c7");
+    result(["左边 "+lw+" 个 × "+la+" 格 = "+tl,"右边 "+rw+" 个 × "+ra+" 格 = "+tr],
+           tl===tr ? "两边相等，杠杆平衡" : tl>tr ? "左边大，杠杆左端下沉" : "右边大，杠杆右端下沉");
+    return px=>{
+      const key=px<cx ? "la" : "ra";
+      return key in state ? {[key]:Math.abs(px-cx)/u} : {};
+    };
+  }
+
+  // ---------- 电路：点开关合上或断开，点灯泡拧下或装回，看哪些灯亮 ----------
+  function initCircuit() {
+    const n=spec.bulbs, parallel=spec.layout==="parallel", branch=parallel && spec.branchSwitch===true;
+    const init=()=>({main:spec.closed===true, ...Object.fromEntries(Array.from({length:branch?n:0},(_,i)=>["s"+(i+1),spec.closed===true])), out:new Set()});
+    let sw=init(), focusKey=null;
+    byId("controls").remove();
+    board.setAttribute("role","group");
+    const lit=()=>Array.from({length:n},(_,i)=>{
+      const has=!sw.out.has(i+1);
+      if (!parallel) return sw.main && sw.out.size===0;
+      return sw.main && has && (!branch || sw["s"+(i+1)]);
+    });
+    extra=()=>({closed:Object.fromEntries(Object.entries(sw).filter(([k])=>k!=="out")),removed:[...sw.out].sort(),lit:lit()});
+    function readout() {
+      const on=lit(), names=on.map((_,i)=>"L"+(i+1)+(on[i]?" 亮":" 不亮"));
+      let note;
+      if (!sw.main) note=(parallel?"干路":"")+"开关断开，电路是断路，灯都不亮";
+      else if (!parallel) note=sw.out.size ? "拧下一个灯，整个电路就断了，灯都不亮" : "通路：电流依次流过每一个灯";
+      else if (on.every(Boolean)) note="每条支路都是通路";
+      else if (on.some(Boolean)) note="断开的那条支路不影响其他支路";
+      else note="所有支路都断开了";
+      result(names.join("　"),note);
+    }
+    function sw_(x,y,key,horizontal) {
+      const closed=sw[key], len=34;
+      const g=svg("g",{"data-key":key,role:"button",tabindex:0,"aria-pressed":closed,
+        "aria-label":(key==="main"?(parallel?"干路开关":"开关"):"L"+key.slice(1)+" 支路的开关")+(closed?"，合上的":"，断开的")});
+      svg("rect",{x:x-26,y:y-26,width:52,height:52,fill:paper,stroke:"none"},null,g);
+      const [ax,ay,bx,by]=horizontal?[x-len/2,y,x+len/2,y]:[x,y+len/2,x,y-len/2];
+      const tip=closed?[bx,by]:horizontal?[bx-6,by-18]:[bx+18,by+6];
+      svg("line",{x1:ax,y1:ay,x2:tip[0],y2:tip[1],stroke:ink,"stroke-width":3,"stroke-linecap":"round"},null,g);
+      svg("circle",{cx:ax,cy:ay,r:4,fill:ink},null,g);
+      svg("circle",{cx:bx,cy:by,r:4,fill:paper,stroke:ink,"stroke-width":2},null,g);
+      svg("text",{x:horizontal?x:x-24,y:horizontal?y-22:y+5,"font-size":13,"text-anchor":horizontal?"middle":"end",fill:teal,"font-weight":600},
+        key==="main"?"S":"S"+key.slice(1),g);
+      return g;
+    }
+    function bulb(x,y,i,on,glow) {
+      const key="b"+i, out=sw.out.has(i);
+      const g=svg("g",{"data-key":key,role:"button",tabindex:0,"aria-pressed":!out,
+        "aria-label":"灯泡 L"+i+(out?"，已经拧下来了":on?"，亮着":"，不亮")});
+      svg("rect",{x:x-22,y:y-22,width:44,height:44,fill:paper,stroke:"none"},null,g);
+      if (out) {
+        svg("circle",{cx:x,cy:y,r:14,fill:"none",stroke:faint,"stroke-width":2,"stroke-dasharray":"4 4"},null,g);
+        svg("text",{x,y:y+36,"font-size":12,"text-anchor":"middle",fill:red,"font-weight":600},"拧下了",g);
+      } else {
+        if (on) svg("circle",{cx:x,cy:y,r:24,fill:gold,"fill-opacity":.25+.45*glow,stroke:"none"},null,g);
+        svg("circle",{cx:x,cy:y,r:14,fill:on?gold:paper,stroke:ink,"stroke-width":2.2},null,g);
+        const d=9.9;
+        svg("line",{x1:x-d,y1:y-d,x2:x+d,y2:y+d,stroke:ink,"stroke-width":2},null,g);
+        svg("line",{x1:x-d,y1:y+d,x2:x+d,y2:y-d,stroke:ink,"stroke-width":2},null,g);
+      }
+      const flip=x+40>board.clientWidth;   // 贴着右边时标签放左边，别被切掉
+      svg("text",{x:flip?x-20:x+20,y:y-16,"font-size":14,"text-anchor":flip?"end":"start",fill:ink,"font-weight":700},"L"+i,g);
+    }
+    function battery(x,y,active) {
+      svg("rect",{x:x-16,y:y-12,width:32,height:24,fill:paper,stroke:"none"});
+      line(x-14,y-5,x+14,y-5,active?teal:ink,2.5);
+      line(x-8,y+5,x+8,y+5,active?teal:ink,5);
+      label(x-22,y+5,"电源",13,"end",ink);
+    }
+    function wire(points,active) {
+      svg("polyline",{points:points.map(p=>p.join(",")).join(" "),fill:"none",stroke:active?teal:ink,"stroke-width":active?3.5:2});
+    }
+    function layout() {
+      const w=board.clientWidth,h=board.clientHeight;
+      if (!w || !h) return;
+      plot.replaceChildren();
+      const L=Math.max(70,w*.12), R=w-Math.max(48,w*.08), T=Math.max(40,h*.18), B=h-Math.max(46,h*.16), on=lit(), any=on.some(Boolean);
+      if (!parallel) {
+        wire([[L,T],[R,T],[R,B],[L,B],[L,T]],any);
+        battery(L,(T+B)/2,any);
+        sw_(L+(R-L)*.3,T,"main",true);
+        for (let i=1;i<=n;i++) bulb(L+(R-L)*i/(n+1),B,i,on[i-1],1/n);
+      } else {
+        // 支路从 40% 处起均匀排到最右边，干路开关放在电源和第一条支路之间
+        const xs=Array.from({length:n},(_,i)=>n===1 ? R : L+(R-L)*(.4+.6*i/(n-1)));
+        const after=k=>on.slice(k).some(Boolean);
+        wire([[L,(T+B)/2],[L,T]],any); wire([[L,(T+B)/2],[L,B]],any);
+        let prev=L;
+        xs.forEach((x,k)=>{ wire([[prev,T],[x,T]],after(k)); wire([[prev,B],[x,B]],after(k)); prev=x; });
+        xs.forEach((x,k)=>wire([[x,T],[x,B]],on[k]));
+        battery(L,(T+B)/2,any);
+        sw_(L+(xs[0]-L)*.45,T,"main",true);
+        xs.forEach((x,k)=>{
+          if (branch) sw_(x,T+(B-T)*.3,"s"+(k+1),false);
+          bulb(x,branch?T+(B-T)*.68:(T+B)/2,k+1,on[k],1);
+        });
+      }
+      readout();
+      if (focusKey) plot.querySelector('[data-key="'+focusKey+'"]')?.focus({preventScroll:true});
+    }
+    function toggle(key) {
+      if (!key) return;
+      focusKey=key;
+      if (key[0]==="b") { const i=+key.slice(1); sw.out.has(i) ? sw.out.delete(i) : sw.out.add(i); }
+      else sw[key]=!sw[key];
+      layout();
+      touched();
+    }
+    board.onclick=e=>toggle(e.target.closest && e.target.closest("[data-key]")?.dataset.key);
+    board.onkeydown=e=>{
+      if (e.key!==" " && e.key!=="Enter") return;
+      const key=e.target.closest && e.target.closest("[data-key]")?.dataset.key;
+      if (!key) return;
+      e.preventDefault();
+      if (!e.repeat) toggle(key);
+    };
+    board.onfocusout=()=>{ setTimeout(()=>{ if (!board.contains(document.activeElement)) focusKey=null; }); };
+    finishInit(()=>{ sw=init(); focusKey=null; moves=0; layout(); });
+    observeBoard(layout);
+  }
+
   if (spec.type==="fraction") { initFraction(); return; }
   if (spec.type==="triangle") { initTriangle(); return; }
+  if (spec.type==="circuit") { initCircuit(); return; }
 
   // 其余演示通过图形或滑块改变一个或多个参数。
-  const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,counters,bars,function:fn,steps}[spec.type];
+  const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,counters,bars,function:fn,steps,lever}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -960,6 +1134,11 @@
       if ("trace" in spec) control("x","x 的值",spec.from ?? -10,spec.to ?? 10,spec.trace);
       break;
     case "steps": control("step","第几步",1,spec.items.length,spec.index||1,k=>k+" / "+spec.items.length); break;
+    case "lever":
+      for (const [k,[side,field,name]] of Object.entries(LEVER)) {
+        if (!(spec.fixed||[]).includes(side+field[0].toUpperCase()+field.slice(1))) control(k,name,1,10,spec[side][field]);
+      }
+      break;
   }
   if (!sliders.length) byId("controls").remove();
   let pick;

@@ -25,7 +25,10 @@ FIELDS = {
     "function": {"form", "params", "fixed", "trace", "from", "to", "ymin", "ymax"},
     "triangle": {"points", "show"},
     "steps": {"items", "layout", "index"},
+    "lever": {"left", "right", "fixed"},
+    "circuit": {"layout", "bulbs", "branchSwitch", "closed"},
 }
+LEVER_FIXED = ("leftWeight", "leftArm", "rightWeight", "rightArm")
 COMMON = {"node", "type", "title", "question", "hide"}
 # 函数图像每种形式的参数：范围和步长与画板上的滑块一致
 FN_PARAMS = {
@@ -211,6 +214,25 @@ def validate(spec):
         option("layout", ("line", "cycle"))
         if "index" in spec:
             integer("index", 1, len(items))
+    elif kind == "lever":
+        for side in ("left", "right"):
+            arm = spec.get(side)
+            if not isinstance(arm, dict) or set(arm) != {"weight", "arm"}:
+                raise ValueError(f"{side} 写 {{\"weight\": 几个钩码, \"arm\": 挂在第几格}}")
+            integer("weight", 1, 10, arm)
+            integer("arm", 1, 10, arm)
+        fixed = spec.get("fixed", [])
+        if (not isinstance(fixed, list) or not set(fixed) <= set(LEVER_FIXED) or len(set(fixed)) != len(fixed)
+                or len(fixed) == len(LEVER_FIXED)):
+            raise ValueError("fixed 从 " + "、".join(LEVER_FIXED) + " 里选，至少留一个能动的")
+    elif kind == "circuit":
+        option("layout", ("series", "parallel"))
+        integer("bulbs", 1, 3)
+        for key in ("branchSwitch", "closed"):
+            if key in spec and type(spec[key]) is not bool:
+                raise ValueError(f"{key} 写 true 或 false")
+        if spec.get("branchSwitch") and spec.get("layout") != "parallel":
+            raise ValueError("branchSwitch（每条支路一个开关）只用在并联 parallel")
     else:
         text(spec, "xLabel", 12)
         text(spec, "yLabel", 12)
@@ -265,6 +287,8 @@ ACTIONS = {
     "triangle": "拖三角形的顶点",
     "steps": "点下一块或拖滑块，一步一步往下看",
     "counters": "拖滑块，看圆片怎么变",
+    "lever": "拖钩码挂的位置，或用滑块改钩码个数",
+    "circuit": "点开关合上或断开，点灯泡把它拧下来或装回去",
 }
 
 

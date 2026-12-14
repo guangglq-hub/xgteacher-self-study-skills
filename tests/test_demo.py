@@ -224,6 +224,15 @@ class Demo(unittest.TestCase):
             dict(type="steps", items=[dict(label="只有一步")]),
             dict(type="steps", items=[dict(label="甲"), dict(label="乙")], layout="tree"),
             dict(type="steps", items=[dict(label="甲"), dict(label="乙")], index=3),
+            dict(type="lever", left={"weight": 3, "arm": 4}, right={"weight": 2}),
+            dict(type="lever", left={"weight": 11, "arm": 4}, right={"weight": 2, "arm": 3}),
+            dict(type="lever", left={"weight": 3, "arm": 4}, right={"weight": 2, "arm": 3},
+                 fixed=["leftWeight", "leftArm", "rightWeight", "rightArm"]),
+            dict(type="lever", left={"weight": 3, "arm": 4}, right={"weight": 2, "arm": 3}, fixed=["leftForce"]),
+            dict(type="circuit", layout="series", bulbs=4),
+            dict(type="circuit", layout="mixed", bulbs=2),
+            dict(type="circuit", layout="series", bulbs=2, branchSwitch=True),
+            dict(type="circuit", layout="parallel", bulbs=2, closed="yes"),
         ]
         for invalid in bad:
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
@@ -235,6 +244,8 @@ class Demo(unittest.TestCase):
         self.assertIn("拖分针", demo.interaction_prompt(hidden))
         self.assertIn("两个图都能涂", demo.interaction_prompt(dict(self.spec, compare={"parts": 8, "shade": 0})))
         self.assertIn('"hide": true', demo.render(hidden))
+        self.assertIn("拧下来", demo.interaction_prompt(dict(common, type="circuit", layout="series", bulbs=2)))
+        self.assertIn("钩码", demo.interaction_prompt(dict(common, type="lever")))
 
     def test_teacher_can_read_board_state_without_grading(self):
         self.run_cli("learner.py", "init", "--nickname", "小禾", "--birth", "2018-03", "--grade", "3",

@@ -17,6 +17,7 @@
 ## 怎么操作
 
 - **分数图直接涂。** 点纸带或圆饼上的任意一份涂色，再点同一份擦掉。可以选不相邻的几份。按住空白的一份划过，沿途涂色。按住已涂的一份划过，沿途擦除。按 Tab 聚焦分数图，用方向键移动，空格或回车切换当前一份。图上没有黄点拖柄，底下没有滑块和加减号。给了 `compare` 时并排两个图，两个都能涂。
+- **电路点开关和灯泡。** 点开关合上或断开，点灯泡拧下来或装回去。键盘用 Tab 选中，空格或回车切换。
 - **三角形拖顶点。** 按住黄色顶点拖到别的格点上，或 Tab 选中顶点后用方向键移动一格。
 - **其他图**可拖动滑块或图上的控制点（钟面拖分针，函数图拖曲线上的黄点，逐步图点下一块），用加减号或方向键微调。所有图都能点右上角「重置」恢复初始状态。
 
@@ -27,7 +28,7 @@
 
 ## 看画板现在的样子
 
-孩子在对话里说了自己在图上做了什么，需要对照时调用 `xg_demo_state {workspace, session}`。它只读，返回读数文字（读数盖着时也有）、每个滑块的值、分数图涂了哪几份、三角形顶点坐标、孩子动过几次、读数有没有点开。
+孩子在对话里说了自己在图上做了什么，需要对照时调用 `xg_demo_state {workspace, session}`。它只读，返回读数文字（读数盖着时也有）、每个滑块的值、分数图涂了哪几份、三角形顶点坐标、孩子动了几下（按下到松手算一下，点一次加减号算一下，不按图上变了几格算）、读数有没有点开。
 
 - 用来发现「嘴上说的和手上做的不一样」，比如孩子说「涂了一半」，其实涂了 3/8。发现了就请他再看一眼图，不要直接纠正。
 - 不判分，不写学习记录，不作为掌握的证据。**不要对孩子说你看到了他的操作。**
@@ -60,8 +61,10 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 | `groups` | `mode` 为 `multiply`（默认）、`add` 或 `divide`。乘法和连加给 `groups`、`each`（各 1–10）；平均分给 `total`（1–60）和 `groups`（1–10），分不完的显示在「剩下」 | 几组几个、连加和乘法的关系、平均分和有余数的除法 |
 | `counters` | `count` 为 1–20。`mode` 为 `take`（默认，划掉几个）或 `add`（再来几个），可选初始 `n` | 20 以内加减，按十个一排、五个一组摆，看凑十和破十 |
 | `bars` | `rows` 为 2–4 条线段，每条 `label`（1–6 字）、`value`（1–1000），能拖的写 `move: true`，平均分几段写 `parts`（2–12）。可选 `unit`（1–4 字）、`step`、`max`（横轴最长，数值超过 500 时必填） | 比多少、和差、倍数。前两条之间多出的部分会标出来 |
-| `function` | `form` 为 `linear`（params 写 k、b）、`quadratic`（a、b、c）或 `inverse`（k）。可选 `fixed` 列出不给滑块的参数，`trace` 给 x 的初始值时多一个 x 滑块和曲线上的点，`from`/`to`、`ymin`/`ymax` 定坐标范围（默认 −10 到 10） | 改一个参数看图像怎么变；拖 x 看对应的 y。k 每格 0.5（一次函数）或 1（反比例），a 每格 0.5，b、c 每格 1 |
+| `function` | `form` 为 `linear`（params 写 k、b）、`quadratic`（a、b、c）或 `inverse`（k）。可选 `fixed` 列出不给滑块的参数，`trace` 给 x 的初始值时多一个 x 滑块和曲线上的点，`from`/`to`、`ymin`/`ymax` 定坐标范围（默认 −10 到 10） | 改一个参数看图像怎么变；拖 x 看对应的 y。k 每格 0.5（一次函数）或 1（反比例），a 每格 0.5，b、c 每格 1。横纵一格一样长（k = 1 就是 45°），给的范围一定显示全，右栏又宽又矮时横向会多露出一些坐标 |
 | `triangle` | `points` 三个顶点 `[[x,y],…]`，x 为 0–12、y 为 0–8 的整数，不能在一条直线上。`show` 从 `angles`（默认）、`sides`、`area` 里选 | 拖顶点，看内角和总是 180°、边长和面积怎么变 |
+| `lever` | `left`、`right` 各写 `{"weight": 钩码个数, "arm": 挂在第几格}`，都是 1–10。可选 `fixed` 从 `leftWeight`、`leftArm`、`rightWeight`、`rightArm` 里选不给滑块的，至少留一个能动 | 杠杆平衡条件：两边「钩码数 × 格数」相等就平衡，不等就往大的一边沉。拖钩码改挂的位置，滑块改钩码个数 |
+| `circuit` | `layout` 为 `series`（串联，默认）或 `parallel`（并联），`bulbs` 为 1–3 个灯。并联可加 `branchSwitch: true`，每条支路一个开关。`closed: true` 时开关一开始是合上的 | 点开关合上或断开，点灯泡拧下或装回，有电流的导线变绿。串联拧下一个灯全灭，并联只灭那一条支路 |
 | `steps` | `items` 为 2–8 步，每步 `label`（1–10 字）、可选 `note`（1–60 字）。`layout` 为 `line`（默认）或 `cycle`，可选起始 `index` | 过程、循环、结构一步亮一块：消化、血液循环、水循环、实验步骤、反应过程。没亮到的块只显示「?」 |
 
 所有图都可以加 `hide`（见上面「先猜后看」）。长方形另有 `keep`，分数图另有 `compare`（第二个分数 `{"parts":8,"shade":4}`，并排比大小）。
@@ -197,6 +200,24 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 
 ```json
 {"node":"biology_7a_rjb_cpt129","type":"steps","title":"绿色植物和水循环","layout":"cycle","items":[{"label":"根吸水","note":"根从土壤里吸收水分。"},{"label":"茎运输","note":"水沿着导管向上运到叶。"},{"label":"叶蒸腾","note":"水从气孔散失到大气中。"},{"label":"降雨","note":"水蒸气凝结，降水回到土壤。"}]}
+```
+
+**八年级 · 杠杆平衡条件**。左边不动，只动右边。在左侧问“右边挂 2 个钩码，要挂在第几格才平衡？”
+
+```json
+{"node":"physics_8b_rjb_cpt84","type":"lever","title":"让杠杆平衡","left":{"weight":3,"arm":4},"right":{"weight":2,"arm":3},"fixed":["leftWeight","leftArm","rightWeight"]}
+```
+
+**九年级 · 串联电路**。在左侧问“把 L1 拧下来，L2 还会亮吗？先猜一猜。”
+
+```json
+{"node":"physics_9_rjb_cpt47","type":"circuit","title":"两个灯串起来","layout":"series","bulbs":2,"closed":true}
+```
+
+**九年级 · 并联电路**。在左侧问“只断开 S1，哪个灯会灭？干路开关 S 断开呢？”
+
+```json
+{"node":"physics_9_rjb_cpt48","type":"circuit","title":"两个灯并起来","layout":"parallel","bulbs":2,"branchSwitch":true,"closed":true}
 ```
 
 不适合量化的结构和过程用 `steps` 一步亮一块，别为了滑动编数值。演示只能用内置类型，JSON 中不写脚本、HTML、SVG 或外链。

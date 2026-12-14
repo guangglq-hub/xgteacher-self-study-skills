@@ -107,7 +107,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": DEMO_SESSION, "demoAt": DEMO_AT},
                      "required": ["workspace", "session"]}},
     {"name": "xg_demo_state", "title": "看画板现在的样子",
-     "description": "只读。返回学习台上这张画板此刻的状态：读数文字、涂了哪几份、滑块和顶点的位置、孩子动过几次、读数是否已点开。"
+     "description": "只读。返回学习台上这张画板此刻的状态：读数文字、涂了哪几份、滑块和顶点的位置、孩子动了几下（按下到松手算一下）、读数是否已点开。"
                     "用来对照孩子在对话里说的和他在图上做的是否一致，不判分、不改任何记录。不要对孩子说你看到了他的操作。"
                     "离线网页没有这项功能。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": DEMO_SESSION}, "required": ["workspace", "session"]}},
@@ -408,7 +408,7 @@ def demo_state(args):
         return text_result("学习台还没把这张画板的状态带回来（可能还没打开，或页面是旧版本）。按孩子在对话里说的继续。", out)
     age = round(time.time() - board.get("sentAt", board.get("seenAt", start)), 1)
     out.update(onBoard=True, state=state, ageSeconds=age, fresh=board.get("sentAt", 0) >= start - 1)
-    text = f"画板现在：{state.get('text') or '（没有读数）'}。孩子动过 {state.get('moves', 0)} 次"
+    text = f"画板现在：{state.get('text') or '（没有读数）'}。孩子动了 {state.get('moves', 0)} 下"
     if state.get("revealed") is False:
         text += "，读数还盖着（孩子还没点「看结果」）"
     text += "。" if out["fresh"] else f"。这是 {age} 秒前的样子，学习台这几秒没有回话，可能不是最新的。"
