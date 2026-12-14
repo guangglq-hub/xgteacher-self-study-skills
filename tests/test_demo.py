@@ -440,6 +440,22 @@ class Demo(unittest.TestCase):
                          dict(type="scatter", r=1.5), dict(type="scatter", r=0.75)):
             with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
                 demo.validate(dict({"node": "math_9a_rjb_cpt1", "title": "试一试"}, **bad_spec))
+        # 计数器、竖式、位置和方向、角
+        for name, kind, field, want in (("数级", "placevalue", "places", 9), ("两位数减法的竖式计算", "column", "op", "sub"),
+                                        ("数对", "position", "mode", "pair"), ("对顶角", "angle", "mode", "cross"),
+                                        ("同位角", "angle", "mode", "parallel"), ("八个方向", "position", "mode", "direction")):
+            g = demo.graph("math")
+            node = next((i for i, n in g.nodes.items() if n["name"] == name and n["kind"] in ("concept", "skill")), None)
+            self.assertIsNotNone(node, name)
+            spec = next(x["spec"] for x in demo.suggest(g, node) if x["type"] == kind)
+            self.assertEqual(spec.get(field, "direction" if field == "mode" else None), want, name)
+        for bad_spec in (dict(type="placevalue", places=2, number=123), dict(type="placevalue", number=1.5),
+                         dict(type="column", a=12), dict(type="column", op="sub", a=5, b=8), dict(type="column", op="mul", a=12, b=123),
+                         dict(type="column", a=1.234, b=1), dict(type="position", mode="pair", x=3), dict(type="position", mode="bearing", angle=42),
+                         dict(type="position", places=["北"]), dict(type="angle", mode="cross", angle=5), dict(type="angle", angle=400)):
+            with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
+                demo.validate(dict({"node": "math_4a_rjb_cpt1", "title": "试一试"}, **bad_spec))
+        demo.validate(dict(node="math_4a_rjb_cpt1", title="小数", type="column", op="sub", a=8.5, b=2.76))
         # 过程类现成的逐步标注图、规律类现成的数据图
         for node, kind, title in (("biology_bx1_rjb_cpt212", "steps", "有丝分裂"), ("chemistry_9a_rjb_cpt3", "concept", None)):
             got = [s["spec"] for s in demo.suggest(demo.graph(X.subject_of(node)), node) if s["spec"]]

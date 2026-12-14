@@ -65,6 +65,10 @@ FIELDS = {
     "chance": {"mode", "trials", "red", "white", "sum"},
     "stats": {"labels", "values", "chart"},
     "scatter": {"r", "residual"},
+    "placevalue": {"number", "places", "decimals"},
+    "column": {"op", "a", "b"},
+    "position": {"mode", "center", "target", "places", "angle", "distance", "col", "row", "x", "y"},
+    "angle": {"mode", "angle"},
 }
 # 知识点名字里的关键词 → 画板用哪个模式（先对上的先用）
 MODE_WORDS = {
@@ -74,6 +78,9 @@ MODE_WORDS = {
     "conic": [("双曲线|渐近线", "hyperbola"), ("抛物线|准线", "parabola")],
     "chance": [("样本点|样本空间|古典|基本事件|互斥|对立|并事件|交事件|包含", "two"), ("骰子", "dice"), ("摸|球|袋|可能性", "bag")],
     "stats": [("扇形", "pie"), ("正字|划记|统计表|记录|收集|整理", "table")],
+    "position": [("数对|列|行", "pair"), ("方向与距离|北偏|南偏|路线|距离|比例尺", "bearing"), ("坐标|象限", "coord")],
+    "angle": [("对顶角|邻补角|相交|垂直|垂线|垂足|垂线段", "cross"), ("平行|同位角|内错角|同旁内角|截线|三线八角", "parallel")],
+    "column": [("减|退位", "sub"), ("乘", "mul")],
 }
 TRAITS = {"height": "D", "color": "Y", "shape": "R", "eyelid": "A"}
 MOLECULES = {"alkane": ("methane", "ethane", "propane", "butane", "isobutane", "pentane", "isopentane", "neopentane"),
@@ -521,6 +528,53 @@ def validate(spec):
                 raise ValueError("r 写 −1 到 1，每格 0.1")
         if "residual" in spec and type(spec["residual"]) is not bool:
             raise ValueError("residual 写 true 或 false")
+    elif kind == "placevalue":
+        places, decimals = spec.get("places", 4), spec.get("decimals", 0)
+        integer("places", 1, 9) if "places" in spec else None
+        integer("decimals", 0, 2) if "decimals" in spec else None
+        n = spec.get("number", 0)
+        if type(n) not in (int, float) or n < 0 or n >= 10 ** places or abs(round(n * 10 ** decimals) - n * 10 ** decimals) > 1e-6:
+            raise ValueError(f"number 要能用 {places} 位整数、{decimals} 位小数拨出来")
+    elif kind == "column":
+        option("op", ("add", "sub", "mul"))
+        op, a, b = spec.get("op", "add"), spec.get("a"), spec.get("b")
+        for v in (a, b):
+            if type(v) not in (int, float) or v < 0:
+                raise ValueError("a、b 写成正数")
+        if op == "mul":
+            if type(a) is not int or type(b) is not int or not 1 <= a <= 9999 or not 1 <= b <= 99:
+                raise ValueError("乘法竖式：a 是 1–9999 的整数，b 是 1–99 的整数")
+        else:
+            if max(a, b) >= 100000 or any(abs(round(v * 100) - v * 100) > 1e-6 for v in (a, b)):
+                raise ValueError("加减法竖式：a、b 小于 100000，最多两位小数")
+            if op == "sub" and a < b:
+                raise ValueError("减法竖式：a 不能比 b 小")
+    elif kind == "position":
+        option("mode", ("direction", "pair", "bearing", "coord"))
+        mode = spec.get("mode", "direction")
+        for key in ("center", "target"):
+            if key in spec and (not isinstance(spec[key], str) or not 1 <= len(spec[key]) <= 5):
+                raise ValueError(f"{key} 写 1 到 5 个字的地名")
+        if "places" in spec and (mode != "direction" or not isinstance(spec["places"], list) or len(spec["places"]) != 8
+                                 or any(not isinstance(x, str) or not 1 <= len(x) <= 4 for x in spec["places"])):
+            raise ValueError("places 只用在 mode: direction，按北、东北、东……西北写 8 个地名，每个最多 4 个字")
+        allowed = {"pair": {"col": (1, 8), "row": (1, 6)}, "coord": {"x": (-6, 6), "y": (-6, 6)},
+                   "bearing": {"angle": (0, 90), "distance": (100, 500)}}.get(mode, {})
+        for key in ("angle", "distance", "col", "row", "x", "y"):
+            if key in spec:
+                if key not in allowed:
+                    raise ValueError(f"{key} 不用在 mode: {mode}")
+                integer(key, *allowed[key])
+        if spec.get("angle", 0) % 5 or spec.get("distance", 100) % 50:
+            raise ValueError("angle 每格 5°，distance 每格 50 m")
+    elif kind == "angle":
+        option("mode", ("measure", "cross", "parallel"))
+        if "angle" in spec:
+            mode = spec.get("mode", "measure")
+            low, high = {"measure": (0, 360), "cross": (10, 170), "parallel": (30, 150)}[mode]
+            integer("angle", low, high)
+            if mode != "measure" and spec["angle"] % 5:
+                raise ValueError("angle 每格 5°")
     elif kind == "energy":
         if type(spec.get("height", 2)) is not int or spec.get("height", 2) not in (1, 2, 3):
             raise ValueError("height（释放高度，米）写 1、2 或 3")
@@ -670,6 +724,12 @@ SUGGEST = [
      "chance", "做很多次试验，看频率怎么靠近概率"),
     ("math", (), r"相关|散点图|回归|残差|最小二乘|决定系数|成对数据", "scatter", "改相关程度，看散点图和回归直线"),
     ("math", (), r"统计表|统计图|条形图|扇形图|数据收集|收集数据|整理数据|调查|划记|正字|频数|复式统计|数据的", "stats", "改数量，换条形图、扇形图、统计表"),
+    ("math", ("math_1", "math_2", "math_3", "math_4", "math_5"), r"计数单位|数位|数级|读法|写法|读数|写数|多位数|以内的数|万以内|亿以内|认识.*数|四舍五入|近似数|满十进一|十进制|数的组成|个位|十位|百位|千位|万位|小数的意义|小数的读|小数的写|计数器|数一数|数数|数字",
+     "placevalue", "拨珠子，看数的组成和读写"),
+    ("math", ("math_2", "math_3", "math_4", "math_5"), r"竖式|笔算|进位|退位|验算|数位对齐|从个位算起", "column", "一步一步算竖式，看进位和退位"),
+    ("math", ("math_1", "math_2", "math_3", "math_5", "math_6", "math_7"), r"位置|方向|东南西北|东北|西北|东南|西南|指南针|上北下南|数对|第几列|第几行|列和行|路线|平面直角坐标系|象限|坐标|参照物",
+     "position", "看方向、数对或坐标怎么描述位置"),
+    ("math", ("math_2", "math_4", "math_7"), r"(?<!三)角(?!形)|直线|射线|线段|量角器|垂直|平行|相交|垂线|截线|余角|补角", "angle", "拖角的边，看度数和角的关系"),
     ("math", (), r"函数", "function", "改一个参数看图像怎么变"),
     ("math", (), r"分数|分母|分子|几分之", "fraction", "在纸带或圆饼上涂一涂"),
     ("math", (), r"数轴|相反数|绝对值|负数|有理数", "numberline", "在数轴上走一走"),
@@ -695,7 +755,8 @@ LABELS = {"fraction": "分数", "array": "点阵", "numberline": "数轴", "moti
           "wave": "波和振动", "magnet": "磁场", "field": "电场",
           "genetics": "遗传图解", "ph": "酸碱度", "solution": "溶液的浓度", "organic": "有机物结构",
           "circle": "圆的性质", "quad": "平行四边形", "vector": "平面向量", "conic": "圆锥曲线",
-          "chance": "概率和频率", "stats": "统计图表", "scatter": "散点图和回归"}
+          "chance": "概率和频率", "stats": "统计图表", "scatter": "散点图和回归",
+          "placevalue": "计数器和数位", "column": "竖式计算", "position": "位置和方向", "angle": "角和平行线"}
 # 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
 EXAMPLES = {
     "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
@@ -740,6 +801,10 @@ EXAMPLES = {
     "chance": {"type": "chance", "title": "抛硬币的频率", "mode": "coin", "trials": 100},
     "stats": {"type": "stats", "title": "最喜欢的水果", "chart": "bar"},
     "scatter": {"type": "scatter", "title": "成对数据的相关性", "r": 0.8},
+    "placevalue": {"type": "placevalue", "title": "数的组成", "places": 4, "number": 2305},
+    "column": {"type": "column", "title": "笔算加法", "op": "add", "a": 47, "b": 38},
+    "position": {"type": "position", "title": "认识方向", "mode": "direction"},
+    "angle": {"type": "angle", "title": "角的度量", "mode": "measure", "angle": 60},
 }
 
 
@@ -843,6 +908,12 @@ def suggest(graph, node):
                         example["mode"] = word
                         if word == "scale":
                             example.pop("b", None)
+                        if kind == "column":
+                            example = {"type": "column", "title": example["title"], "op": word, **({"a": 62, "b": 27} if word == "sub" else {"a": 124, "b": 23})}
+                            if "小数" in n.get("name", ""):
+                                example.update({"sub": {"a": 8.5, "b": 2.76}, "mul": {"a": 236, "b": 15}}[word])
+                        if kind == "position" and word in ("pair", "coord"):
+                            example["title"] = "用数对表示位置" if word == "pair" else "平面直角坐标系"
                         if kind == "chance" and word == "two":
                             example.pop("trials", None)
                         if kind == "stats":
@@ -850,6 +921,20 @@ def suggest(graph, node):
                             del example["mode"]
                         if kind == "conic":
                             example = {"type": "conic", "title": {"hyperbola": "双曲线", "parabola": "抛物线"}[word], "mode": word}
+                elif kind == "placevalue":
+                    name, book = n.get("name", ""), node.split("_")[1][:1]
+                    if "小数" in name or book == "5":
+                        example.update(places=2, decimals=2, number=3.25, title="小数的组成")
+                    elif re.search(r"亿|多位数|数级|分级", name) or book == "4":
+                        example.update(places=9, number=302400000, title="多位数的读写")
+                    elif re.search(r"万", name) or book in "23":
+                        example.update(places=5, number=40506 if book != "2" else 3050, title="万以内的数")
+                        if book == "2":
+                            example["places"] = 4
+                    elif book == "1":
+                        example.update(places=2, number=36, title="100 以内的数")
+                elif kind == "column" and "小数" in n.get("name", ""):
+                    example.update(a=3.45, b=1.8)
                 elif kind == "organic":
                     example["molecule"] = next((m for w, m in MOLECULE_WORDS if re.search(w, n.get("name", ""))), "methane")
                     example["title"] = n.get("name", "")[:20] or example["title"]
@@ -950,6 +1035,10 @@ ACTIONS = {
     "chance": "用下面的滑块加试验次数、换一组试验，看频率怎么靠近概率；两个骰子时点格子选点数之和",
     "stats": "拖直条的顶端改数量，下面的滑块换条形图、扇形图、统计表",
     "scatter": "用下面的滑块改相关程度、显示残差、换一组数据，看相关系数和回归直线",
+    "placevalue": "拖每一档上面的黄点拨珠子，看这个数怎么写、怎么读",
+    "column": "用下面的滑块一步一步往下算，看每一位怎么算、哪里进位或退位",
+    "position": "拖黄点或点地点，看方向、数对或坐标怎么说",
+    "angle": "拖角的边（或截线），看度数和角的关系",
 }
 
 

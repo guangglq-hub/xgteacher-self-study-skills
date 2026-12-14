@@ -2388,6 +2388,240 @@
     return null;
   }
 
+  // ---------- 读数：整数按数级读，小数部分一位一位读 ----------
+  const CND="零一二三四五六七八九";
+  function readGroup(n) {   // 0–9999
+    const d=[Math.floor(n/1000),Math.floor(n/100)%10,Math.floor(n/10)%10,n%10], u=["千","百","十",""];
+    let s="", zero=false;
+    d.forEach((x,i)=>{ if (!x) { if (s) zero=true; return; } if (zero) { s+="零"; zero=false; } s+=CND[x]+u[i]; });
+    return s;
+  }
+  function readCN(num,dec=0) {
+    const neg=num<0; num=Math.abs(num);
+    const ip=Math.floor(num+1e-9), fp=dec?Math.round((num-ip)*10**dec):0;
+    let s="";
+    if (!ip) s="零";
+    else {
+      const g=[Math.floor(ip/1e8),Math.floor(ip/1e4)%1e4,ip%1e4], unit=["亿","万",""];
+      let started=false;
+      g.forEach((x,i)=>{ if (!x) { if (started && i<2 && g.slice(i+1).some(Boolean)) s+="零"; return; }
+        if (started && x<1000 && !s.endsWith("零")) s+="零"; s+=readGroup(x)+unit[i]; started=true; });
+      s=s.replace(/零+/g,"零").replace(/零$/,"");
+      if (/^一十/.test(s)) s=s.slice(1);
+    }
+    if (dec) { const ds=String(fp).padStart(dec,"0"); s+="点"+ds.split("").map(c=>CND[c]).join(""); }
+    return (neg?"负":"")+s;
+  }
+  const PLACE=["个","十","百","千","万","十万","百万","千万","亿"], DPLACE=["十分","百分"];
+
+  // ---------- 计数器和数位顺序表：拨珠子组数、读数、写数、四舍五入 ----------
+  function placevalue(w,h) {
+    const P=spec.places||4, D=spec.decimals||0, n=P+D;
+    const digits=Array.from({length:n},(_,i)=>state["d"+i]);   // d0 是最高位
+    const rodGap=Math.min(70,(w-40)/n), L=(w-rodGap*(n-1))/2, top=40, bot=Math.min(h-70,top+260), bead=Math.min(20,(bot-top-20)/10);
+    line(L-rodGap*.5,bot,L+rodGap*(n-.5),bot,"#8a6a3a",8);
+    const groupCol=i=>{ const p=P-1-i; return p<0?"#7d6a9a":p>=8?"#a53b32":p>=4?"#1f7a6d":"#3c66c4"; };
+    for (let i=0;i<n;i++) {
+      const x=L+i*rodGap, p=P-1-i;
+      line(x,top,x,bot,"#9d8a6a",3);
+      for (let k=0;k<digits[i];k++) svg("ellipse",{cx:x,cy:bot-8-bead*.55-k*bead,rx:Math.min(16,rodGap*.36),ry:bead*.45,fill:groupCol(i),stroke:"#2c3e50","stroke-width":1});
+      label(x,bot+22,p>=0?PLACE[p]:DPLACE[-p-1],12,"middle",ink);
+      label(x,bot+42,p>=0?PLACE[p]+"位":DPLACE[-p-1]+"位",10,"middle","#6b7b8c");
+      knob(x,bot-8-bead*(digits[i]+.1),"d"+i,(p>=0?PLACE[p]:DPLACE[-p-1])+"位","颗珠子",true,7);
+      if (i===P-1 && D) dot(x+rodGap/2,bot+18,3.5,ink);
+    }
+    const sep=k=>{ const x=L+(P-k)*rodGap-rodGap/2; line(x,top-10,x,bot+30,"#c9d8d3",1,"4 4"); };
+    if (P>4) { sep(4); label(L+(P-2.5)*rodGap,top-14,"个级",11,"middle","#3c66c4");
+      label(L+(Math.max(0,P-8)+P-5)/2*rodGap,top-14,"万级",11,"middle","#1f7a6d"); }
+    if (P>8) { sep(8); label(L+(P-9)/2*rodGap,top-14,"亿级",11,"middle","#a53b32"); }
+    const intv=digits.slice(0,P).reduce((s,d)=>s*10+d,0), decv=D?digits.slice(P).reduce((s,d)=>s*10+d,0)/10**D:0, v=intv+decv;
+    const written=intv.toLocaleString("en-US").replace(/,/g,P>4?" ":"")+(D?"."+digits.slice(P).join(""):"");
+    const vals=["写作 "+(P>4?intv.toString().replace(/\B(?=(\d{4})+(?!\d))/g," "):String(intv))+(D?"."+digits.slice(P).join(""):""),"读作 "+readCN(v,D)];
+    if (P>=5 && !D) { const unit=P>=9?1e8:1e4, name=P>=9?"亿":"万", q=intv/unit;
+      vals.push("≈ "+(Math.round(q*10)/10)+name); }
+    if (D) vals.push("= "+intv+" 个一和 "+digits.slice(P).join("")+" 个"+(D===1?"0.1":"0.01"));
+    result(vals,"满十进一：哪一位满了十颗，就换成前一位的一颗。同一个数字在不同的数位上，表示的大小不一样。"+(P>4?"读多位数先分级，从高位读起；每一级末尾的 0 不读，中间有一个或连续几个 0 都只读一个「零」":""));
+    return (px,py)=>{ const i=clamp(Math.round((px-L)/rodGap),0,n-1); return {["d"+i]:Math.round((bot-8-py)/bead)}; };
+  }
+
+  // ---------- 竖式：加、减、乘，一步一步算，标出进位和退位 ----------
+  function columnSteps() {
+    const op=spec.op||"add", decOf=x=>{ const s=String(x); return s.includes(".")?s.split(".")[1].length:0; };
+    const dec=op==="mul"?0:Math.max(decOf(spec.a),decOf(spec.b)), A=Math.round(spec.a*10**dec), B=Math.round(spec.b*10**dec);
+    if (op==="mul") { const n=String(B).length; return n+(n>1?1:0); }
+    const m=Math.max(String(A).length,String(B).length);
+    return m+(op==="add"&&String(A+B).length>m?1:0);
+  }
+  function column(w,h) {
+    const op=spec.op||"add", a=spec.a, b=spec.b;
+    const decOf=x=>{ const s=String(x); return s.includes(".")?s.split(".")[1].length:0; };
+    const dec=op==="mul"?0:Math.max(decOf(a),decOf(b)), A=Math.round(a*10**dec), B=Math.round(b*10**dec);
+    const sym={add:"+",sub:"−",mul:"×"}[op], step=state.step;
+    const digitsOf=(n,len)=>String(n).padStart(len," ").split("");
+    let rows=[], marks={}, total, steps, resultRows=[];
+    if (op!=="mul") {
+      const len=Math.max(String(A).length,String(B).length,dec+1)+1;
+      const da=digitsOf(A,len), db=digitsOf(B,len), res=Array(len).fill(" ");
+      let carry=0, k=0;
+      for (let i=len-1;i>=0;i--) {
+        const x=+(da[i].trim()||0), y=+(db[i].trim()||0);
+        if (i<len-1 && !da.slice(0,i+1).some(c=>c.trim()) && !db.slice(0,i+1).some(c=>c.trim()) && !carry) break;
+        k++; if (k>step) break;
+        if (op==="add") { const s=x+y+carry; res[i]=String(s%10); carry=s>=10?1:0; if (carry) marks[i-1]="1"; }
+        else { let s=x-carry-y; if (s<0) { s+=10; carry=1; marks[i-1]="·"; } else carry=0; res[i]=String(s); }
+      }
+      total=op==="add"?A+B:A-B;
+      const tl=String(total).length, colsUsed=Math.max(String(A).length,String(B).length,tl,dec+1);
+      steps=Math.max(String(A).length,String(B).length)+(op==="add"&&String(total).length>Math.max(String(A).length,String(B).length)?1:0);
+      // 去掉前面多余的 0
+      let firstNon=res.findIndex(c=>c.trim() && c!=="0"); if (step>=steps) for (let i=0;i<len-1;i++) { if (i<firstNon && res[i]==="0" && i<len-1-dec) res[i]=" "; }
+      rows=[da,db.map((c,i)=>c),res]; resultRows=[2];
+      var width=len, opRow=1;
+    } else {
+      const sb=String(B).split("").reverse(), la=String(A).length;
+      const parts=sb.map((d,i)=>A*+d*10**i);
+      total=A*B;
+      const len=String(total).length+1;
+      rows=[digitsOf(A,len),digitsOf(B,len)];
+      steps=sb.length+(sb.length>1?1:0);
+      sb.forEach((d,i)=>{ if (i<step) { const s=String(A*+d); const r=Array(len).fill(" "); for (let k=0;k<s.length;k++) r[len-1-i-(s.length-1-k)]=s[k]; rows.push(r); } });
+      if (sb.length>1 && step>sb.length) rows.push(digitsOf(total,len));
+      resultRows=sb.length>1?[rows.length-1]:[2];
+      var width=len, opRow=1;
+    }
+    const cw=Math.min(44,(w-60)/(width+1)), fs=Math.min(30,cw*.8), rh=fs*1.55, L=(w-cw*width)/2+cw*.3, T=Math.max(30,(h-rh*(rows.length+1))/2);
+    rows.forEach((r,k)=>{
+      const y=T+k*rh+rh*.75+(k>=2?10:0)+(op==="mul"&&k===rows.length-1&&rows.length>3?10:0);
+      r.forEach((c,i)=>{ if (c.trim()) label(L+i*cw+cw/2,y,c,fs,"middle",resultRows.includes(k)&&k>=2?"#1f7a6d":ink); });
+      if (dec && k!==opRow+99) { const x=L+(width-dec)*cw; if (r.some(c=>c.trim())) label(x,y,".",fs,"middle",resultRows.includes(k)&&k>=2?"#1f7a6d":ink); }
+      if (k===opRow) { label(L-cw*.2,y,sym,fs,"middle",ink); line(L-cw*.6,T+(k+1)*rh+4,L+width*cw,T+(k+1)*rh+4,ink,2.5); }
+      if (op==="mul" && rows.length>3 && k===rows.length-2) line(L-cw*.6,T+(k+1)*rh+12,L+width*cw,T+(k+1)*rh+12,ink,2);
+    });
+    // 进位写在上面一行的小数字，退位在被减数上点一个点
+    if (op!=="mul") Object.entries(marks).forEach(([i,m])=>{ const x=L+(+i)*cw+cw/2;
+      if (m==="1") label(x,T+2*rh+1,"1",fs*.42,"middle","#a53b32"); else dot(x,T+rh*.05,3.5,"#a53b32"); });
+    const fmtNum=n=>dec?(n/10**dec).toFixed(dec):String(n);
+    const done=step>=steps;
+    result([fmtNum(A)+" "+sym+" "+fmtNum(op==="mul"?B:B)+" = "+(done?fmtNum(total):"？"),"第 "+Math.min(step,steps)+" / "+steps+" 步"],
+      {add:"相同数位对齐，从个位加起；哪一位相加满十，就向前一位进 1（红色小 1）"+(dec?"。小数加减法先把小数点对齐":""),
+       sub:"相同数位对齐，从个位减起；哪一位不够减，就从前一位退 1 当 10 再减（被减数上的红点表示退过位）"+(dec?"。小数加减法先把小数点对齐":""),
+       mul:"用第二个因数每一位上的数分别去乘第一个因数，乘到哪一位，积的末位就和那一位对齐，最后把几次乘得的积加起来"}[op]);
+    return null;
+  }
+
+  // ---------- 位置和方向：八个方向、数对、方向和距离、平面直角坐标系 ----------
+  function position(w,h) {
+    const mode=spec.mode||"direction";
+    if (mode==="pair"||mode==="coord") {
+      const co=mode==="coord", nx=co?6:8, ny=co?6:6;
+      if (co) {
+        const G=axes(w,h,7,{every:1}), x=state.px, y=state.py;
+        line(G.X(x),G.Y(0),G.X(x),G.Y(y),"#9db7c9",1.5,"4 4"); line(G.X(0),G.Y(y),G.X(x),G.Y(y),"#9db7c9",1.5,"4 4");
+        dot(G.X(x),G.Y(y),6,"#b5541a"); label(G.X(x)+10,G.Y(y)-10,"P("+fmt(x)+", "+fmt(y)+")",14,"start","#b5541a");
+        knob(G.X(x),G.Y(y),"px","点 P","坐标",false,8);
+        ["第一象限","第二象限","第三象限","第四象限"].forEach((q,i)=>label(G.X([4,-4,-4,4][i]),G.Y([5.5,5.5,-5.5,-5.5][i]),q,12,"middle","#8a9aa8"));
+        const q=x>0&&y>0?"第一象限":x<0&&y>0?"第二象限":x<0&&y<0?"第三象限":x>0&&y<0?"第四象限":x===0&&y===0?"原点":x===0?"y 轴上":"x 轴上";
+        result(["P("+fmt(x)+", "+fmt(y)+")",q],"横坐标写在前，纵坐标写在后。第一象限 (+, +)，第二象限 (−, +)，第三象限 (−, −)，第四象限 (+, −)；坐标轴上的点不属于任何象限");
+        return (px,py)=>({px:Math.round(G.ix(px)),py:Math.round(G.iy(py))});
+      }
+      const cs=Math.min((w-60)/nx,(h-60)/ny), L=(w-cs*nx)/2+10, B=(h+cs*ny)/2-10;
+      for (let i=0;i<=nx;i++) { line(L+i*cs,B,L+i*cs,B-ny*cs,"#c9d8d3",1); if (i) label(L+i*cs,B+18,String(i),12,"middle",teal); }
+      for (let j=0;j<=ny;j++) { line(L,B-j*cs,L+nx*cs,B-j*cs,"#c9d8d3",1); if (j) label(L-12,B-j*cs+4,String(j),12,"middle","#b5541a"); }
+      label(L+nx*cs,B+34,"列",12,"end",teal); label(L-12,B-ny*cs-10,"行",12,"middle","#b5541a");
+      const c=state.px, r=state.py;
+      dot(L+c*cs,B-r*cs,9,gold,ink,2); knob(L+c*cs,B-r*cs,"px","小旗","位置",false,9);
+      result(["第 "+c+" 列，第 "+r+" 行","数对 ("+c+", "+r+")"],"用数对表示位置：先写列，再写行，中间用逗号隔开，外面加括号。列从左往右数，行从前往后（从下往上）数");
+      return (px,py)=>({px:Math.round((px-L)/cs),py:Math.round((B-py)/cs)});
+    }
+    const cx=w/2, cy=h/2, R=Math.min(w,h)/2-(mode==="bearing"?30:50);
+    // 指北针
+    arrow(w-34,58,w-34,22,"#a53b32",2.5); label(w-34,74,"北",13,"middle","#a53b32");
+    dot(cx,cy,10,"#e8f0ee",ink,2); label(cx,cy+28,spec.center||"学校",13,"middle",ink);
+    if (mode==="bearing") {
+      const ang=state.ang, dist=state.dist, k=R/500;   // 图上 1 格 = 100 m
+      for (let r=100;r<=500;r+=100) svg("circle",{cx,cy,r:r*k,fill:"none",stroke:"#e4ece9"});
+      line(cx,cy-R-10,cx,cy+R+10,"#c9d8d3",1); line(cx-R-10,cy,cx+R+10,cy,"#c9d8d3",1);
+      const side=state.side, sx=[1,-1,-1,1][side], sy=[1,1,-1,-1][side];   // 北偏东、北偏西、南偏西、南偏东
+      const x=cx+sx*Math.sin(toRad(ang))*dist*k, y=cy-sy*Math.cos(toRad(ang))*dist*k;
+      line(cx,cy,x,y,"#b5541a",2.5); dot(x,y,7,"#b5541a"); label(x+10,y-8,spec.target||"图书馆",13,"start","#b5541a");
+      const a0=Math.PI/2*(sy>0?1:-1), a1=Math.atan2(cy-y,x-cx);
+      angleMark(cx,cy,sx*sy>0?a1:a0,sx*sy>0?a0:a1,34,teal,ang+"°");
+      knob(x,y,"dist",spec.target||"图书馆","离"+(spec.center||"学校")+"的距离",false,8);
+      const dir=["北偏东","北偏西","南偏西","南偏东"][side];
+      line(cx-R,cy+R+20,cx-R+100*k,cy+R+20,ink,2); label(cx-R+50*k,cy+R+14,"100 m",11,"middle",ink);
+      result([(spec.target||"图书馆")+"在"+(spec.center||"学校")+dir+" "+ang+"° 方向",dist+" m 处"],
+        "描述位置要说清楚两件事：方向（以正北或正南为基准，偏东或偏西多少度）和距离。比例尺：图上一段线段代表实际 100 m");
+      return (px,py)=>{ const dx=px-cx, dy=cy-py, d=Math.hypot(dx,dy)/k; let a=toDeg(Math.atan2(Math.abs(dx),Math.abs(dy)));
+        const s=dy>=0?(dx>=0?0:1):(dx>=0?3:2); return {dist:d,ang:a,side:s}; };
+    }
+    // 八个方向
+    const names=["北","东北","东","东南","南","西南","西","西北"], places=spec.places||["邮局","公园","医院","超市","体育馆","书店","少年宫","电影院"];
+    names.forEach((nm,i)=>{ const a=toRad(90-45*i), x=cx+R*Math.cos(a), y=cy-R*Math.sin(a), on=state.sel===i;
+      line(cx,cy,cx+(R-28)*Math.cos(a),cy-(R-28)*Math.sin(a),on?"#b5541a":"#d6e2de",on?2.5:1.2,on?"none":"4 4");
+      svg("rect",{x:x-34,y:y-16,width:68,height:32,rx:8,fill:on?gold:paper,stroke:on?ink:"#9db7c9","stroke-width":on?2:1.2,"data-handle":""});
+      label(x,y+5,places[i],13,"middle",ink);
+      label(cx+(R*.55)*Math.cos(a),cy-(R*.55)*Math.sin(a)+4,nm,12,"middle","#8a9aa8"); });
+    const opp=(state.sel+4)%8;
+    result([places[state.sel]+"在"+(spec.center||"学校")+"的"+names[state.sel]+"面",(spec.center||"学校")+"在"+places[state.sel]+"的"+names[opp]+"面"],
+      "地图通常按「上北下南，左西右东」画。东北在东和北之间，西南和东北相对。两个地方的方向是相对的：A 在 B 的东北面，B 就在 A 的西南面");
+    return (px,py)=>{ const a=(90-toDeg(Math.atan2(cy-py,px-cx))+360)%360; return {sel:Math.round(a/45)%8}; };
+  }
+
+  // ---------- 角：量角、分类；相交线；平行线和截线 ----------
+  function anglebd(w,h) {
+    const mode=spec.mode||"measure";
+    if (mode==="measure") {
+      const cx=w/2, cy=h*.66, R=Math.min(w/2-30,h*.55), a=state.a;
+      // 量角器
+      svg("path",{d:`M${cx-R},${cy} A${R},${R} 0 0 1 ${cx+R},${cy} Z`,fill:"#eef5fb",stroke:"#9db7c9","stroke-width":1.5,opacity:a<=180?1:.35});
+      for (let d=0;d<=180;d+=10) { const t=toRad(d), r1=R-(d%30?8:14);
+        line(cx+R*Math.cos(t),cy-R*Math.sin(t),cx+r1*Math.cos(t),cy-r1*Math.sin(t),"#5d7fb0",1.2);
+        if (d%30===0) label(cx+(R-26)*Math.cos(t),cy-(R-26)*Math.sin(t)+4,String(d),10,"middle","#5d7fb0"); }
+      line(cx,cy,cx+R+16,cy,ink,3); 
+      const t=toRad(a), ex=cx+(R+16)*Math.cos(t), ey=cy-(R+16)*Math.sin(t);
+      line(cx,cy,ex,ey,ink,3); dot(cx,cy,4,ink);
+      angleMark(cx,cy,0,t,34,"#b5541a",a+"°");
+      if (a===90) svg("path",{d:`M${cx+16},${cy} L${cx+16},${cy-16} L${cx},${cy-16}`,fill:"none",stroke:"#b5541a","stroke-width":1.5});
+      knob(ex,ey,"a","角的一条边","度数",false,9);
+      const kind=a<90?"锐角":a===90?"直角":a<180?"钝角":a===180?"平角":a<360?"大于平角的角":"周角";
+      result(["∠ = "+a+"°",kind],"小于 90° 的角是锐角，等于 90° 是直角，大于 90° 小于 180° 是钝角，等于 180° 是平角，等于 360° 是周角。量角时，量角器的中心对准角的顶点，0° 刻度线对准角的一条边");
+      return (px,py)=>{ let d=toDeg(Math.atan2(cy-py,px-cx)); if (d<0) d+=360; return {a:d}; };
+    }
+    const cx=w/2, cy=h/2, th=state.t;
+    if (mode==="cross") {
+      const R=Math.min(w,h)/2-20, t=toRad(th);
+      line(cx-R,cy,cx+R,cy,ink,2.5); line(cx-R*Math.cos(t),cy+R*Math.sin(t),cx+R*Math.cos(t),cy-R*Math.sin(t),ink,2.5);
+      const ang=[th,180-th,th,180-th], st=[0,t,Math.PI,Math.PI+t];
+      ang.forEach((v,i)=>{ const m=st[i]+toRad(v)/2; label(cx+40*Math.cos(m),cy-40*Math.sin(m)+5,"∠"+(i+1),13,"middle",i%2?teal:"#b5541a"); });
+      knob(cx+R*.8*Math.cos(t),cy-R*.8*Math.sin(t),"t","直线 AB","和另一条直线的夹角",false,8);
+      result(["∠1 = ∠3 = "+th+"°","∠2 = ∠4 = "+(180-th)+"°"],(th===90?"两条直线相交成直角，叫做互相垂直。":"")+"对顶角相等（∠1 和 ∠3）；邻补角互补（∠1 + ∠2 = 180°）");
+      return (px,py)=>{ let d=toDeg(Math.atan2(cy-py,px-cx)); if (d<0) d+=180; if (d>180) d-=180; return {t:d}; };
+    }
+    // 两条直线被第三条直线所截。角的编号：在 a、b 上都按右上 1、左上 2、左下 3、右下 4（b 上是 5–8）
+    const gap=Math.min(h*.36,120), y1=cy-gap/2, y2=cy+gap/2, tilt=state.tilt, t=toRad(th), tl=toRad(tilt), L=12, R=w-12;
+    const yb=x=>y2-(x-cx)*Math.tan(tl);
+    line(L,y1,R,y1,ink,2.5); line(L,yb(L),R,yb(R),ink,2.5);
+    label(R-4,y1-8,"a",14,"end",ink); label(R-4,yb(R)-8,"b",14,"end",ink);
+    const ext=gap*1.5;
+    line(cx-ext*Math.cos(t),cy+ext*Math.sin(t),cx+ext*Math.cos(t),cy-ext*Math.sin(t),"#5d6d7e",2.5);
+    label(cx+ext*Math.cos(t)+6,cy-ext*Math.sin(t)+4,"c",14,"start","#5d6d7e");
+    const s1=(cy-y1)/Math.sin(t), P1=[cx+s1*Math.cos(t),y1];
+    const s2=(y2-cy)/(Math.cos(t)*Math.tan(tl)-Math.sin(t)), P2=[cx+s2*Math.cos(t),cy-s2*Math.sin(t)];
+    const kind=state.pair, pairs=[[0,4],[2,4],[3,4]], names=["同位角","内错角","同旁内角"];
+    const valOf=i=>i<4?(i%2?180-th:th):(i%2?180-th+tilt:th-tilt);
+    const lab=(P,i,on,col)=>{ const q=i%4, base=(i<4?[0,t,Math.PI,Math.PI+t]:[tl,t,Math.PI+tl,Math.PI+t])[q], m=base+toRad(valOf(i))/2;
+      const x=P[0]+26*Math.cos(m), y=P[1]-26*Math.sin(m);
+      if (on) dot(x,y,12,"#fde58a"); label(x,y+5,String(i+1),13,"middle",col); };
+    const [p,q]=pairs[kind];
+    for (let i=0;i<8;i++) lab(i<4?P1:P2,i,i===p||i===q,i<4?"#b5541a":teal);
+    knob(cx+ext*.8*Math.cos(t),cy-ext*.8*Math.sin(t),"t","截线 c","和直线 a 的夹角",false,8);
+    const va=valOf(p), vb=valOf(q), par=tilt===0;
+    const rel=kind===2?(va+vb===180?"互补":"不互补"):(va===vb?"相等":"不相等");
+    result([names[kind]+"：∠"+(p+1)+" = "+va+"°，∠"+(q+1)+" = "+vb+"°",rel,par?"a ∥ b":"a、b 不平行"],
+      "两条平行线被第三条直线所截：同位角相等，内错角相等，同旁内角互补。反过来，同位角相等（或内错角相等、同旁内角互补），两直线平行。用下面的滑块把 b 转一转试试");
+    return (px,py)=>{ let d=toDeg(Math.atan2(cy-py,px-cx)); if (d<0) d+=180; return {t:d}; };
+  }
+
   // ---------- 杠杆：两边挂钩码，看 钩码数 × 格数 谁大，杠杆往哪边沉 ----------
   const LEVER = {lw:["left","weight","左边钩码"],la:["left","arm","左边力臂（格）"],rw:["right","weight","右边钩码"],ra:["right","arm","右边力臂（格）"]};
   const leverVal = k => k in state ? state[k] : spec[LEVER[k][0]][LEVER[k][1]];
@@ -3035,7 +3269,7 @@
 
   // 其余演示通过图形或滑块改变一个或多个参数。
   const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever,
-    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field,genetics,ph,solution,organic,circle,quad,vector,conic,chance,stats,scatter}[spec.type];
+    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field,genetics,ph,solution,organic,circle,quad,vector,conic,chance,stats,scatter,placevalue,column,position,angle:anglebd}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -3191,6 +3425,40 @@
       control("res","残差",0,1,spec.residual?1:0,i=>i?"显示":"不显示");
       control("seed","换一组数据",1,10,1,n=>"第 "+n+" 组");
       break;
+    case "placevalue": {
+      const P=spec.places||4, D=spec.decimals||0, num=Math.round((spec.number ?? 0)*10**D);
+      const ds=String(num).padStart(P+D,"0").slice(-(P+D)).split("").map(Number);
+      ds.forEach((d,i)=>param("d"+i,0,9,d));
+      break;
+    }
+    case "column": {
+      const n=columnSteps();
+      control("step","算到第几步",0,n,0,k=>k===0?"还没开始":k>=n?"算完了":"第 "+k+" 步");
+      break;
+    }
+    case "position": {
+      const mode=spec.mode||"direction";
+      if (mode==="direction") param("sel",0,7,1);
+      else if (mode==="pair") { param("px",1,8,spec.col ?? 3); param("py",1,6,spec.row ?? 2); }
+      else if (mode==="coord") { param("px",-6,6,spec.x ?? 3); param("py",-6,6,spec.y ?? 2); }
+      else {
+        control("side","方向",0,3,0,i=>["北偏东","北偏西","南偏西","南偏东"][i]);
+        control("ang","偏的角度",0,90,spec.angle ?? 40,n=>n+"°",5);
+        control("dist","距离",100,500,spec.distance ?? 300,n=>n+" m",50);
+      }
+      break;
+    }
+    case "angle": {
+      const mode=spec.mode||"measure";
+      if (mode==="measure") control("a","角的度数",0,360,spec.angle ?? 60,n=>n+"°");
+      else if (mode==="cross") control("t","两条直线的夹角",10,170,spec.angle ?? 60,n=>n+"°",5);
+      else {
+        control("pair","看哪一对角",0,2,0,i=>["同位角","内错角","同旁内角"][i]);
+        control("t","截线和 a 的夹角",30,150,spec.angle ?? 60,n=>n+"°",5);
+        control("tilt","把 b 转一转",-20,20,0,n=>(n>0?"+":"")+n+"°",5);
+      }
+      break;
+    }
     case "wave": {
       const mode=spec.mode||"sound";
       if (mode==="sound") { control("A","振幅（响度）",1,5,spec.amplitude||3,n=>n+" 格"); control("f","频率（音调）",100,1000,spec.frequency||400,n=>n+" Hz",100); }
