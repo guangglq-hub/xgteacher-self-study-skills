@@ -27,17 +27,19 @@
   button:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
   #reset { width: auto; height: 36px; padding: 0 12px; gap: 5px; font-size: 14px; font-weight: 600; }
   .tools { display: flex; align-items: center; gap: 8px; }
-  /* 画板缩放：图形比例不变，整块画板变高变大，页面可以往下滚 */
+  /* 画板缩放：画板大小不变，放大缩小的是里面的内容 */
   .zoom { display: flex; align-items: center; border: 1px solid var(--line); background: var(--card); }
   .zoom button { width: 34px; height: 34px; border: 0; font-size: 20px; }
-  .zoom output { min-width: 3.4em; text-align: center; font-size: 13px; font-weight: 600; color: #315559; }
+  .zoom #zoomFit { width: auto; min-width: 3.6em; padding: 0 4px; font-size: 13px; font-weight: 600; color: #315559; }
   h1 { margin: 0 0 12px; font-size: clamp(20px,3.5vw,28px); line-height: 1.35; text-wrap: balance; }
   .sheet:not([hidden]), .display { display: flex; flex-direction: column; flex: 1 0 auto; min-width: 0; }
   .sheet { border: 1px solid var(--line); background: var(--card); box-shadow: 0 8px 24px rgba(7,26,58,.045); }
-  #board { display: block; width: 100%; flex: 1 0 176px; min-height: 176px; cursor: grab;
+  #board { display: block; width: 100%; flex: 1 0 176px; min-height: 176px; cursor: default;
     touch-action: none; user-select: none; -webkit-user-select: none; }
-  #board:active { cursor: grabbing; }
-  #board[role="group"] { cursor: default; }
+  /* 放大后空白处可以拖着整张画布走；能拖的点、线段、钩码是 data-handle */
+  #board.zoomed { cursor: grab; }
+  #board.panning, #board.panning * { cursor: grabbing !important; }
+  #plot [data-handle] { cursor: grab; }
   #plot [data-part] { cursor: pointer; fill: var(--card); stroke: var(--ink); stroke-width: 2; }
   #plot [data-on="true"] { fill: var(--gold); }
   /* 参考图锁住：不能涂，也不响应鼠标 */
@@ -111,7 +113,8 @@
     .rail { gap: 8px; }
   }
   @media (max-width: 420px) {
-    .zoom output { display: none; }
+    .zoom button { width: 30px; }
+    .zoom #zoomFit { min-width: 3.2em; font-size: 12px; }
   }
   @media (max-width: 360px) {
     .brand { font-size: 13px; gap: 6px; }
@@ -126,7 +129,7 @@
     <div class="tools">
     <div class="zoom" role="group" aria-label="画板大小">
       <button id="zoomOut" type="button" aria-label="缩小画板">−</button>
-      <output id="zoomLevel" aria-live="polite">100%</output>
+      <button id="zoomFit" type="button" aria-label="恢复原始大小" title="恢复原始大小">100%</button>
       <button id="zoomIn" type="button" aria-label="放大画板">+</button>
     </div>
     <button id="reset" type="button" aria-label="重置演示">
@@ -160,7 +163,7 @@
   const spec = window.XG_DEMO;
   if (!spec) {
     byId("title").textContent = "演示数据没有加载，请让小高老师重新打开。";
-    byId("reset").disabled = byId("zoomIn").disabled = byId("zoomOut").disabled = true;
+    byId("reset").disabled = byId("zoomIn").disabled = byId("zoomOut").disabled = byId("zoomFit").disabled = true;
     document.querySelector(".sheet").hidden = true;
     return;
   }
@@ -174,7 +177,10 @@
   const clamp = (n,lo,hi) => Math.min(hi,Math.max(lo,n));
   // 小数最多两位。负号用数学减号，和课本一致。
   const fmt = n => String(Number.isInteger(n) ? n : Number(n.toFixed(2))).replace("-", "−");
-  const approx = n => (Math.abs(Number(n.toFixed(2))-n) > 1e-9 ? "≈ " : "") + fmt(n);
+  const inexact = n => Math.abs(Number(n.toFixed(2))-n) > 1e-9;
+  const approx = n => (inexact(n) ? "≈ " : "") + fmt(n);
+  // 等号和约等号只出现一个：除得尽写「= 2」，除不尽写「≈ 0.67」，不能写成「= ≈ 0.67」
+  const eq = n => (inexact(n) ? "≈ " : "= ") + fmt(n);
   const delta = n => (n > 0 ? "+" : "") + fmt(n);
   const pad = n => String(n).padStart(2,"0");
 
@@ -185,6 +191,8 @@
     parent.append(el);
     return el;
   }
+  // 标成可以按住拖的东西（点、钩码、能拖的线段）；按在别处就是拖画布
+  const grab = el => { el.setAttribute("data-handle",""); return el; };
   function line(x1,y1,x2,y2,color=ink,width=2,dash="none") {
     return svg("line",{x1,y1,x2,y2,stroke:color,"stroke-width":width,"stroke-dasharray":dash});
   }
@@ -315,20 +323,111 @@
     sliders.push({key,min,max,step,initial:state[key],snap,refresh() {}});
   }
 
-  // ---------- 画板缩放：图形自己按固定比例摆在画板里；放大是把整块画板加高，页面往下滚着看 ----------
-  const ZOOMS=[1,1.25,1.5,2,2.5];
-  let zoom=0;
-  function applyZoom() {
-    board.style.flex="";
-    if (zoom) board.style.flex="0 0 "+Math.round(board.clientHeight*ZOOMS[zoom])+"px";
-    byId("zoomLevel").textContent=Math.round(ZOOMS[zoom]*100)+"%";
-    byId("zoomOut").disabled=zoom===0;
-    byId("zoomIn").disabled=zoom===ZOOMS.length-1;
+  // ---------- 画板缩放：画板（视口）大小固定不变，缩放的是里面显示的内容 ----------
+  // 「−」「+」以画板中心缩放，中间的百分数点一下回到 100%（整张图正好放进画板）。
+  // Ctrl/⌘ + 滚轮、触控板双指捏合以指针为中心缩放；放大后用滚轮或双指拖动平移。单指照常操作图上的东西。
+  const ZMIN=.5, ZMAX=4, ZSTEPS=[.5,.75,1,1.25,1.5,2,2.5,3,4], dots=byId("dots");
+  let view={z:1,x:0,y:0};   // 内容坐标 u 显示在画板上的位置：x + z·u
+  function applyView() {
+    const w=board.clientWidth, h=board.clientHeight, z=view.z;
+    // 放大时内容总要盖满画板，不会拖出一片空白；缩小时居中
+    if (z<=1) { view.x=w*(1-z)/2; view.y=h*(1-z)/2; }
+    else { view.x=clamp(view.x,w*(1-z),0); view.y=clamp(view.y,h*(1-z),0); }
+    const t="translate("+view.x+" "+view.y+") scale("+z+")";
+    plot.setAttribute("transform",t);
+    dots.setAttribute("patternTransform",t);
+    byId("zoomFit").textContent=Math.round(z*100)+"%";
+    byId("zoomOut").disabled=z<=ZMIN+1e-9;
+    byId("zoomIn").disabled=z>=ZMAX-1e-9;
+    board.classList.toggle("zoomed",z>1);
   }
-  byId("zoomIn").onclick=()=>{ zoom=Math.min(zoom+1,ZOOMS.length-1); applyZoom(); };
-  byId("zoomOut").onclick=()=>{ zoom=Math.max(zoom-1,0); applyZoom(); };
-  window.addEventListener("resize",()=>{ if (zoom) applyZoom(); });
-  applyZoom();
+  function zoomAt(z,px,py) {
+    z=clamp(z,ZMIN,ZMAX);
+    // 指针（或画板中心）下面的那一点，缩放前后位置不动
+    view.x=px-(px-view.x)*z/view.z;
+    view.y=py-(py-view.y)*z/view.z;
+    view.z=z;
+    applyView();
+  }
+  const center=()=>[board.clientWidth/2,board.clientHeight/2];
+  byId("zoomIn").onclick=()=>zoomAt(ZSTEPS.find(z=>z>view.z+1e-9)||ZMAX,...center());
+  byId("zoomOut").onclick=()=>zoomAt([...ZSTEPS].reverse().find(z=>z<view.z-1e-9)||ZMIN,...center());
+  byId("zoomFit").onclick=()=>{ view={z:1,x:0,y:0}; applyView(); };
+  function local(e) {
+    const box=board.getBoundingClientRect();
+    return [e.clientX-box.left,e.clientY-box.top];
+  }
+  // 指针在画板上的位置换算成内容坐标：各种图的拖动、选点都用它
+  function toPlot(e) {
+    const [px,py]=local(e);
+    return [(px-view.x)/view.z,(py-view.y)/view.z];
+  }
+  board.addEventListener("wheel",e=>{
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomAt(view.z*Math.exp(-clamp(e.deltaY,-50,50)*.006),...local(e)); }   // 鼠标滚一格约 1.35 倍，触控板捏合更细
+    else if (view.z>1) { e.preventDefault(); view.x-=e.deltaX; view.y-=e.deltaY; applyView(); }
+  },{passive:false});
+  // 双指：捏合缩放、一起拖动平移。第二根手指一按下，这一下就不再操作图上的东西，
+  // 第一根手指刚才在图上做的改动（涂了一份、拖了一下）也撤回，动了几下不算。
+  // snapshot 由各种图自己提供：记下现在的样子，返回一个恢复用的函数
+  const fingers=new Map();
+  let pinch=null, snapshot=()=>null, undoTouch=null, movesBefore=0;
+  // 单指（或鼠标）按在画布空白处：拖着整张画布走（放大后才动得了，100% 时整张图已经在画板里）
+  let pan=null, panMoved=false;
+  function startPan(e) {
+    pan={id:e.pointerId,x:e.clientX,y:e.clientY,vx:view.x,vy:view.y};
+    try { board.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件 */ }
+    board.classList.add("panning");
+  }
+  // 按下的位置是不是在能拖的东西上（屏幕上 22 像素以内都算，手指好按）
+  function onHandle(e,tol=22) {
+    for (const el of plot.querySelectorAll("[data-handle]")) {
+      const r=el.getBoundingClientRect();
+      const dx=Math.max(r.left-e.clientX,0,e.clientX-r.right), dy=Math.max(r.top-e.clientY,0,e.clientY-r.bottom);
+      if (Math.hypot(dx,dy)<=tol) return true;
+    }
+    return false;
+  }
+  window.addEventListener("pointerdown",()=>{ panMoved=false; },true);
+  window.addEventListener("pointermove",e=>{
+    if (!pan || pan.id!==e.pointerId) return;
+    e.stopPropagation();
+    if (pinch) return;
+    const dx=e.clientX-pan.x, dy=e.clientY-pan.y;
+    if (Math.hypot(dx,dy)>3) panMoved=true;
+    view.x=pan.vx+dx; view.y=pan.vy+dy;
+    applyView();
+  },true);
+  for (const type of ["pointerup","pointercancel"]) window.addEventListener(type,e=>{
+    if (pan && pan.id===e.pointerId) { pan=null; board.classList.remove("panning"); }
+  },true);
+  const mid=()=>{ const [a,b]=[...fingers.values()]; return [(a[0]+b[0])/2,(a[1]+b[1])/2,Math.hypot(a[0]-b[0],a[1]-b[1])||1]; };
+  window.addEventListener("pointerdown",e=>{
+    if (e.pointerType!=="touch" || !board.contains(e.target)) return;
+    fingers.set(e.pointerId,local(e));
+    if (fingers.size===1) { undoTouch=snapshot(); movesBefore=moves; }
+    if (fingers.size===2) {
+      const [mx,my,d]=mid();
+      pinch={d,z:view.z,u:(mx-view.x)/view.z,v:(my-view.y)/view.z};
+      pan=null; board.classList.remove("panning");
+      e.stopPropagation();
+      if (undoTouch) { undoTouch(); undoTouch=null; moves=movesBefore; report(); }
+    }
+  },true);
+  window.addEventListener("pointermove",e=>{
+    if (!fingers.has(e.pointerId)) return;
+    fingers.set(e.pointerId,local(e));
+    if (!pinch || fingers.size<2) return;
+    e.stopPropagation();
+    const [mx,my,d]=mid(), z=clamp(pinch.z*d/pinch.d,ZMIN,ZMAX);
+    view={z,x:mx-z*pinch.u,y:my-z*pinch.v};
+    applyView();
+  },true);
+  for (const type of ["pointerup","pointercancel"]) window.addEventListener(type,e=>{
+    fingers.delete(e.pointerId);
+    if (fingers.size<2) pinch=null;
+  },true);
+  window.addEventListener("resize",applyView);
+  applyView();
 
   function observeBoard(draw) {
     draw();
@@ -409,7 +508,8 @@
     // 一笔只涂色或只擦除，来回经过同一格也不会反复切换。
     let brush=null;
     board.onpointerdown=e=>{
-      if (!e.isPrimary || e.button!==0 || !parts.includes(e.target)) return;
+      if (!e.isPrimary || e.button!==0) return;
+      if (!parts.includes(e.target)) { startPan(e); return; }
       board.setPointerCapture(e.pointerId);
       brush={id:e.pointerId,x:e.clientX,y:e.clientY,fill:!shaded(e.target)};
       toggle(e.target);
@@ -447,6 +547,10 @@
     // 读屏器发出的直接激活事件不经过 pointerdown。
     board.onclick=e=>{
       if (e.detail===0 && !e.pointerType && parts.includes(e.target)) toggle(e.target);
+    };
+    snapshot=()=>{
+      const on=groups.map(g=>g.map(shaded));
+      return ()=>{ brush=null; groups.forEach((g,k)=>g.forEach((part,i)=>paint(part,on[k][i]))); readout(); };
     };
     function reset() {
       brush=null;
@@ -531,17 +635,17 @@
     }
     board.onpointerdown=e=>{
       if (!e.isPrimary || e.button!==0 || !geo) return;
-      const box=board.getBoundingClientRect(), px=e.clientX-box.left, py=e.clientY-box.top;
+      const [px,py]=toPlot(e);
       let best=-1, bd=30;
       pts.forEach((p,i)=>{ const d=Math.hypot(geo.X(p[0])-px,geo.Y(p[1])-py); if (d<bd) { bd=d; best=i; } });
-      if (best<0) return;
+      if (best<0) { startPan(e); return; }
       board.setPointerCapture(e.pointerId);
       drag={id:e.pointerId,i:best};
     };
     board.onpointermove=e=>{
       if (!drag || drag.id!==e.pointerId) return;
-      const box=board.getBoundingClientRect();
-      moveTo(drag.i,(e.clientX-box.left-geo.ox)/geo.u,(geo.oy-(e.clientY-box.top))/geo.u);
+      const [px,py]=toPlot(e);
+      moveTo(drag.i,(px-geo.ox)/geo.u,(geo.oy-py)/geo.u);
     };
     board.onpointerup=board.onpointercancel=board.onlostpointercapture=e=>{
       if (drag && drag.id===e.pointerId) drag=null;
@@ -556,6 +660,7 @@
       focusIdx=i;
       moveTo(i,pts[i][0]+d[0],pts[i][1]+d[1]);
     };
+    snapshot=()=>{ const keep=pts.map(p=>p.slice()); return ()=>{ drag=null; pts=keep; layout(); }; };
     finishInit(()=>{ pts=spec.points.map(p=>p.slice()); moves=0; layout(); });
     observeBoard(layout);
   }
@@ -600,7 +705,8 @@
       // 把拖手画成直角，避免孩子把它也数成一个圆点。
       line(right-12,top,right,top,teal,3);
       line(right,top,right,top+12,teal,3);
-    } else dot(right,top,7,gold,ink);
+      grab(svg("circle",{cx:right,cy:top,r:12,fill:"transparent"}));
+    } else grab(dot(right,top,7,gold,ink));
     if (array) return (px,py) => ({cols:(px-x)/size,rows:(y-py)/size});
     if (spec.keep==="perimeter") return px => ({w:(px-x)/size});
     if (spec.keep==="area") return px => {
@@ -632,7 +738,8 @@
       label((a+b)/2,y-lift-10,delta(d),17,"middle",teal);
       dot(a,y,5,ink);
     }
-    dot(b,y,9,gold,ink);
+    grab(line(14,y,w-14,y,"transparent",14));   // 点数轴上任意位置，终点跳过去
+    grab(dot(b,y,9,gold,ink));
     result(fmt(start)+(d<0?" − ":" + ")+Math.abs(d)+" = "+fmt(end));
     return px=>({end:from+(px-36)/dx});
   }
@@ -679,10 +786,10 @@
     const left=54,right=w-72, trackY=h-20, timeX=tick=>left+(right-left)*tick/last;
     label(10,trackY+5,"0 秒",14,"start");
     label(w-10,trackY+5,last/10+" 秒",14,"end");
-    line(left,trackY,right,trackY,faint,4);
+    grab(line(left,trackY,right,trackY,faint,4));
     line(left,trackY,timeX(t),trackY,teal,4);
     for (const frame of frames) dot(timeX(frame.t*10),trackY,3.5,ink);
-    dot(timeX(t),trackY,7,gold,ink);
+    grab(dot(timeX(t),trackY,7,gold,ink));
     result("间距 PQ"+format(distance),distance===0 ? "P 和 Q 重合" : p<q ? "P 在 Q 的左边" : "P 在 Q 的右边");
     return x=>({tick:(x-left)*last/(right-left)});
   }
@@ -730,15 +837,15 @@
     if (bar) {
       points.forEach((v,j)=>{
         const size=step*.68;
-        svg("rect",{x:X(j)-size/2,y:Math.min(Y(0),Y(v.y)),width:size,height:Math.abs(Y(v.y)-Y(0)),
-          fill:i===j?gold:faint,stroke:i===j?ink:teal,"stroke-width":1});
+        grab(svg("rect",{x:X(j)-size/2,y:Math.min(Y(0),Y(v.y)),width:size,height:Math.abs(Y(v.y)-Y(0)),
+          fill:i===j?gold:faint,stroke:i===j?ink:teal,"stroke-width":1}));
       });
     } else {
       line(X(i),top,X(i),bottom,teal,1.5,"4 5");
       svg("polyline",{points:points.map((v,j)=>X(j)+","+Y(v.y)).join(" "),fill:"none",stroke:teal,"stroke-width":3});
-      points.forEach((v,j)=>dot(X(j),Y(v.y),3,teal));
+      points.forEach((v,j)=>grab(dot(X(j),Y(v.y),3,teal)));
     }
-    dot(X(i),Y(p.y),7,gold,ink);
+    grab(dot(X(i),Y(p.y),7,gold,ink));
     result(seriesValue(p),p.note||"");
     return x=>{
       let k=0;
@@ -771,9 +878,9 @@
     }
     const ha=(total/60%12)*Math.PI/6, ma=mm*Math.PI/30;
     line(cx,cy,cx+r*.5*Math.sin(ha),cy-r*.5*Math.cos(ha),ink,7);
-    line(cx,cy,cx+r*.78*Math.sin(ma),cy-r*.78*Math.cos(ma),teal,4);
+    grab(line(cx,cy,cx+r*.78*Math.sin(ma),cy-r*.78*Math.cos(ma),teal,4));
     svg("circle",{cx:cx+r*.78*Math.sin(ma),cy:cy-r*.78*Math.cos(ma),r:10,fill:gold,stroke:ink,"stroke-width":2,
-      "data-knob":"t",role:"slider",tabindex:0,"aria-label":"分针，拖它让时间往后走",
+      "data-knob":"t","data-handle":"",role:"slider",tabindex:0,"aria-label":"分针，拖它让时间往后走",
       "aria-valuemin":0,"aria-valuemax":spec.span||120,"aria-valuenow":state.t,"aria-valuetext":hh+":"+pad(mm)+"，经过了 "+duration(state.t)});
     dot(cx,cy,6,ink);
     result(hh+":"+pad(mm), state.t ? "经过了 "+duration(state.t) : "拖动分针，让时间往后走");
@@ -886,7 +993,8 @@
     // 一笔只划掉或只放回，来回经过同一个也不会反复切换（和涂分数一样）
     board.onpointerdown=e=>{
       const i=chipOf(e.target);
-      if (!e.isPrimary || e.button!==0 || i<0) return;
+      if (!e.isPrimary || e.button!==0) return;
+      if (i<0) { startPan(e); return; }
       board.setPointerCapture(e.pointerId);
       brush={id:e.pointerId,on:!marked.has(i),x:e.clientX,y:e.clientY};
       set(i,brush.on); paint(); touched();
@@ -924,6 +1032,7 @@
       const i=chipOf(e.target);
       if (e.detail===0 && !e.pointerType && i>=0) { set(i,!marked.has(i)); paint(); touched(); }
     };
+    snapshot=()=>{ const keep=new Set(marked); return ()=>{ brush=null; marked=keep; paint(); }; };
     paint();
     finishInit(()=>{ marked=start(); brush=null; moves=0; paint(); });
     observeBoard(layout);
@@ -944,7 +1053,8 @@
     rows.forEach((r,i)=>{
       const y=ys[i], len=vals[i]*scale;
       label(left-10,y+bh/2+6,r.label,16,"end");
-      svg("rect",{x:left,y,width:len,height:bh,fill:r.move?gold:"#edf5f0",stroke:ink,"stroke-width":2});
+      const seg=svg("rect",{x:left,y,width:len,height:bh,fill:r.move?gold:"#edf5f0",stroke:ink,"stroke-width":2});
+      if (r.move) grab(seg);
       if (r.parts>1) for (let k=1;k<r.parts;k++) line(left+len*k/r.parts,y,left+len*k/r.parts,y+bh,ink,1.5);
       if (rows.length>=2 && i<2 && vals[0]!==vals[1] && vals[i]===Math.max(vals[0],vals[1])) {
         const other=vals[1-i];
@@ -997,7 +1107,7 @@
     if (spec.form==="quadratic") {
       if (p.a===0) return "a = 0 时不是二次函数，图像是一条直线";
       const hx=-p.b/(2*p.a), ky=p.c-p.b*p.b/(4*p.a);
-      return "开口向"+(p.a>0?"上":"下")+"，对称轴 x = "+approx(hx)+"，顶点 ("+approx(hx)+", "+approx(ky)+")";
+      return "开口向"+(p.a>0?"上":"下")+"，对称轴 x "+eq(hx)+"，顶点"+(inexact(hx)||inexact(ky)?"约为":"")+" ("+fmt(hx)+", "+fmt(ky)+")";
     }
     return p.k===0 ? "k = 0 时不是反比例函数" : "图像在第"+(p.k>0?"一、三":"二、四")+"象限";
   }
@@ -1049,9 +1159,9 @@
         if (inside) {
           line(X(x),Y(ax),X(x),Y(y),red,1.5,"4 4");
           line(X(ay),Y(y),X(x),Y(y),red,1.5,"4 4");
-          dot(X(x),Y(y),8,gold,ink);
-        } else dot(X(x),Y(ax),6,gold,ink);
-        traceText="x = "+fmt(x)+" 时，y = "+approx(y)+(inside?"":"（在图外）");
+          grab(dot(X(x),Y(y),8,gold,ink));
+        } else grab(dot(X(x),Y(ax),6,gold,ink));
+        traceText="x = "+fmt(x)+" 时，y "+eq(y)+(inside?"":"（在图外）");
       } else traceText="x = 0 时没有对应的 y";
     }
     result([fnText(p)].concat(traceText?[traceText]:[]),fnNote(p));
@@ -1090,7 +1200,7 @@
     }
     items.forEach((it,i)=>{
       const b=boxes[i], open=i<cur, now=i===cur-1;
-      const g=svg("g",{"data-step":i,role:"button",tabindex:now?0:-1,"aria-current":now?"step":"false",
+      const g=svg("g",{"data-step":i,"data-handle":"",role:"button",tabindex:now?0:-1,"aria-current":now?"step":"false",
         "aria-label":"第 "+(i+1)+" 步"+(open?"："+it.label:"，还没看")});
       svg("rect",{x:b.x,y:b.y,width:b.w,height:b.h,rx:10,
         fill:now?gold:open?"#edf5f0":paper,stroke:open?ink:faint,"stroke-width":open?2:1.5,"stroke-dasharray":open?"none":"5 4"},null,g);
@@ -1123,14 +1233,14 @@
     line(x1,y1,x2,y2,"#e9e5da",bar);
     for (let d=-10;d<=10;d++) if (d) { const [hx,hy]=at(d); dot(hx,hy,Math.max(1.5,u*.07),ink); }
     dot(cx,cy,Math.max(3.5,u*.17),ink);
-    const hang=(d,n,color)=>{
-      const [hx,hy]=at(d), bw=u*.8, bh=u*.42, gap=u*.08, hook=u*.55;
-      line(hx,hy,hx,hy+hook,ink,1.5);
-      for (let i=0;i<n;i++) svg("rect",{x:hx-bw/2,y:hy+hook+i*(bh+gap),width:bw,height:bh,rx:Math.min(3,u*.1),fill:color,stroke:ink,"stroke-width":1.4});
+    const hang=(d,n,color,movable)=>{
+      const [hx,hy]=at(d), bw=u*.8, bh=u*.42, gap=u*.08, hook=u*.55, mark=movable?grab:x=>x;
+      mark(line(hx,hy,hx,hy+hook,ink,1.5));
+      for (let i=0;i<n;i++) mark(svg("rect",{x:hx-bw/2,y:hy+hook+i*(bh+gap),width:bw,height:bh,rx:Math.min(3,u*.1),fill:color,stroke:ink,"stroke-width":1.4}));
       label(hx,hy-Math.max(9,u*.35),Math.abs(d)+" 格",13,"middle",teal);
     };
-    hang(-la,lw,gold);
-    hang(ra,rw,"#9fd3c7");
+    hang(-la,lw,gold,"la" in state);
+    hang(ra,rw,"#9fd3c7","ra" in state);
     result(["左边 "+lw+" 个 × "+la+" 格 = "+tl,"右边 "+rw+" 个 × "+ra+" 格 = "+tr],
            tl===tr ? "两边相等，杠杆平衡" : tl>tr ? "左边大，杠杆左端下沉" : "右边大，杠杆右端下沉");
     return px=>{
@@ -1262,7 +1372,11 @@
       layout();
       touched();
     }
-    board.onclick=e=>toggle(e.target.closest && e.target.closest("[data-key]")?.dataset.key);
+    board.onpointerdown=e=>{
+      if (e.isPrimary && e.button===0 && !(e.target.closest && e.target.closest("[data-key]"))) startPan(e);
+    };
+    // 拖画布松手时也会触发 click：拖过了就不算点开关
+    board.onclick=e=>{ if (!panMoved) toggle(e.target.closest && e.target.closest("[data-key]")?.dataset.key); };
     board.onkeydown=e=>{
       if (e.key!==" " && e.key!=="Enter") return;
       const key=e.target.closest && e.target.closest("[data-key]")?.dataset.key;
@@ -1338,6 +1452,7 @@
     pick=render(w,h);
     if (hadFocus && focusSel) plot.querySelector(focusSel)?.focus({preventScroll:true});
   }
+  snapshot=()=>{ const keep={...state}; return ()=>{ Object.assign(state,keep); draw(); }; };
   function setParam(key,n) {
     const s=sliders.find(x=>x.key===key);
     n=s.snap(n);
@@ -1372,8 +1487,7 @@
     }
   };
   function move(e) {
-    const box=board.getBoundingClientRect();
-    const values=pick(e.clientX-box.left,e.clientY-box.top);
+    const values=pick(...toPlot(e));
     let changed=false;
     for (const s of sliders) {
       if (!(s.key in values)) continue;
@@ -1382,12 +1496,17 @@
     }
     if (changed) { draw(); touched(); }
   }
+  // 按在能拖的点、钩码、线段上才改图；按在空白处是拖画布
+  let dragId=null;
   board.onpointerdown=e=>{
     if (!e.isPrimary || e.button!==0 || !pick) return;
+    if (!onHandle(e)) { startPan(e); return; }
+    dragId=e.pointerId;
     board.setPointerCapture(e.pointerId);
     move(e);
   };
-  board.onpointermove=e=>{ if (board.hasPointerCapture(e.pointerId)) move(e); };
+  board.onpointermove=e=>{ if (e.pointerId===dragId) move(e); };
+  board.onpointerup=board.onpointercancel=board.onlostpointercapture=e=>{ if (e.pointerId===dragId) dragId=null; };
   finishInit(()=>{
     sliders.forEach(s=>{ state[s.key]=s.initial; });
     moves=0;
