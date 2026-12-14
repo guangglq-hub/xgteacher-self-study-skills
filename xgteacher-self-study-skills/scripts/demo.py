@@ -47,7 +47,15 @@ FIELDS = {
     "ohm": {"mode", "voltage", "resistor", "rheostat", "fixed"},
     "energy": {"height", "mass"},
     "concept": {"with"},
+    "cell": {"kind", "level", "focus", "fixed"},
 }
+# 细胞结构图里能点的结构：名字 → 画板里的编号（高中才有的标了 senior）
+CELL_PARTS = {"细胞壁": "wall", "细胞膜": "membrane", "细胞质": "cyto", "细胞核": "nucleus", "叶绿体": "chloro",
+              "线粒体": "mito", "液泡": "vacuole", "内质网": "er", "高尔基体": "golgi", "核糖体": "ribo",
+              "溶酶体": "lyso", "中心体": "centro"}
+CELL_SENIOR = {"er", "golgi", "ribo", "lyso", "centro"}
+CELL_ANIMAL_ONLY = {"lyso", "centro"}
+CELL_PLANT_ONLY = {"wall", "chloro", "vacuole"}
 # 力学画板里能用 fixed 锁住（不给滑块）的量
 MECH_FIXED = {"friction": ("surface", "weights"), "pressure": ("face", "weights"),
               "liquid": ("liquid", "dir"), "buoyancy": ("liquid",), "pulley": ("kind",),
@@ -288,6 +296,21 @@ def validate(spec):
                 or any(g.nodes.get(o, {}).get("kind") not in ("concept", "skill") for o in others if isinstance(o, str))
                 or not all(isinstance(o, str) for o in others)):
             raise ValueError("with 写最多 4 个同一学科的知识点编号，用来和这一关对比，不要重复，也不要写这一关自己")
+    elif kind == "cell":
+        option("kind", ("plant", "animal"))
+        option("level", ("junior", "senior"))
+        fixed = spec.get("fixed", [])
+        if not isinstance(fixed, list) or not set(fixed) <= {"kind"}:
+            raise ValueError("fixed 只能写 [\"kind\"]（不给换植物、动物细胞的滑块）")
+        if "focus" in spec:
+            focus = spec["focus"]
+            if focus not in CELL_PARTS.values():
+                raise ValueError("focus 可用 " + " / ".join(CELL_PARTS.values()))
+            if focus in CELL_SENIOR and spec.get("level") != "senior":
+                raise ValueError("内质网、高尔基体、核糖体、溶酶体、中心体要写 level: senior")
+            animal = spec.get("kind") == "animal"
+            if (animal and focus in CELL_PLANT_ONLY) or (not animal and focus in CELL_ANIMAL_ONLY):
+                raise ValueError("这种细胞里没有这个结构")
     elif kind == "energy":
         if type(spec.get("height", 2)) is not int or spec.get("height", 2) not in (1, 2, 3):
             raise ValueError("height（释放高度，米）写 1、2 或 3")
@@ -416,7 +439,7 @@ LABELS = {"fraction": "分数", "array": "点阵", "numberline": "数轴", "moti
           "function": "函数图像", "triangle": "三角形", "steps": "逐步标注图", "lever": "杠杆", "circuit": "电路",
           "spring": "弹簧测力计", "friction": "摩擦与二力平衡", "pressure": "压强", "liquid": "液体压强",
           "buoyancy": "浮力", "pulley": "滑轮", "optics": "光的反射和折射", "lens": "凸透镜成像",
-          "ohm": "欧姆定律", "energy": "动能和势能", "concept": "知识关系图"}
+          "ohm": "欧姆定律", "energy": "动能和势能", "concept": "知识关系图", "cell": "细胞结构"}
 # 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
 EXAMPLES = {
     "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
@@ -498,6 +521,29 @@ def concept_cards(spec):
     return cards
 
 
+# 带内容的现成画板（过程、变化规律）排在通用规则前面
+import demo_presets as P  # noqa: E402
+SUGGEST = [(subject, books, pattern, spec["type"], use, spec) for subject, books, pattern, use, spec in P.PRESETS] + SUGGEST
+
+
+def cell_spec(example, name):
+    """细胞结构图：这一关讲的是哪个结构就先选中它；动物细胞才有的就换成动物细胞。"""
+    out = dict(example)
+    if "动物细胞" in name:
+        out["kind"] = "animal"
+    for word, key in CELL_PARTS.items():
+        if word in name:
+            if key in CELL_ANIMAL_ONLY:
+                out["kind"] = "animal"
+            if key in CELL_PLANT_ONLY:
+                out["kind"] = "plant"
+            if key in CELL_SENIOR:
+                out["level"] = "senior"
+            out["focus"] = key
+            break
+    return out
+
+
 def suggest(graph, node):
     """这一关有没有现成的画板：最多两种，带能直接用的参数。"""
     n = graph.nodes.get(node) or {}
@@ -513,6 +559,8 @@ def suggest(graph, node):
                 example = dict(EXAMPLES.get(kind) or {}, **(extra[0] if extra else {}))
                 if example:
                     example["type"] = kind
+                if kind == "cell":
+                    example = cell_spec(example, n.get("name", ""))
                 out.append({"type": kind, "use": use,
                             "spec": dict({"node": node}, **example) if example else None})
             if len(out) == 2:
@@ -571,6 +619,7 @@ ACTIONS = {
     "ohm": "用下面的滑块改电压、换电阻，看电流表、电压表的读数",
     "energy": "拖小球上的黄点，让它沿轨道滚，看重力势能和动能怎么此消彼长",
     "concept": "点一张张卡片，看它和这一关是什么关系、定义和例子",
+    "cell": "直接点细胞里的结构，看它叫什么、有什么用；下面的滑块换植物细胞、动物细胞",
 }
 
 

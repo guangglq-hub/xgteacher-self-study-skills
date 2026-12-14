@@ -365,6 +365,21 @@ class Demo(unittest.TestCase):
         page = demo.render(withed)
         self.assertIn('"cards"', page)
         self.assertNotIn('"with"', page)
+        # 细胞结构图：讲哪个结构就选中哪个，动物细胞才有的换成动物细胞
+        bio = demo.graph("biology")
+        got = demo.suggest(bio, "biology_7a_rjb_cpt51")[0]["spec"]
+        self.assertEqual((got["type"], got["focus"], got["level"]), ("cell", "mito", "junior"))
+        self.assertEqual(demo.suggest(bio, "biology_bx1_rjb_cpt100")[0]["spec"]["kind"], "animal")
+        for bad_cell in (dict(focus="golgi"), dict(kind="animal", focus="chloro"), dict(level="senior", focus="lyso"),
+                         dict(focus="eye"), dict(fixed=["level"])):
+            with self.assertRaises(ValueError):
+                demo.validate(dict({"node": "biology_7a_rjb_cpt51", "type": "cell", "title": "细胞"}, **bad_cell))
+        # 过程类现成的逐步标注图、规律类现成的数据图
+        for node, kind, title in (("biology_bx1_rjb_cpt212", "steps", "有丝分裂"), ("chemistry_9a_rjb_cpt3", "concept", None)):
+            got = [s["spec"] for s in demo.suggest(demo.graph(X.subject_of(node)), node) if s["spec"]]
+            self.assertIn(kind, [g["type"] for g in got])
+            if title:
+                self.assertTrue(any(g.get("title") == title for g in got))
         for bad in (["chemistry_9a_rjb_cpt3"], ["math_1a_rjb_cpt1"], ["x"] * 2, ["chemistry_9a_rjb_cpt5"] * 5):
             with self.assertRaises(ValueError):
                 demo.validate(dict(spec, **{"with": bad}))
