@@ -87,6 +87,10 @@
   .switch[aria-checked="true"]::before { background: var(--teal); }
   .switch[aria-checked="true"]::after { transform: translateX(14px); }
   @media (prefers-reduced-motion: reduce) { .switch::before, .switch::after { transition: none; } }
+  /* 摩擦画板：木块动起来时地面花纹往左走 */
+  .slide { animation: slide var(--t,1s) linear infinite; }
+  @keyframes slide { to { transform: translateX(-12px); } }
+  @media (prefers-reduced-motion: reduce) { .slide { animation: none; } }
   /* 鼠标点开关、灯泡不画焦点框；键盘 Tab 过来时才画 */
   #plot [data-key]:focus:not(:focus-visible) { outline: none; }
   #plot [data-key]:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
@@ -1274,6 +1278,262 @@
     };
   }
 
+  // ---------- 力学画板共用 ----------
+  const fixedHas = k => (spec.fixed||[]).includes(k);
+  const choice = (key,names,dflt) => Math.max(0,names.indexOf(key in spec ? spec[key] : dflt));
+  const val = (k,d) => k in state ? state[k] : d;
+  // 图上能拖的黄点（没有滑块的量）：键盘 Tab 选中后用方向键；flip 表示往下拖是变大（深度、往下拉的绳端）
+  function knob(x,y,key,name,valuetext,flip=false,r=10) {
+    const s=sliders.find(v=>v.key===key);
+    const a={cx:x,cy:y,r,fill:gold,stroke:ink,"stroke-width":2,"data-knob":key,"data-handle":"",role:"slider",tabindex:0,
+      "aria-label":name,"aria-valuemin":s.min,"aria-valuemax":s.max,"aria-valuenow":state[key],"aria-valuetext":valuetext};
+    if (flip) a["data-flip"]="";
+    return svg("circle",a);
+  }
+  function hatch(x1,x2,y) {
+    line(x1,y,x2,y,ink,3);
+    for (let x=x1;x<x2;x+=10) line(x+2,y,x+8,y-6,ink,1.2);
+  }
+
+  // ---------- 弹簧测力计：挂钩码，看重力和质量成正比、弹簧伸长和拉力成正比、超出量程 ----------
+  function spring(w,h) {
+    const each=spec.each||100, range=spec.max||5, n=state.n, m=n*each, G=m/100;   // g 取 10 N/kg
+    const over=G>range+1e-9, L=Math.min(210,Math.max(46,(h-92)/3.02)), x0=w*.4, T=18;
+    const y0=T+24, py=y0+L*Math.min(G/range,1.12), sb=y0+L+14, hy=py+L+34, bh=Math.max(8,Math.min(16,L*.09));
+    svg("circle",{cx:x0,cy:T-6,r:5,fill:"none",stroke:ink,"stroke-width":2});
+    svg("rect",{x:x0-26,y:T,width:52,height:sb-T,rx:8,fill:"#eef3f1",stroke:ink,"stroke-width":2});
+    const major=range<=5 ? 1 : 2;
+    for (let i=0;i<=range*5/major;i++) {
+      const v=i*major/5, y=y0+L*v/range, big=i%5===0;
+      line(x0+4,y,x0+(big?20:13),y,ink,big?1.6:1);
+      if (big) label(x0-8,y+4,fmt(v),11,"end",ink);
+    }
+    label(x0+14,T+14,"N",11,"middle",ink);
+    // 弹簧：从顶上的挂环到指针，圈数不变，拉长了圈就疏
+    const coils=12, top=T+6, len=py-4-top, pts=[[x0,top]];
+    for (let i=1;i<=coils;i++) pts.push([x0+(i%2?-7:7),top+len*(i-.5)/coils]);
+    pts.push([x0,py-4]);
+    svg("polyline",{points:pts.map(p=>p.join(",")).join(" "),fill:"none",stroke:over?red:"#5b6b7a","stroke-width":2});
+    line(x0,py,x0,hy,ink,2.5);
+    line(x0-6,py,x0+22,py,red,3);
+    svg("path",{d:"M"+x0+","+hy+" v6 a6,6 0 1 1 -6,6",fill:"none",stroke:ink,"stroke-width":2.2});
+    for (let i=0;i<n;i++) {
+      const y=hy+16+i*bh;
+      svg("rect",{x:x0-17,y,width:34,height:bh-2,rx:3,fill:"#e0b84a",stroke:ink,"stroke-width":1.3});
+    }
+    if (n) label(x0+28,hy+16+n*bh/2+4,n+" 个 × "+each+" g",13,"start",teal);
+    result(["m = "+m+" g = "+fmt(m/1000)+" kg","G = mg = "+fmt(G)+" N",over ? "指针超出刻度" : "弹簧伸长 "+eq(10*G/range)+" cm"],
+      n===0 ? "挂上钩码，看指针往下走多少" :
+      over ? "超出量程（最大 "+range+" N）：弹簧超过弹性限度，会被拉坏，取下钩码也回不到原长" :
+      "测力计读数 F = G = "+fmt(G)+" N。质量变成几倍，重力和弹簧的伸长都变成几倍");
+    return null;
+  }
+
+  // ---------- 摩擦力和二力平衡：拉木块，没拉动、匀速、加速三种情况；换接触面、加砝码看滑动摩擦力 ----------
+  const SURF=[["木板",.2,"#e4c79a"],["棉布",.3,"#d9e4ee"],["毛巾",.5,"#f3d6d6"]];
+  const FR={surface:choice("surface",["wood","cloth","towel"],"wood"),weights:spec.weights||0};
+  function friction(w,h) {
+    const si=val("surface",FR.surface), k=val("weights",FR.weights), [sname,mu,color]=SURF[si];
+    const N=10+5*k, fs=Math.round(mu*N*10)/10, F=state.F, moving=F>0 && F>=fs-1e-9, accel=F>fs+1e-9, f=moving ? fs : F;
+    const gy=h*.64, bw=Math.max(80,Math.min(150,w*.22)), bh=bw*.48, bx=w*.36-bw/2, by=gy-bh, cx=bx+bw/2, cy=by+bh/2;
+    // 地面：动起来时花纹往左走，看起来是木块往右走
+    const clip=svg("clipPath",{id:"groundclip"});
+    svg("rect",{x:0,y:gy,width:w,height:18},null,clip);
+    svg("rect",{x:0,y:gy,width:w,height:18,fill:color,stroke:"none"});
+    const tex=svg("g",{"clip-path":"url(#groundclip)"}), g=svg("g",moving ? {class:"slide",style:"--t:"+(accel?.3:.9)+"s"} : {},null,tex);
+    for (let x=-24;x<w+48;x+=12) {
+      if (si===0) svg("line",{x1:x,y1:gy+5,x2:x+8,y2:gy+5,stroke:"#b48a52","stroke-width":1.4},null,g);
+      else if (si===1) svg("circle",{cx:x+3,cy:gy+6,r:1.4,fill:"#7d93a8"},null,g);
+      else svg("circle",{cx:x+5,cy:gy+5,r:3.2,fill:"none",stroke:"#c48b8b","stroke-width":1.3},null,g);
+    }
+    line(0,gy,w,gy,ink,2);
+    svg("rect",{x:bx,y:by,width:bw,height:bh,rx:4,fill:"#c8a26b",stroke:ink,"stroke-width":2});
+    for (let i=0;i<k;i++) {
+      const ww=bw*.26, x=cx+(i-(k-1)/2)*ww*1.25-ww/2;
+      svg("rect",{x,y:by-bh*.42,width:ww,height:bh*.42,rx:3,fill:"#9aa7b1",stroke:ink,"stroke-width":1.5});
+    }
+    // 力的示意图：四个力都从木块中心画，长度按同一比例
+    const kp=Math.max(2,Math.min((h-cy-22)/20,(cy-26)/20,(w-cx-70)/12,(cx-40)/12));
+    // 水平的两个力：字写在木块外面，力小、箭头还没伸出木块时也不压在木块上
+    const force=(fx,fy,v,name,col,anchor,tx,ty)=>{ if (!v) return; arrow(cx,cy,cx+fx*v*kp,cy+fy*v*kp,col,2.6);
+      label(tx(cx+fx*v*kp),ty(cy+fy*v*kp),name+" = "+fmt(v)+" N",13,anchor,col); };
+    force(0,1,N,"G",ink,"start",x=>x+8,y=>y);
+    force(0,-1,N,"F支","#4a5d78","start",x=>x+8,y=>y+6);
+    force(1,0,F,"F拉",teal,"start",x=>Math.max(x,bx+bw)+6,y=>y-6);
+    force(-1,0,f,"f",red,"end",x=>Math.min(x,bx)-6,y=>y-6);
+    dot(cx,cy,3.5,ink);
+    if (moving) label(bx+bw+8,by-(k?bh*.42:0)-8,accel ? "运动方向 →（越来越快）" : "运动方向 →（匀速）",13,"start",teal);
+    result(["F拉 = "+fmt(F)+" N","f = "+fmt(f)+" N","压力 "+N+" N · "+sname],
+      F===0 ? "没有拉力，木块静止，也没有摩擦力" :
+      !moving ? "没拉动：静摩擦力和拉力二力平衡，大小相等、方向相反" :
+      !accel ? "匀速直线运动：拉力和滑动摩擦力二力平衡，测力计读数就是滑动摩擦力 "+fmt(fs)+" N" :
+      "拉力大于滑动摩擦力 "+fmt(fs)+" N，木块越来越快；滑动摩擦力只和压力、接触面粗糙程度有关，不随拉力变");
+    return null;
+  }
+
+  // ---------- 压强：砖块平放、侧放、竖放在海绵上，加砝码，看海绵陷多深 ----------
+  const FACES=[["平放",20,10,5],["侧放",20,5,10],["竖放",10,5,20]];   // 名字、底面长、底面宽、高（cm）
+  const PR={face:choice("face",["flat","side","up"],"flat"),weights:spec.weights||0};
+  function pressure(w,h) {
+    const fi=val("face",PR.face), k=val("weights",PR.weights), [fname,a,b,c]=FACES[fi];
+    const F=20+10*k, S=a*b/10000, p=F/S;
+    const u=Math.max(3,Math.min((h-34)/40,(w-60)/42)), dep=.45, ox=b*u*dep*.87, oy=-b*u*dep*.5;
+    const sw=36*u, sx=(w-sw)/2-ox/2, sh=8*u, sy=h-14-sh, dent=Math.min(p/8000,1)*sh*.55;
+    const bx=sx+(sw-a*u)/2, bot=sy+dent;
+    // 海绵：正面，砖块底下陷下去
+    svg("polygon",{points:[[sx,sy],[bx-6,sy],[bx,bot],[bx+a*u,bot],[bx+a*u+6,sy],[sx+sw,sy],[sx+sw,sy+sh],[sx,sy+sh]].map(q=>q.join(",")).join(" "),
+      fill:"#ffe48a",stroke:ink,"stroke-width":2});
+    for (let i=0;i<14;i++) dot(sx+sw*(.06+.88*((i*37)%14)/13),sy+sh*(.35+.5*((i*5)%7)/6)+dent*.3,Math.max(1.5,u*.25),"#e8c45a");
+    // 砖块：正面 a×c，加上斜着画的顶面和侧面，看得出压在海绵上的那一面有多大
+    const top=bot-c*u, face=(pts,fill)=>svg("polygon",{points:pts.map(q=>q.join(",")).join(" "),fill,stroke:ink,"stroke-width":2,"stroke-linejoin":"round"});
+    face([[bx,top],[bx+ox,top+oy],[bx+a*u+ox,top+oy],[bx+a*u,top]],"#d98b6a");
+    face([[bx+a*u,top],[bx+a*u+ox,top+oy],[bx+a*u+ox,bot+oy],[bx+a*u,bot]],"#b8664a");
+    face([[bx,top],[bx+a*u,top],[bx+a*u,bot],[bx,bot]],"#c9765a");
+    label(bx+a*u/2,bot-c*u/2+5,"砖",14,"middle",paper);
+    for (let i=0;i<k;i++) {
+      const ww=Math.min(a*u*.5,8*u), wh=4*u, x=bx+ox/2+a*u/2-ww/2, y=top+oy/2-(i+1)*wh;
+      svg("rect",{x,y,width:ww,height:wh-1,rx:3,fill:"#9aa7b1",stroke:ink,"stroke-width":1.5});
+      label(x+ww/2,y+wh*.68,"10 N",11,"middle",ink);
+    }
+    label(w/2,22,fname+"：压着海绵的那一面是 "+a+" cm × "+b+" cm",13,"middle",teal);
+    // 面积是 0.005 m² 这种小数，fmt 只留两位会变成 0.01，这里按实际位数写
+    result(["F = "+F+" N","S = "+String(Number(S.toFixed(4)))+" m²","p = F/S = "+fmt(p)+" Pa"],
+      "海绵陷得越深，压强越大。压力一样时，受力面积越小压强越大；受力面积一样时，压力越大压强越大");
+    return null;
+  }
+
+  // ---------- 液体压强：拖压强计的探头往下，看 U 形管两边液面高度差；换液体、换探头朝向 ----------
+  const LIQ=[["酒精",.8,"#e6f1fb"],["水",1,"#cfe6f5"],["盐水",1.2,"#b7d6ea"]];
+  const LIQKEYS=["alcohol","water","brine"], DIRS=[["朝上","up"],["朝侧面","side"],["朝下","down"]];
+  const LQ={liquid:choice("liquid",LIQKEYS,"water"),dir:choice("dir",DIRS.map(x=>x[1]),"down")};
+  function liquid(w,h) {
+    const li=val("liquid",LQ.liquid), di=val("dir",LQ.dir), [lname,rho,color]=LIQ[li], d=state.d, p=rho*100*d;
+    // 横向：左边刻度字 44px + 容器 16 + 间隔 6 + U 形管 8.2（cm）+ 右边「高度差」的字约 120px，整体居中
+    const u=Math.max(3,Math.min((h-26)/34,(w-164)/30.2)), tx=44+Math.max(0,(w-164-30.2*u)/2), top=10, sy=top+6*u, by=sy+22*u;
+    // 容器、液体、深度刻度（从液面往下量）
+    svg("rect",{x:tx,y:sy,width:16*u,height:22*u,fill:color,stroke:"none"});
+    svg("polyline",{points:[[tx,top+2*u],[tx,by],[tx+16*u,by],[tx+16*u,top+2*u]].map(q=>q.join(",")).join(" "),fill:"none",stroke:ink,"stroke-width":2.5});
+    line(tx,sy,tx+16*u,sy,"#5f9fc6",2);
+    for (let c=0;c<=20;c+=5) { line(tx-6,sy+c*u,tx,sy+c*u,ink,1.4); label(tx-9,sy+c*u+4,c===0?"0":String(c),11,"end",ink); }
+    label(tx-9,sy-6,"cm",11,"end",ink);
+    // 探头：小盒子，橡皮膜一面加粗；软管从右边接出去，连到 U 形管
+    const px=tx+7*u, py=sy+d*u, pw=2.6*u, ph=1.8*u, ux=tx+16*u+6*u, uw=1.6*u, gap=5*u, ub=by, lv=ub-12*u, diff=rho*d;
+    const tube="#8a5a2b";
+    svg("polyline",{points:[[px+pw/2,py],[tx+13*u,py],[tx+13*u,top+3*u],[ux+uw/2,top+3*u],[ux+uw/2,lv-13*u]].map(q=>q.join(",")).join(" "),
+      fill:"none",stroke:tube,"stroke-width":2});
+    svg("rect",{x:px-pw/2,y:py-ph/2,width:pw,height:ph,rx:2,fill:"#9aa7b1",stroke:ink,"stroke-width":1.5});
+    const mem={up:[px-pw/2,py-ph/2,px+pw/2,py-ph/2],side:[px-pw/2,py-ph/2,px-pw/2,py+ph/2],down:[px-pw/2,py+ph/2,px+pw/2,py+ph/2]}[DIRS[di][1]];
+    line(...mem,red,4);
+    knob(px,py,"d","压强计探头，深度 "+d+" 厘米","深度 "+d+" 厘米，压强 "+fmt(p)+" 帕",true,8);
+    // U 形管：探头那边液面被压下去，另一边升上来，高度差（cm）= 压强 ÷ 100（管里是水）
+    const L1=lv+diff/2*u, L2=lv-diff/2*u, red2="#f2a9a0";
+    svg("rect",{x:ux,y:L1,width:uw,height:ub-L1,fill:red2,stroke:"none"});
+    svg("rect",{x:ux+uw+gap,y:L2,width:uw,height:ub-L2,fill:red2,stroke:"none"});
+    svg("rect",{x:ux,y:ub-uw,width:2*uw+gap,height:uw,fill:red2,stroke:"none"});
+    svg("path",{d:"M"+ux+","+(lv-13*u)+" V"+ub+" H"+(ux+2*uw+gap)+" V"+(lv-13*u)+" M"+(ux+uw)+","+(lv-13*u)+" V"+(ub-uw)+" H"+(ux+uw+gap)+" V"+(lv-13*u),
+      fill:"none",stroke:ink,"stroke-width":2});
+    if (diff>0) {
+      const bx2=ux+2*uw+gap+6;
+      line(ux+uw,L1,bx2+4,L1,ink,1,"3 3"); line(ux+uw+gap+uw,L2,bx2+4,L2,ink,1,"3 3");
+      line(bx2+2,L1,bx2+2,L2,teal,2);
+      label(bx2+8,(L1+L2)/2+4,"高度差 "+eq(diff)+" cm",13,"start",teal);
+    }
+    result(["h = "+d+" cm",lname+" ρ = "+rho.toFixed(1)+"×10³ kg/m³","p = ρgh = "+fmt(p)+" Pa"],
+      d===0 ? "拖黄点把探头往下放，看 U 形管两边的液面" :
+      "探头越深，U 形管两边液面高度差越大。同一深度，探头朝上、朝侧面、朝下都一样大；换成密度更大的液体，高度差更大");
+    return (x,y)=>({d:(y-sy)/u});
+  }
+
+  // ---------- 浮力：用测力计吊着铝块慢慢放进液体，看读数变小；浸没后再往下浮力不变 ----------
+  const BY={liquid:choice("liquid",LIQKEYS,"water")};
+  function buoyancy(w,h) {
+    const li=val("liquid",BY.liquid), [lname,rho,color]=LIQ[li], d=state.d, G=2.7, V=20*Math.min(d,5), Fb=rho*V/100, Fs=G-Fb;
+    // 吊绳 8 cm：铝块放到最深时测力计也还在液面上方
+    const u=Math.max(3,Math.min((h-22)/36,(w-60)/34)), base=h-10, Y=c=>base-c*u, bx=w*.36;
+    const level=11+V/100, bot=level-d, btop=bot+5, sTop=btop+17.5, sBot=btop+8;
+    // 测力计和铝块一起往下放：黄点在铝块上
+    svg("rect",{x:bx-1.4*u,y:Y(sTop),width:2.8*u,height:(sTop-sBot)*u,rx:5,fill:"#eef3f1",stroke:ink,"stroke-width":1.8});
+    svg("circle",{cx:bx,cy:Y(sTop+.6),r:.55*u,fill:"none",stroke:ink,"stroke-width":1.8});
+    const z=Y(sTop-1), full=(sTop-sBot-2)*u, at=v=>z+full*v/5;
+    for (let v=0;v<=5;v+=.5) { const big=v%1===0; line(bx+.2*u,at(v),bx+(big?1:.6)*u,at(v),ink,big?1.4:1); if (big) label(bx-.3*u,at(v)+4,String(v),10,"end",ink); }
+    line(bx-.2*u,at(Fs),bx+1.2*u,at(Fs),red,2.5);
+    label(bx+1.8*u,at(Fs)+4,"F示 "+eq(Fs)+" N",13,"start",red);
+    line(bx,Y(sBot),bx,Y(btop),ink,1.6);
+    // 烧杯和液体：液体画在铝块上面（半透明），看得出浸入了多少
+    const bw=14*u;
+    grab(svg("rect",{x:bx-2*u,y:Y(btop),width:4*u,height:5*u,rx:2,fill:"#b9c3cc",stroke:ink,"stroke-width":1.8}));
+    svg("rect",{x:bx-bw/2,y:Y(level),width:bw,height:level*u,fill:color,"fill-opacity":.72,stroke:"none"});
+    line(bx-bw/2,Y(level),bx+bw/2,Y(level),"#5f9fc6",2);
+    svg("polyline",{points:[[bx-bw/2,Y(16)],[bx-bw/2,base],[bx+bw/2,base],[bx+bw/2,Y(16)]].map(q=>q.join(",")).join(" "),fill:"none",stroke:ink,"stroke-width":2.5});
+    label(bx+bw/2+8,Y(level)+4,lname,13,"start",ink);
+    if (V) label(bx+bw/2+8,Y(level)+22,"V排 = "+V+" cm³",13,"start",teal);
+    knob(bx,Y(bot+2.5),"d","铝块，浸入深度 "+d+" 厘米","浸入 "+d+" 厘米，浮力 "+fmt(Fb)+" 牛",true,8);
+    result(["G = 2.7 N","F示 "+eq(Fs)+" N","F浮 = G − F示 "+eq(Fb)+" N"],
+      d===0 ? "拖铝块上的黄点，把它慢慢放进"+lname+"里，看测力计读数怎么变" :
+      d<5 ? "浸入越多，排开"+lname+"的体积越大，浮力越大" :
+      d===5 ? "刚好浸没：F浮 = ρ液 g V排 = "+fmt(Fb)+" N，等于排开的"+lname+"受到的重力" :
+      "浸没以后再往下，排开液体的体积不变，浮力也不变：浮力和浸没的深度无关");
+    return (x,y)=>({d:11+2.5-(base-y)/u});
+  }
+
+  // ---------- 滑轮：拖绳子末端的黄点拉，看拉力和绳端移动的距离 ----------
+  const KINDS=[["定滑轮",1,"fixed"],["动滑轮",2,"movable"],["滑轮组（2 段绳子）",2,"block2"],["滑轮组（3 段绳子）",3,"block3"]];
+  const PL={kind:choice("kind",KINDS.map(x=>x[2]),"fixed")};
+  function pulley(w,h) {
+    const ki=val("kind",PL.kind), [kname,n]=KINDS[ki], hh=state.h, s=n*hh, G=spec.load||6, gd=ki===0 ? 0 : (spec.pulleyWeight||0), F=(G+gd)/n;
+    const u=Math.max(3,Math.min((h-24)/56,(w-60)/34)), T=14, cx=w*.4, X=c=>cx+c*u, Y=c=>T+c*u, rope="#8a5a2b";
+    hatch(X(-9),X(9),T);
+    const seg=(a,b)=>line(X(a[0]),Y(a[1]),X(b[0]),Y(b[1]),rope,2.2);
+    const arc=(a,b,r,sweep)=>svg("path",{d:"M"+X(a[0])+","+Y(a[1])+" A"+r*u+","+r*u+" 0 0 "+sweep+" "+X(b[0])+","+Y(b[1]),fill:"none",stroke:rope,"stroke-width":2.2});
+    const wheel=(x,y,r)=>{ svg("circle",{cx:X(x),cy:Y(y),r:r*u,fill:paper,stroke:ink,"stroke-width":2.4}); dot(X(x),Y(y),Math.max(2.5,u*.35),ink); };
+    const load=(x,y)=>{ svg("rect",{x:X(x-4),y:Y(y),width:8*u,height:7*u,rx:3,fill:"#d7dedc",stroke:ink,"stroke-width":2}); label(X(x),Y(y+4.6),"G",15,"middle",ink); return y+7; };
+    let hand, handDown, bottom;
+    if (ki===0) {
+      const rf=3, fy=6;
+      line(X(0),T,X(0),Y(fy),ink,2.5);
+      seg([rf,fy],[rf,40-hh]); seg([-rf,fy],[-rf,22+hh]); arc([rf,fy],[-rf,fy],rf,0);
+      wheel(0,fy,rf); bottom=load(rf,40-hh); hand=[-rf,22+hh]; handDown=true;
+    } else if (ki===1) {
+      const rm=3, my=40-hh;
+      seg([-rm,0],[-rm,my]); arc([-rm,my],[rm,my],rm,0); seg([rm,my],[rm,32-2*hh]);
+      wheel(0,my,rm); line(X(0),Y(my),X(0),Y(my+rm+2),ink,2); bottom=load(0,my+rm+2); hand=[rm,32-2*hh]; handDown=false;
+    } else if (ki===2) {
+      const rf=3.5, rm=2.5, fy=6, my=40-hh, hook=fy+rf+1.2;
+      line(X(0),T,X(0),Y(hook),ink,2.5);
+      seg([0,hook],[-rm,my]); arc([-rm,my],[rm,my],rm,0); seg([rm,my],[rf,fy]); arc([rf,fy],[-rf,fy],rf,0); seg([-rf,fy],[-rf,22+2*hh]);
+      wheel(0,fy,rf); wheel(0,my,rm); line(X(0),Y(my),X(0),Y(my+rm+2),ink,2); bottom=load(0,my+rm+2); hand=[-rf,22+2*hh]; handDown=true;
+    } else {
+      const rf=2.5, rm=3.5, fy=6, my=40-hh, hook=my-rm-1.2;
+      line(X(0),T,X(0),Y(fy),ink,2.5);
+      line(X(0),Y(my),X(0),Y(hook),ink,2);
+      seg([0,hook],[-rf,fy]); arc([-rf,fy],[rf,fy],rf,1); seg([rf,fy],[rm,my]); arc([rm,my],[-rm,my],rm,1); seg([-rm,my],[-rm,34-3*hh]);
+      wheel(0,fy,rf); wheel(0,my,rm); line(X(0),Y(my),X(0),Y(my+rm+2),ink,2); bottom=load(0,my+rm+2); hand=[-rm,34-3*hh]; handDown=false;
+    }
+    // 拉力箭头、物体升高 h 和绳端移动 s 的标记
+    const [hx,hy]=hand;
+    arrow(X(hx),Y(hy),X(hx),Y(hy+(handDown?5:-5)),teal,2.6);
+    label(X(hx)-10,Y(hy+(handDown?4:-3.4)),"F",15,"end",teal);
+    const h0=bottom+hh, mark=X(7.5);
+    if (hh) {
+      line(X(4.5),Y(h0),mark+6,Y(h0),faint,1.5,"4 4");
+      line(mark,Y(h0),mark,Y(bottom),teal,2);
+      label(mark+6,Y(bottom-hh/2)+4,"h",13,"start",teal);
+      const s0=hy+(handDown?-s:s), sx=X(hx-2.2);
+      line(X(hx-1),Y(s0),sx-4,Y(s0),faint,1.5,"4 4");
+      line(sx,Y(s0),sx,Y(hy),gold,3);
+      label(sx-4,Y((s0+hy)/2)+4,"s",13,"end",ink);
+    }
+    knob(X(hx),Y(hy),"h","绳子末端，往"+(handDown?"下":"上")+"拉","绳端移动 "+s+" 厘米，物体升高 "+hh+" 厘米",handDown,9);
+    result(["G = "+G+" N"].concat(gd ? ["G动 = "+gd+" N"] : [],["F "+eq(F)+" N","h = "+fmt(hh/100)+" m","s = "+fmt(s/100)+" m"]),
+      ki===0 ? "定滑轮不省力（F = G），但能改变用力的方向：往下拉，物体往上走；绳端移动的距离和物体升高的一样" :
+      n+" 段绳子吊着动滑轮：F = "+(gd ? "(G + G动)" : "G")+" / "+n+"，省力；但绳端要移动 s = "+n+"h，费距离"+
+      (ki===2 ? "；定滑轮还把用力方向改成了往下拉" : "")+(gd ? "；机械效率 η = G / (G + G动) "+eq(100*G/(G+gd))+"%" : ""));
+    return (x,y)=>{
+      const c=(y-T)/u;
+      return {h:[c-22,(32-c)/2,(c-22)/2,(34-c)/3][ki]};
+    };
+  }
+
   // ---------- 电路：点开关合上或断开，点灯泡拧下或装回，看哪些灯亮 ----------
   function initCircuit() {
     const n=spec.bulbs, parallel=spec.layout==="parallel", branch=parallel && spec.branchSwitch===true;
@@ -1456,7 +1716,8 @@
   if (spec.type==="counters") { initCounters(); return; }
 
   // 其余演示通过图形或滑块改变一个或多个参数。
-  const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever}[spec.type];
+  const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever,
+    spring,friction,pressure,liquid,buoyancy,pulley}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -1500,6 +1761,29 @@
         if (!(spec.fixed||[]).includes(side+field[0].toUpperCase()+field.slice(1))) control(k,name,1,10,spec[side][field]);
       }
       break;
+    case "spring": control("n","挂几个钩码",0,10,spec.n||0,n=>n+" 个"); break;
+    case "friction":
+      if (!fixedHas("surface")) control("surface","接触面",0,2,FR.surface,i=>SURF[i][0]);
+      if (!fixedHas("weights")) control("weights","木块上加砝码",0,2,FR.weights,n=>n+" 个");
+      control("F","拉力",0,12,spec.pull||0,n=>fmt(n)+" N",.5);
+      break;
+    case "pressure":
+      if (!fixedHas("face")) control("face","砖块怎么放",0,2,PR.face,i=>FACES[i][0]);
+      if (!fixedHas("weights")) control("weights","砖上加砝码",0,2,PR.weights,n=>n+" 个");
+      break;
+    case "liquid":
+      if (!fixedHas("liquid")) control("liquid","液体",0,2,LQ.liquid,i=>LIQ[i][0]);
+      if (!fixedHas("dir")) control("dir","探头朝向",0,2,LQ.dir,i=>DIRS[i][0]);
+      param("d",0,20,spec.depth ?? 5);
+      break;
+    case "buoyancy":
+      if (!fixedHas("liquid")) control("liquid","液体",0,2,BY.liquid,i=>LIQ[i][0]);
+      param("d",0,10,spec.depth||0);
+      break;
+    case "pulley":
+      if (!fixedHas("kind")) control("kind","装置",0,3,PL.kind,i=>KINDS[i][0]);
+      param("h",0,10,0);
+      break;
   }
   if (!byId("controls").children.length) byId("controls").remove();
   let pick, focusSel=null;
@@ -1529,7 +1813,8 @@
     const d=e.target.dataset || {}, dir={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[e.key];
     if ("knob" in d) {
       const s=sliders.find(x=>x.key===d.knob);
-      const n=dir ? state[s.key]+dir*s.step : e.key==="Home" ? s.min : e.key==="End" ? s.max : null;
+      const sign=("flip" in d) && (e.key==="ArrowUp" || e.key==="ArrowDown") ? -1 : 1;
+      const n=dir ? state[s.key]+sign*dir*s.step : e.key==="Home" ? s.min : e.key==="End" ? s.max : null;
       if (n==null) return;
       e.preventDefault();
       focusSel='[data-knob="'+d.knob+'"]';

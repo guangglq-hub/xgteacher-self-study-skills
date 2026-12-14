@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xglib as X  # noqa: E402
+import demo as D  # noqa: E402
 
 
 def subject_arg(a, node=None):
@@ -80,7 +81,12 @@ def main():
             X.fail("请给出编号")
         g = X.Graph(X.subject_of(a.arg))
         if a.cmd == "node":
-            X.emit(g.detail(a.arg, lr if lr.exists else None))
+            d = g.detail(a.arg, lr if lr.exists else None)
+            d["demo"] = D.suggest(g, a.arg)
+            if d["demo"]:
+                d["demoHint"] = ("这一关有现成的画板：新授讲第一个点时就用 xg_open_demo 推到右侧，不用等孩子要。"
+                                 "demo[].spec 可以直接用（数值按要讲的内容改；spec 为 null 的按 build/demo.md 写）。")
+            X.emit(d)
         elif a.cmd == "backfill":
             if a.arg not in g.nodes:
                 X.fail(f"图谱里没有这个编号：{a.arg}")

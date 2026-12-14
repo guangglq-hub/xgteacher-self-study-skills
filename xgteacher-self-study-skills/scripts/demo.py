@@ -27,7 +27,17 @@ FIELDS = {
     "steps": {"items", "layout", "index"},
     "lever": {"left", "right", "fixed"},
     "circuit": {"layout", "bulbs", "branchSwitch", "closed", "flow"},
+    "spring": {"each", "n", "max"},
+    "friction": {"surface", "weights", "pull", "fixed"},
+    "pressure": {"face", "weights", "fixed"},
+    "liquid": {"liquid", "depth", "dir", "fixed"},
+    "buoyancy": {"liquid", "depth", "fixed"},
+    "pulley": {"kind", "load", "pulleyWeight", "fixed"},
 }
+# 力学画板里能用 fixed 锁住（不给滑块）的量
+MECH_FIXED = {"friction": ("surface", "weights"), "pressure": ("face", "weights"),
+              "liquid": ("liquid", "dir"), "buoyancy": ("liquid",), "pulley": ("kind",)}
+LIQUIDS = ("alcohol", "water", "brine")
 LEVER_FIXED = ("leftWeight", "leftArm", "rightWeight", "rightArm")
 COMMON = {"node", "type", "title", "question", "hide"}
 # 函数图像每种形式的参数：范围和步长与画板上的滑块一致
@@ -236,6 +246,46 @@ def validate(spec):
                 raise ValueError(f"{key} 写 true 或 false")
         if spec.get("branchSwitch") and spec.get("layout") != "parallel":
             raise ValueError("branchSwitch（每条支路一个开关）只用在并联 parallel")
+    elif kind == "spring":
+        if type(spec.get("each", 100)) is not int or spec.get("each", 100) not in (50, 100, 200):
+            raise ValueError("each（每个钩码多少克）写 50、100 或 200")
+        if type(spec.get("max", 5)) is not int or spec.get("max", 5) not in (2, 5, 10):
+            raise ValueError("max（测力计量程，牛）写 2、5 或 10")
+        if "n" in spec:
+            integer("n", 0, 10)
+    elif kind in MECH_FIXED:
+        fixed = spec.get("fixed", [])
+        allowed = MECH_FIXED[kind]
+        if not isinstance(fixed, list) or not set(fixed) <= set(allowed) or len(set(fixed)) != len(fixed):
+            raise ValueError("fixed 从 " + "、".join(allowed) + " 里选")
+        if kind == "friction":
+            option("surface", ("wood", "cloth", "towel"))
+            if "weights" in spec:
+                integer("weights", 0, 2)
+            pull = spec.get("pull", 0)
+            if type(pull) not in (int, float) or not 0 <= pull <= 12 or pull * 2 != int(pull * 2):
+                raise ValueError("pull（初始拉力，牛）写 0 到 12，每格 0.5")
+        elif kind == "pressure":
+            option("face", ("flat", "side", "up"))
+            if "weights" in spec:
+                integer("weights", 0, 2)
+            if len(fixed) == 2:
+                raise ValueError("放法和砝码至少留一个能动")
+        elif kind == "liquid":
+            option("liquid", LIQUIDS)
+            option("dir", ("up", "side", "down"))
+            if "depth" in spec:
+                integer("depth", 0, 20)
+        elif kind == "buoyancy":
+            option("liquid", LIQUIDS)
+            if "depth" in spec:
+                integer("depth", 0, 10)
+        else:
+            option("kind", ("fixed", "movable", "block2", "block3"))
+            if "load" in spec:
+                integer("load", 1, 20)
+            if "pulleyWeight" in spec:
+                integer("pulleyWeight", 0, 4)
     else:
         text(spec, "xLabel", 12)
         text(spec, "yLabel", 12)
@@ -257,6 +307,81 @@ def validate(spec):
                 raise ValueError("各组的 x 要严格递增")
             if "note" in point:
                 text(point, "note", 48)
+
+
+# ---------- 知识点 → 现成画板：kg.py node 带上，小高老师讲这一关时直接开图，不用等孩子要 ----------
+# 每条：(学科, 适用的书（编号前缀，空表示都行）, 匹配知识点名字 / 小节 / 单元的正则, 画板种类, 用它看什么)
+# 先比名字，名字对不上再比小节、单元；排在前面的优先（浮力在压强前，杠杆在摩擦前）。
+SUGGEST = [
+    ("physics", (), r"浮力|阿基米德|排开|浮沉|排水量|漂浮|悬浮", "buoyancy", "测力计吊着铝块慢慢放进液体，看浮力怎么变、浸没后和深度无关"),
+    ("physics", (), r"液体.*压强|液体压强|连通器|ρ ?g ?h|压强计", "liquid", "压强计探头往下放，看深度、液体密度和压强的关系"),
+    ("physics", (), r"压强|压力|受力面积|帕斯卡", "pressure", "砖块平放、侧放、竖放压海绵，看压力和受力面积怎样影响压强"),
+    ("physics", (), r"滑轮|机械效率|有用功|额外功|总功", "pulley", "拉绳子，看拉力是物重的几分之一、绳端要拉多长"),
+    ("physics", (), r"杠杆|力臂|支点", "lever", "挪钩码，看两边钩码数 × 格数相等才平衡"),
+    ("physics", (), r"弹簧|弹力|弹性|测力计|重力", "spring", "一个个挂钩码，看重力和质量成正比、弹簧伸长和拉力成正比"),
+    ("physics", (), r"摩擦|二力平衡|力的平衡|平衡力|牛顿第一|惯性|受力分析", "friction", "慢慢加大拉力，看没拉动、匀速、加速时各个力的大小"),
+    ("physics", (), r"电路|串联|并联|开关|电流|通路|断路|短路", "circuit", "合开关、拧灯泡，看电流怎么走、哪些灯亮"),
+    ("math", (), r"函数", "function", "改一个参数看图像怎么变"),
+    ("math", (), r"分数|分母|分子|几分之", "fraction", "在纸带或圆饼上涂一涂"),
+    ("math", (), r"数轴|相反数|绝对值|负数|有理数", "numberline", "在数轴上走一走"),
+    ("math", (), r"三角形", "triangle", "拖顶点，看内角和、边长、面积"),
+    ("math", (), r"长方形|正方形|周长|面积", "rectangle", "拉长边，看面积和周长怎么变"),
+    ("math", ("math_1", "math_2", "math_3", "math_4"), r"钟|时、分|几时|经过的时间|时间", "clock", "拖分针，看时针跟着走多少"),
+    ("math", ("math_1", "math_2"), r"凑十|破十|进位加|退位减|20 ?以内|十几", "counters", "点圆片，看凑十、破十"),
+    ("math", ("math_1", "math_2", "math_3", "math_4"), r"除法|平均分|余数", "groups", "平均分，看每份几个、剩下几个"),
+    ("math", ("math_1", "math_2", "math_3", "math_4"), r"乘法|几个几|口诀", "array", "几排几个，看乘法"),
+    ("math", (), r"和差|和倍|差倍|线段图|比多少|多多少|少多少", "bars", "拖线段，看多多少、几倍"),
+    ("math", (), r"相遇|追及|行程", "motion", "拖时间，看两个点怎么走"),
+    ("math", (), r"统计|折线|条形", "series", "在数据图上一个个点过去看"),
+    ("biology", (), r"消化|循环|呼吸|光合|蒸腾|发育|生殖|反射|食物链|过程", "steps", "一步亮一块，看过程"),
+    ("chemistry", (), r"实验|操作|步骤|过滤|蒸发|制取|过程", "steps", "一步亮一块，看操作顺序"),
+]
+# 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
+EXAMPLES = {
+    "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
+    "array": {"type": "array", "title": "一排有四个", "rows": 2, "cols": 4},
+    "numberline": {"type": "numberline", "title": "在数轴上走", "from": -6, "to": 6, "start": -2, "end": 0},
+    "motion": {"type": "motion", "title": "两点相向而行", "from": 0, "to": 12,
+               "frames": [{"t": 0, "p": 0, "q": 12}, {"t": 4, "p": 4, "q": 4}]},
+    "rectangle": {"type": "rectangle", "title": "长方形", "w": 5, "h": 3, "show": "both"},
+    "clock": {"type": "clock", "title": "钟面", "h": 3, "m": 0},
+    "groups": {"type": "groups", "title": "平均分", "mode": "divide", "total": 13, "groups": 4},
+    "counters": {"type": "counters", "title": "凑十", "count": 9, "mode": "add", "n": 0},
+    "bars": {"type": "bars", "title": "比一比", "rows": [{"label": "甲", "value": 30}, {"label": "乙", "value": 18, "move": True}]},
+    "function": {"type": "function", "title": "一次函数", "form": "linear", "params": {"k": 1, "b": 0}},
+    "triangle": {"type": "triangle", "title": "拖一拖三角形", "points": [[1, 1], [9, 1], [4, 6]]},
+    "lever": {"type": "lever", "title": "让杠杆平衡", "left": {"weight": 3, "arm": 4}, "right": {"weight": 2, "arm": 3},
+              "fixed": ["leftWeight", "leftArm"]},
+    "circuit": {"type": "circuit", "title": "串联电路", "layout": "series", "bulbs": 2, "closed": True},
+    "spring": {"type": "spring", "title": "挂钩码", "n": 0},
+    "friction": {"type": "friction", "title": "拉木块"},
+    "pressure": {"type": "pressure", "title": "砖块压海绵"},
+    "liquid": {"type": "liquid", "title": "液体内部的压强", "depth": 0},
+    "buoyancy": {"type": "buoyancy", "title": "浮力"},
+    "pulley": {"type": "pulley", "title": "滑轮", "kind": "fixed"},
+}
+
+
+def suggest(graph, node):
+    """这一关有没有现成的画板：最多两种，带能直接用的参数。"""
+    n = graph.nodes.get(node) or {}
+    if n.get("kind") not in ("concept", "skill"):
+        return []
+    where = graph.where(node)
+    texts = [n.get("name", ""), where.get("section") or "", where.get("unitName") or ""]
+    out = []
+    for text in texts:
+        for subject, books, pattern, kind, use in SUGGEST:
+            if (subject == graph.subject and (not books or node.startswith(books))
+                    and re.search(pattern, text) and kind not in [o["type"] for o in out]):
+                example = EXAMPLES.get(kind)
+                out.append({"type": kind, "use": use,
+                            "spec": dict({"node": node}, **example) if example else None})
+            if len(out) == 2:
+                return out
+        if out:
+            return out
+    return out
 
 
 def render(spec):
@@ -291,6 +416,12 @@ ACTIONS = {
     "steps": "点下一块方块，一步一步往下看",
     "lever": "拖钩码挂的位置，或用滑块改钩码个数",
     "circuit": "点开关合上或断开，点灯泡把它拧下来或装回去",
+    "spring": "用下面的加减号一个一个挂钩码，看指针往下走多少",
+    "friction": "用下面的滑块慢慢加大拉力，看木块什么时候开始动",
+    "pressure": "换砖块的放法、加砝码，看海绵陷多深",
+    "liquid": "拖探头上的黄点往下放，看 U 形管两边液面的高度差",
+    "buoyancy": "拖铝块上的黄点，把它慢慢放进液体里，看测力计读数怎么变",
+    "pulley": "拖绳子末端的黄点拉绳子，看拉力多大、绳端要拉多长",
 }
 
 

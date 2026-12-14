@@ -95,6 +95,7 @@ python3 <skill>/scripts/learner.py status
 
 - **你的工具里有 `xg_open_practice`、`xg_open_map`**（说明右侧互动面板接好了）：右侧是孩子的**学习台**——一个常驻页面，闯关地图、关卡详情（点哪关就浮在哪）、做题都在这一个页面里，不开新页面、新标签：
   - 一个任务里先用 `xg_open_map` 打开学习台一次（`workspace` 填孩子工作空间的绝对路径），之后不要反复打开。
+  - **该开图就开图，不等孩子要。** `kg.py node` 返回 `demo` 的关卡，新授讲第一个点时就把画板推到右侧（`demo[].spec` 可以直接用），让孩子边动手边回答。
   - 画图时优先给 `xg_open_demo` 直接传 `{workspace, spec}`，从[内置图形](build/demo.md)选类型和参数，记下返回的 `session`。无需先生成文件或写页面。仅在 `deskOpen:false` 且面板可用时补开一次 `xg_open_map`。
   - 让孩子在原图上试。分数图直接点纸带或圆饼上的一份涂色，再点擦掉，可以隔着选或按住划过多份。分数图没有滑块；计数图点圆片，钟面拖分针，逐步图点方块。其他图可以拖动滑块。每次只问一个短问题，等孩子回答。
   - 从孩子的回答确认他理解了这张图要说明的变化，或孩子要求擦掉时，调用 `xg_clear_demo {workspace, session}`。同一张图还有疑问就保留。要对照孩子说的和图上做的，用 `xg_demo_state {workspace, session}` 只读地看一眼（不判分，不对孩子提）。不等交卷，擦图不加星。没接学习台或页面过旧时才用 `demo.py build` 的离线网页，独立网页由孩子自行关闭。
@@ -151,7 +152,7 @@ python3 <skill>/scripts/learner.py status
 
 ## 孩子要能看见
 
-图能帮助观察时再画。能直接聊清楚的一问一答，不要为每次回复做一张新图。适合动手的内容用[互动演示](build/demo.md)，没有合适的图就用简短例子继续对话。练习题的配图见 [build/visuals.md](build/visuals.md)。
+图谱给了现成画板（`kg.py node` 的 `demo`）的关卡，新授一开始就开图，一张图聊几轮。别的时候图能帮助观察时再画。能直接聊清楚的一问一答，不要为每次回复做一张新图。适合动手的内容用[互动演示](build/demo.md)，没有合适的图就用简短例子继续对话。练习题的配图见 [build/visuals.md](build/visuals.md)。
 
 ## 和孩子说话
 

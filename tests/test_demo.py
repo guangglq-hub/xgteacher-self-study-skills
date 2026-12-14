@@ -236,6 +236,23 @@ class Demo(unittest.TestCase):
             dict(type="circuit", layout="series", bulbs=2, flow="off"),
             dict(type="fraction", parts=4, shade=1, lock="first"),
             dict(type="fraction", parts=4, shade=1, compare={"parts": 8, "shade": 0}, lock="top"),
+            dict(type="spring", each=150),
+            dict(type="spring", max=3),
+            dict(type="spring", n=11),
+            dict(type="friction", surface="ice"),
+            dict(type="friction", pull=12.5),
+            dict(type="friction", pull=1.2),
+            dict(type="friction", fixed=["pull"]),
+            dict(type="pressure", face="tilt"),
+            dict(type="pressure", fixed=["face", "weights"]),
+            dict(type="liquid", liquid="oil"),
+            dict(type="liquid", depth=21),
+            dict(type="buoyancy", depth=11),
+            dict(type="buoyancy", fixed=["depth"]),
+            dict(type="pulley", kind="block4"),
+            dict(type="pulley", load=0),
+            dict(type="pulley", pulleyWeight=5),
+            dict(type="spring", fixed=["n"]),
         ]
         for invalid in bad:
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
@@ -261,6 +278,36 @@ class Demo(unittest.TestCase):
                      dict(common, type="steps", items=[dict(label="甲"), dict(label="乙")])):
             self.assertNotIn("滑块", demo.interaction_prompt(spec))
         self.assertIn("点圆片", demo.interaction_prompt(dict(common, type="counters", count=12)))
+
+    def test_mechanics_boards_and_proactive_suggestions(self):
+        common = dict(node="physics_8b_rjb_cpt51", title="试一试")
+        for spec in (dict(type="spring", each=200, max=10, n=4), dict(type="friction", surface="towel", weights=2, pull=7.5, fixed=["surface"]),
+                     dict(type="pressure", face="up", weights=1, fixed=["face"]), dict(type="liquid", liquid="brine", depth=20, dir="side"),
+                     dict(type="buoyancy", liquid="alcohol", depth=10, fixed=["liquid"]),
+                     dict(type="pulley", kind="block3", load=20, pulleyWeight=4, fixed=["kind"])):
+            with self.subTest(spec=spec["type"]):
+                demo.validate(dict(common, **spec))
+                self.assertIn('"type": "' + spec["type"] + '"', demo.render(dict(common, **spec)))
+                self.assertIn(demo.ACTIONS[spec["type"]], demo.interaction_prompt(dict(common, **spec)))
+        # 知识点 → 现成画板：力学各章都能找到对应的图，参数能直接用
+        g = X.Graph("physics")
+        want = {"physics_8b_rjb_cpt16": "spring", "physics_8b_rjb_cpt26": "friction", "physics_8b_rjb_cpt33": "pressure",
+                "physics_8b_rjb_cpt37": "liquid", "physics_8b_rjb_cpt59": "buoyancy", "physics_8b_rjb_cpt90": "pulley",
+                "physics_8b_rjb_cpt84": "lever", "physics_9_rjb_cpt47": "circuit"}
+        for node, kind in want.items():
+            with self.subTest(node=node):
+                got = demo.suggest(g, node)
+                self.assertEqual(got[0]["type"], kind)
+                demo.validate(got[0]["spec"])
+                self.assertEqual(got[0]["spec"]["node"], node)
+        self.assertEqual(demo.suggest(X.Graph("math"), "math_3a_rjb_cpt26")[0]["type"], "fraction")
+        self.assertEqual(demo.suggest(g, "physics_8b_rjb_exe1"), [])   # 习题不给画板
+        for kind, example in demo.EXAMPLES.items():
+            demo.validate(dict(example, node="physics_8b_rjb_cpt51"))
+        out = self.run_cli("kg.py", "node", "physics_8b_rjb_cpt59")
+        self.assertEqual(out["demo"][0]["type"], "buoyancy")
+        self.assertIn("不用等孩子要", out["demoHint"])
+        self.assertIn("demo", panel.INSTRUCTIONS)
 
     def test_teacher_can_read_board_state_without_grading(self):
         self.run_cli("learner.py", "init", "--nickname", "小禾", "--birth", "2018-03", "--grade", "3",
