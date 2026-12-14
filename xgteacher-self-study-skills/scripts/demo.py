@@ -62,6 +62,9 @@ FIELDS = {
     "quad": {"side", "angle"},
     "vector": {"mode", "a", "b", "k"},
     "conic": {"mode", "a", "b", "p"},
+    "chance": {"mode", "trials", "red", "white", "sum"},
+    "stats": {"labels", "values", "chart"},
+    "scatter": {"r", "residual"},
 }
 # 知识点名字里的关键词 → 画板用哪个模式（先对上的先用）
 MODE_WORDS = {
@@ -69,6 +72,8 @@ MODE_WORDS = {
     "vector": [("数量积|夹角|垂直|投影|模|长度", "dot"), ("基本定理|基底|分解|坐标表示|中点|按比", "basis"), ("数乘|共线|平行", "scale"),
                ("减法|相反", "sub")],
     "conic": [("双曲线|渐近线", "hyperbola"), ("抛物线|准线", "parabola")],
+    "chance": [("样本点|样本空间|古典|基本事件|互斥|对立|并事件|交事件|包含", "two"), ("骰子", "dice"), ("摸|球|袋|可能性", "bag")],
+    "stats": [("扇形", "pie"), ("正字|划记|统计表|记录|收集|整理", "table")],
 }
 TRAITS = {"height": "D", "color": "Y", "shape": "R", "eyelid": "A"}
 MOLECULES = {"alkane": ("methane", "ethane", "propane", "butane", "isobutane", "pentane", "isopentane", "neopentane"),
@@ -483,6 +488,39 @@ def validate(spec):
                     raise ValueError("抛物线只写 p；椭圆、双曲线写 a、b")
                 if type(v) not in (int, float) or not (.5 if key == "p" else 1) <= v <= 6 or (v * 2) % 1:
                     raise ValueError(f"{key} 写 {'0.5' if key == 'p' else '1'} 到 6，每格 0.5")
+    elif kind == "chance":
+        option("mode", ("coin", "dice", "two", "bag"))
+        mode = spec.get("mode", "coin")
+        if "trials" in spec:
+            integer("trials", 0, 1000)
+            if spec["trials"] % 10 or mode == "two":
+                raise ValueError("trials（试验次数）每格 10，不用在 mode: two")
+        for key in ("red", "white"):
+            if key in spec:
+                if mode != "bag":
+                    raise ValueError("red、white 只用在 mode: bag")
+                integer(key, 0, 9)
+        if "sum" in spec:
+            if mode != "two":
+                raise ValueError("sum 只用在 mode: two")
+            integer("sum", 2, 12)
+    elif kind == "stats":
+        option("chart", ("bar", "pie", "table"))
+        labels, values = spec.get("labels"), spec.get("values")
+        if labels is not None and (not isinstance(labels, list) or not 2 <= len(labels) <= 6
+                                   or any(not isinstance(x, str) or not 1 <= len(x) <= 6 for x in labels)):
+            raise ValueError("labels 写 2 到 6 个类别，每个最多 6 个字")
+        if values is not None and (not isinstance(values, list) or any(type(v) is not int or not 0 <= v <= 30 for v in values)):
+            raise ValueError("values 写 0 到 30 的整数")
+        if (labels is None) != (values is None) or labels and len(labels) != len(values):
+            raise ValueError("labels 和 values 要一起写，个数一样")
+    elif kind == "scatter":
+        if "r" in spec:
+            r = spec["r"]
+            if type(r) not in (int, float) or not -1 <= r <= 1 or round(r * 10, 6) % 1:
+                raise ValueError("r 写 −1 到 1，每格 0.1")
+        if "residual" in spec and type(spec["residual"]) is not bool:
+            raise ValueError("residual 写 true 或 false")
     elif kind == "energy":
         if type(spec.get("height", 2)) is not int or spec.get("height", 2) not in (1, 2, 3):
             raise ValueError("height（释放高度，米）写 1、2 或 3")
@@ -628,6 +666,10 @@ SUGGEST = [
     ("math", ("math_bx2",), r"向量|余弦定理|正弦定理", "vector", "拖向量的终点，看坐标运算"),
     ("math", ("math_xzxbx1",), r"椭圆|双曲线|抛物线|离心率|焦点|准线|渐近线|圆锥曲线|焦距|长轴|短轴|实轴|虚轴", "conic",
      "拖曲线上的点，看它到焦点的距离"),
+    ("math", (), r"概率|可能性|随机事件|必然事件|不可能事件|古典概型|频率|样本点|样本空间|互斥|对立事件|相互独立|摸球|硬币|骰子|等可能|基本事件|并事件|交事件",
+     "chance", "做很多次试验，看频率怎么靠近概率"),
+    ("math", (), r"相关|散点图|回归|残差|最小二乘|决定系数|成对数据", "scatter", "改相关程度，看散点图和回归直线"),
+    ("math", (), r"统计表|统计图|条形图|扇形图|数据收集|收集数据|整理数据|调查|划记|正字|频数|复式统计|数据的", "stats", "改数量，换条形图、扇形图、统计表"),
     ("math", (), r"函数", "function", "改一个参数看图像怎么变"),
     ("math", (), r"分数|分母|分子|几分之", "fraction", "在纸带或圆饼上涂一涂"),
     ("math", (), r"数轴|相反数|绝对值|负数|有理数", "numberline", "在数轴上走一走"),
@@ -652,7 +694,8 @@ LABELS = {"fraction": "分数", "array": "点阵", "numberline": "数轴", "moti
           "particles": "分子运动", "atom": "原子结构", "reaction": "化学方程式配平",
           "wave": "波和振动", "magnet": "磁场", "field": "电场",
           "genetics": "遗传图解", "ph": "酸碱度", "solution": "溶液的浓度", "organic": "有机物结构",
-          "circle": "圆的性质", "quad": "平行四边形", "vector": "平面向量", "conic": "圆锥曲线"}
+          "circle": "圆的性质", "quad": "平行四边形", "vector": "平面向量", "conic": "圆锥曲线",
+          "chance": "概率和频率", "stats": "统计图表", "scatter": "散点图和回归"}
 # 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
 EXAMPLES = {
     "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
@@ -694,6 +737,9 @@ EXAMPLES = {
     "quad": {"type": "quad", "title": "平行四边形的对角线", "side": 3, "angle": 60},
     "vector": {"type": "vector", "title": "向量的加法", "mode": "add", "a": [3, 1], "b": [1, 3]},
     "conic": {"type": "conic", "title": "椭圆的定义", "mode": "ellipse", "a": 5, "b": 3},
+    "chance": {"type": "chance", "title": "抛硬币的频率", "mode": "coin", "trials": 100},
+    "stats": {"type": "stats", "title": "最喜欢的水果", "chart": "bar"},
+    "scatter": {"type": "scatter", "title": "成对数据的相关性", "r": 0.8},
 }
 
 
@@ -797,6 +843,11 @@ def suggest(graph, node):
                         example["mode"] = word
                         if word == "scale":
                             example.pop("b", None)
+                        if kind == "chance" and word == "two":
+                            example.pop("trials", None)
+                        if kind == "stats":
+                            example["chart"] = word
+                            del example["mode"]
                         if kind == "conic":
                             example = {"type": "conic", "title": {"hyperbola": "双曲线", "parabola": "抛物线"}[word], "mode": word}
                 elif kind == "organic":
@@ -896,6 +947,9 @@ ACTIONS = {
     "quad": "拖顶点 D 或用下面的滑块改邻边和角，看什么时候变成矩形、菱形、正方形，对角线有什么性质",
     "vector": "拖向量终点的黄点，看坐标和运算结果",
     "conic": "拖曲线上的点 P，下面的滑块改 a、b（或 p），看到焦点的距离",
+    "chance": "用下面的滑块加试验次数、换一组试验，看频率怎么靠近概率；两个骰子时点格子选点数之和",
+    "stats": "拖直条的顶端改数量，下面的滑块换条形图、扇形图、统计表",
+    "scatter": "用下面的滑块改相关程度、显示残差、换一组数据，看相关系数和回归直线",
 }
 
 

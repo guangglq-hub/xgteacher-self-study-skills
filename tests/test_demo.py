@@ -427,6 +427,19 @@ class Demo(unittest.TestCase):
                          dict(type="vector", k=2), dict(type="conic", mode="parabola", a=2), dict(type="conic", p=2), dict(type="conic", a=6.3)):
             with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
                 demo.validate(dict({"node": "math_9a_rjb_cpt1", "title": "试一试"}, **bad_spec))
+        # 概率、统计图表、散点图
+        for name, kind, field, want in (("古典概型", "chance", "mode", "two"), ("扇形图", "stats", "chart", "pie"),
+                                        ("最小二乘法", "scatter", "type", "scatter"), ("正字记录法", "stats", "chart", "table")):
+            g = demo.graph("math")
+            node = next(i for i, n in g.nodes.items() if n["name"] == name and n["kind"] in ("concept", "skill"))
+            spec = next(x["spec"] for x in demo.suggest(g, node) if x["type"] == kind)
+            self.assertEqual(spec.get(field), want, name)
+        for bad_spec in (dict(type="chance", trials=15), dict(type="chance", mode="two", trials=10), dict(type="chance", red=3),
+                         dict(type="chance", mode="two", sum=13), dict(type="stats", labels=["甲"], values=[1]),
+                         dict(type="stats", labels=["甲", "乙"], values=[1]), dict(type="stats", values=[1, 2]),
+                         dict(type="scatter", r=1.5), dict(type="scatter", r=0.75)):
+            with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
+                demo.validate(dict({"node": "math_9a_rjb_cpt1", "title": "试一试"}, **bad_spec))
         # 过程类现成的逐步标注图、规律类现成的数据图
         for node, kind, title in (("biology_bx1_rjb_cpt212", "steps", "有丝分裂"), ("chemistry_9a_rjb_cpt3", "concept", None)):
             got = [s["spec"] for s in demo.suggest(demo.graph(X.subject_of(node)), node) if s["spec"]]

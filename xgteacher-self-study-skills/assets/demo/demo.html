@@ -2261,6 +2261,133 @@
     };
   }
 
+  // ---------- 概率：抛硬币、掷骰子看频率；两个骰子的样本空间；袋子里摸球 ----------
+  const seeded=seed=>{ let x=seed*2654435761%4294967296||1; return ()=>{ x^=x<<13; x>>>=0; x^=x>>>17; x^=x<<5; x>>>=0; return x/4294967296; }; };
+  function chance(w,h) {
+    const mode=spec.mode||"coin";
+    if (mode==="two") {
+      const S=state.s, n=6, cs=Math.min((w-60)/n,(h-60)/n,64), L=(w-n*cs)/2+12, T=(h-n*cs)/2+12;
+      let hit=0;
+      for (let i=1;i<=6;i++) { label(L+(i-.5)*cs,T-10,String(i),14,"middle","#1f7a6d"); label(L-14,T+(i-.5)*cs+5,String(i),14,"middle","#b5541a"); }
+      label(L-14,T-10,"＋",13,"middle","#6b7b8c");
+      for (let i=1;i<=6;i++) for (let j=1;j<=6;j++) {
+        const on=i+j===S; if (on) hit++;
+        svg("rect",{x:L+(j-1)*cs+2,y:T+(i-1)*cs+2,width:cs-4,height:cs-4,rx:6,fill:on?gold:"#f2f6f4",stroke:on?ink:"#c9d8d3"});
+        label(L+(j-.5)*cs,T+(i-.5)*cs+5,String(i+j),cs>40?15:12,"middle",ink);
+      }
+      result(["点数之和为 "+S,"有 "+hit+" 个样本点","P = "+hit+"/36"+(gcd(hit,36)>1&&hit?" = "+hit/gcd(hit,36)+"/"+36/gcd(hit,36):"")],
+        "掷两枚骰子，样本空间有 6 × 6 = 36 个等可能的样本点。古典概型：P(A) = A 包含的样本点个数 ÷ 样本点总数。和为 7 的可能最多");
+      return (px,py)=>{ const j=Math.floor((px-L)/cs)+1, i=Math.floor((py-T)/cs)+1; return i>=1&&i<=6&&j>=1&&j<=6?{s:i+j}:null; };
+    }
+    const N=state.n, rnd=seeded(state.seed*7919+(mode==="dice"?3:mode==="bag"?5:1));
+    let outcomes, faces, names, probs;
+    if (mode==="bag") {
+      const r=state.red, wt=state.white, tot=r+wt;
+      names=["红球","白球"]; probs=tot?[r/tot,wt/tot]:[0,0];
+      outcomes=Array.from({length:N},()=>rnd()<probs[0]?0:1);
+      // 袋子
+      const bw=Math.min(w*.32,170), bx=14, by=h*.18, bh=Math.min(h*.62,220);
+      svg("path",{d:`M${bx+10},${by} Q${bx},${by+bh} ${bx+bw/2},${by+bh} Q${bx+bw},${by+bh} ${bx+bw-10},${by} Z`,fill:"#f4e9d8",stroke:"#9b7b4e","stroke-width":2});
+      for (let i=0;i<tot;i++) { const c=i%4, rw=Math.floor(i/4); dot(bx+bw*.2+c*bw*.2,by+bh-22-rw*24,9,i<r?"#e06b5b":"#ffffff","#5d6d7e",1.5); }
+      label(bx+bw/2,by-8,"红 "+r+" 个，白 "+wt+" 个",13,"middle",ink);
+      faces=2;
+    } else if (mode==="dice") { names=["1","2","3","4","5","6"]; probs=Array(6).fill(1/6); outcomes=Array.from({length:N},()=>Math.floor(rnd()*6)); faces=6; }
+    else { names=["正面","反面"]; probs=[.5,.5]; outcomes=Array.from({length:N},()=>rnd()<.5?0:1); faces=2; }
+    const counts=Array(faces).fill(0); outcomes.forEach(o=>counts[o]++);
+    // 右边：第一个结果的频率随试验次数的变化
+    const L=mode==="bag"?Math.min(w*.32,170)+44:44, R=w-14, T=16, B=h-40, X=k=>L+k/1000*(R-L), Y=f=>B-f*(B-T);
+    line(L,T,L,B,ink,1.5); line(L,B,R,B,ink,1.5);
+    for (const f of [0,.5,1]) { line(L,Y(f),R,Y(f),"#e4ece9",1); label(L-6,Y(f)+4,fmt(f),11,"end","#6b7b8c"); }
+    for (const k of [0,500,1000]) label(X(k),B+16,String(k),11,"middle","#6b7b8c");
+    label(R,B+30,"试验次数",11,"end","#6b7b8c");
+    line(L,Y(probs[0]),R,Y(probs[0]),"#b5541a",1.5,"6 4");
+    label(R-4,Y(probs[0])-6,"概率 "+fmt(Math.round(probs[0]*1000)/1000),11,"end","#b5541a");
+    let c=0; const pts=[];
+    outcomes.forEach((o,k)=>{ if (o===0) c++; if (k%2===0||k===N-1) pts.push(X(k+1)+","+Y(c/(k+1))); });
+    if (pts.length) svg("polyline",{points:pts.join(" "),fill:"none",stroke:teal,"stroke-width":2});
+    label(L+6,T+12,(mode==="dice"?"掷出 1 点":"出现"+names[0])+"的频率",12,"start",teal);
+    knob(X(N),B,"n","试验次数","次",false,8);
+    const fr=N?counts[0]/N:0;
+    result(["做了 "+N+" 次",names.map((nm,i)=>(mode==="dice"?nm+" 点 ":nm)+counts[i]+" 次").join("，"),"频率 "+(N?eq(Math.round(fr*1000)/1000):"—")],
+      "试验次数少时，频率上下波动；次数越多，频率越稳定在概率附近，可以用频率估计概率。下面的滑块换一组试验，结果会不一样，但越来越接近的趋势不变");
+    return px=>({n:(px-L)/(R-L)*1000});
+  }
+
+  // ---------- 统计图：条形图、扇形图、统计表（正字记录） ----------
+  function stats(w,h) {
+    const labels=spec.labels||["苹果","香蕉","橘子","葡萄","西瓜"], vals=labels.map((_,i)=>state["v"+i]), tot=vals.reduce((a,b)=>a+b,0);
+    const chart=state.chart, cols=["#5b8ed6","#e0a33a","#e06b5b","#6aa86f","#9b72c9","#4bb3b0"];
+    const pct=v=>tot?v/tot*100:0;
+    if (chart===1) {
+      const R=Math.min(w,h)/2-40, cx=w/2, cy=h/2; let a0=-Math.PI/2;
+      if (!tot) svg("circle",{cx,cy,r:R,fill:"#f2f6f4",stroke:faint});
+      vals.forEach((v,i)=>{ if (!v) return; const a1=a0+v/tot*2*Math.PI;
+        const p0=[cx+R*Math.cos(a0),cy+R*Math.sin(a0)], p1=[cx+R*Math.cos(a1),cy+R*Math.sin(a1)];
+        svg("path",{d:v===tot?`M${cx-R},${cy} a${R},${R} 0 1 0 ${2*R},0 a${R},${R} 0 1 0 ${-2*R},0`:`M${cx},${cy} L${p0[0]},${p0[1]} A${R},${R} 0 ${a1-a0>Math.PI?1:0} 1 ${p1[0]},${p1[1]} Z`,fill:cols[i],stroke:"#fff","stroke-width":2});
+        const m=(a0+a1)/2, lx=cx+(R*.62)*Math.cos(m), ly=cy+(R*.62)*Math.sin(m);
+        if (v/tot>.06) { label(lx,ly,labels[i],12,"middle","#fff"); label(lx,ly+15,Math.round(pct(v))+"%",12,"middle","#fff"); }
+        a0=a1; });
+      const big=vals.indexOf(Math.max(...vals));
+      result(["共 "+tot,labels[big]+" 占 "+(tot?eq(Math.round(pct(vals[big])*10)/10):"0")+"%","圆心角 "+(tot?eq(Math.round(vals[big]/tot*3600)/10):"0")+"°"],
+        "扇形图表示各部分占总体的百分比：圆心角 = 360° × 百分比。适合看部分和整体的关系");
+      return null;
+    }
+    if (chart===2) {
+      const rowH=Math.min(40,(h-60)/(labels.length+1)), cw=[Math.min(110,w*.25),Math.min(w*.45,240),Math.min(90,w*.2)];
+      const tw=cw[0]+cw[1]+cw[2], L=(w-tw)/2, T=(h-rowH*(labels.length+2))/2;
+      const head=["类别","正字记录","人数"];
+      const rows=[head].concat(labels.map((l,i)=>[l,"",String(vals[i])])).concat([["合计","",String(tot)]]);
+      rows.forEach((r,k)=>{ let x=L; r.forEach((c,j)=>{ svg("rect",{x,y:T+k*rowH,width:cw[j],height:rowH,fill:k===0?"#e8f0ee":"#fffdf7",stroke:"#9db7c9"});
+        if (c) label(x+cw[j]/2,T+k*rowH+rowH/2+5,c,14,"middle",ink); x+=cw[j]; }); });
+      // 正字：每 5 个一个「正」，余下的画笔画
+      const strokes=[[[0,0],[1,0]],[[.5,0],[.5,1]],[[.5,.5],[.95,.5]],[[.18,.38],[.18,1]],[[0,1],[1,1]]];
+      labels.forEach((_,i)=>{ const v=vals[i], s=rowH*.55, x0=L+cw[0]+8, y0=T+(i+1)*rowH+(rowH-s)/2;
+        for (let g=0;g<Math.ceil(v/5);g++) { const n=Math.min(5,v-g*5), gx=x0+g*(s+6); if (gx+s>L+cw[0]+cw[1]) break;
+          for (let k=0;k<n;k++) { const [[a,b],[c,d]]=strokes[k]; line(gx+a*s,y0+b*s,gx+c*s,y0+d*s,"#a53b32",2); } } });
+      result(["共 "+tot+" 人"],"用「正」字记录：每一笔代表 1，一个「正」字是 5。统计表把收集到的数据整理清楚，最后一行是合计");
+      return null;
+    }
+    const L=44, R=w-14, T=20, B=h-40, n=labels.length, bw=(R-L)/n, top=Math.max(10,...vals), unit=top>10?2:1, Y=v=>B-v/(Math.ceil(top/unit)*unit)*(B-T);
+    line(L,T,L,B,ink,1.5); line(L,B,R,B,ink,1.5);
+    for (let v=0;v<=Math.ceil(top/unit)*unit;v+=unit) { line(L,Y(v),R,Y(v),"#e4ece9",1); label(L-6,Y(v)+4,String(v),11,"end","#6b7b8c"); }
+    labels.forEach((l,i)=>{ const x=L+i*bw+bw*.18, wd=bw*.64;
+      svg("rect",{x,y:Y(vals[i]),width:wd,height:B-Y(vals[i]),fill:cols[i],"data-handle":""});
+      label(x+wd/2,Y(vals[i])-6,String(vals[i]),13,"middle",ink); label(x+wd/2,B+16,l,12,"middle",ink);
+      knob(x+wd/2,Y(vals[i]),"v"+i,l,"人数",false,7); });
+    const big=vals.indexOf(Math.max(...vals)), small=vals.indexOf(Math.min(...vals));
+    result(["共 "+tot,"最多："+labels[big]+" "+vals[big],"最少："+labels[small]+" "+vals[small]],
+      "条形图用直条的长短表示数量的多少，一眼能比出谁多谁少。纵轴上一格代表 "+unit+(unit>1?"（一格代表几，要先看清楚）":""));
+    return (px,py)=>{ const i=clamp(Math.floor((px-L)/bw),0,n-1); return {["v"+i]:(B-py)/(B-T)*Math.ceil(top/unit)*unit}; };
+  }
+
+  // ---------- 成对数据：散点图、相关系数、回归直线、残差 ----------
+  function scatter(w,h) {
+    const target=state.r/10, n=16, rnd=seeded(11+state.seed);
+    const norm=()=>{ let u=0; for (let i=0;i<6;i++) u+=rnd(); return (u-3)/Math.sqrt(.5); };
+    const xs=[], zs=[];
+    for (let i=0;i<n;i++) { xs.push(1+i*0.6+rnd()*.5); zs.push(norm()); }
+    const mx=xs.reduce((a,b)=>a+b)/n, sx=Math.sqrt(xs.reduce((s,x)=>s+(x-mx)**2,0)/n);
+    // 让噪声和 x 不相关，再按目标相关系数混合
+    const zx=xs.map(x=>(x-mx)/sx); const mz=zs.reduce((a,b)=>a+b)/n;
+    let e=zs.map(z=>z-mz); const proj=e.reduce((s,v,i)=>s+v*zx[i],0)/n; e=e.map((v,i)=>v-proj*zx[i]);
+    const se=Math.sqrt(e.reduce((s,v)=>s+v*v,0)/n)||1; e=e.map(v=>v/se);
+    const ys=zx.map((z,i)=>5+1.6*(target*z+Math.sqrt(Math.max(0,1-target*target))*e[i]));
+    const my=ys.reduce((a,b)=>a+b)/n;
+    const sxy=xs.reduce((s,x,i)=>s+(x-mx)*(ys[i]-my),0), sxx=xs.reduce((s,x)=>s+(x-mx)**2,0), syy=ys.reduce((s,y)=>s+(y-my)**2,0);
+    const b=sxy/sxx, a=my-b*mx, r=syy?sxy/Math.sqrt(sxx*syy):0;
+    const L=40, R=w-14, T=14, B=h-36, X=x=>L+x/11*(R-L), Y=y=>B-y/10*(B-T);
+    line(L,T,L,B,ink,1.5); line(L,B,R,B,ink,1.5);
+    for (let v=0;v<=10;v+=2) { label(L-6,Y(v)+4,String(v),11,"end","#6b7b8c"); label(X(v),B+16,String(v),11,"middle","#6b7b8c"); }
+    label(R,B+30,"x",12,"end","#6b7b8c"); label(L+4,T+4,"y",12,"start","#6b7b8c");
+    svg("line",{x1:X(0),y1:Y(a),x2:X(11),y2:Y(a+b*11),stroke:"#b5541a","stroke-width":2.5});
+    if (state.res) xs.forEach((x,i)=>line(X(x),Y(ys[i]),X(x),Y(a+b*x),"#9b72c9",1.5,"3 3"));
+    xs.forEach((x,i)=>dot(X(x),Y(ys[i]),5,teal,"#fff",1.5));
+    const R2=r*r, kind=Math.abs(r)<.3?"几乎不线性相关":r>0?(r>.75?"较强的正相关":"正相关"):(r<-.75?"较强的负相关":"负相关");
+    result(["r "+eq(Math.round(r*100)/100)+"，"+kind,"ŷ = "+fmt(Math.round(b*100)/100)+"x "+(a<0?"− ":"+ ")+fmt(Math.abs(Math.round(a*100)/100)),"R² "+eq(Math.round(R2*100)/100)],
+      "相关系数 r 在 −1 到 1 之间：r > 0 正相关，r < 0 负相关，|r| 越接近 1，点越靠近一条直线。红线是用最小二乘法求出的经验回归直线"+(state.res?"，紫色虚线是残差（实际值 − 预测值）":""));
+    return null;
+  }
+
   // ---------- 杠杆：两边挂钩码，看 钩码数 × 格数 谁大，杠杆往哪边沉 ----------
   const LEVER = {lw:["left","weight","左边钩码"],la:["left","arm","左边力臂（格）"],rw:["right","weight","右边钩码"],ra:["right","arm","右边力臂（格）"]};
   const leverVal = k => k in state ? state[k] : spec[LEVER[k][0]][LEVER[k][1]];
@@ -2908,7 +3035,7 @@
 
   // 其余演示通过图形或滑块改变一个或多个参数。
   const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever,
-    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field,genetics,ph,solution,organic,circle,quad,vector,conic}[spec.type];
+    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field,genetics,ph,solution,organic,circle,quad,vector,conic,chance,stats,scatter}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -3045,6 +3172,25 @@
       if (mode==="ellipse") param("t",0,359,60); else param("t",-100,100,30);
       break;
     }
+    case "chance": {
+      const mode=spec.mode||"coin";
+      if (mode==="two") { control("s","点数之和",2,12,spec.sum ?? 7); break; }
+      if (mode==="bag") { control("red","红球",0,9,spec.red ?? 3,n=>n+" 个"); control("white","白球",0,9,spec.white ?? 2,n=>n+" 个"); }
+      control("n","试验次数",0,1000,spec.trials ?? 100,n=>n+" 次",10);
+      control("seed","换一组试验",1,20,1,n=>"第 "+n+" 组");
+      break;
+    }
+    case "stats": {
+      const vals=spec.values||[8,5,6,3,4];
+      control("chart","统计图",0,2,{bar:0,pie:1,table:2}[spec.chart||"bar"],i=>["条形图","扇形图","统计表"][i]);
+      vals.forEach((v,i)=>param("v"+i,0,30,v));
+      break;
+    }
+    case "scatter":
+      control("r","相关程度",-10,10,Math.round((spec.r ?? .8)*10),n=>"r ≈ "+fmt(n/10));
+      control("res","残差",0,1,spec.residual?1:0,i=>i?"显示":"不显示");
+      control("seed","换一组数据",1,10,1,n=>"第 "+n+" 组");
+      break;
     case "wave": {
       const mode=spec.mode||"sound";
       if (mode==="sound") { control("A","振幅（响度）",1,5,spec.amplitude||3,n=>n+" 格"); control("f","频率（音调）",100,1000,spec.frequency||400,n=>n+" Hz",100); }
