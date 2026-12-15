@@ -54,7 +54,7 @@ function splitName(name) {
 const COL = 190, COL_MAX = 340, FORK = 168, PADL = 170, PADR = 220, TOP = 40, BOTTOM = 70, GAP = 36;
 export const MIN_SCALE = 0.62;   // 再小字就看不清：地图框太矮时就按这个比例画，上下也能滚
 const MAX_SCALE = 1.25;          // 关卡少、地图框高时最多放大这么多，免得关卡大得夸张
-const FOOT = 48;                 // 底下留给图例和「小高老师」角标的高度，别盖住关卡名字
+export const FOOT = 48;                 // 底下留给图例和「小高老师」角标的高度，别盖住关卡名字
 
 function layout(steps, k, colW) {
   const rows = [];

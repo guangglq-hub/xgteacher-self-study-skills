@@ -283,7 +283,8 @@ def cmd_init(a, lr):
         X.fail("出生年月格式是 YYYY-MM，例如 2017-09")
     entry = subject_entry(g, a.grade, a.term, a.unit, a.book, a.edition)
     lr.profile = {"schema": "xg-profile/1", "nickname": a.nickname, "birth": a.birth, "grade": a.grade, "term": a.term,
-                  "subjects": {subj: entry}, "input": a.input, "createdAt": X.today(), "termAt": X.today()}
+                  "subjects": {subj: entry}, "input": a.input, "createdAt": X.today(), "termAt": X.today(),
+                  "archiveId": X.new_archive_id()}
     lr.progress = {"schema": "xg-progress/1", "defaultBooks": default_books(g, entry["book"]), "current": None, "items": {}}
     mark_learned_units(lr, g, entry["book"], a.unit)
     lr.save()

@@ -1144,6 +1144,9 @@ def _save_locked(lr, trace, session, base, spec, fp, lock_wait):
         if old is not None and cand is None and _fingerprint(clean_text(old)) == fp:
             # 以前的版本存的同一份：当时已经全部处理过
             target, st = session, {"session": session, "fingerprint": fp, "steps": list(SAVE_STEPS), "done": True, "out": {}, "legacy": True}
+            if old.get("step") == "diagnose" and lr.exists and not all(_book_diagnosed(lr, b) for b in _diag_books(old) if b):
+                # 1.7.0 用下载文件导入的摸底：只存了记录，没写进度。补做摸底这一步
+                st.update(steps=[x for x in SAVE_STEPS if x != "diagnosis"], done=False)
         elif old is None:
             target = session
         else:
@@ -1202,7 +1205,8 @@ def _save_locked(lr, trace, session, base, spec, fp, lock_wait):
                 mark("evidence")
             if "desk" in shared:
                 note_desk_result(lr, target, trace.get("node"), ev.get("passed"), also=[session],
-                                 since=_opened_at(lr, target) or _opened_at(lr, session) or _epoch(trace.get("startedAt")))
+                                 since=max([t for t in (_opened_at(lr, target), _opened_at(lr, session)) if t] or [_epoch(trace.get("startedAt"))],
+                                           key=lambda t: t or 0))
                 mark("desk")
             if "mistakes" in shared:
                 notes = mistake_notes(lr, trace, spec, refresh=False)
@@ -1257,9 +1261,31 @@ def _epoch(iso):
 
 
 def _opened_at(lr, session):
-    """这一份作答是什么时候打开的（reserve_attempt 记的）。"""
-    hit = [o.get("at") for o in (X.load_json(_opened_path(lr, base_session(session))) or {}).get("opened", []) if o.get("session") == session]
+    """这一份作答接手的最近一次推送：打开的时间（reserve_attempt 记的），没做完时又推了一次、学习台接着用原页面的，
+    记的是那次推送的时间（note_took）。"""
+    hit = [max(o.get("at") or 0, o.get("took") or 0) for o in (X.load_json(_opened_path(lr, base_session(session))) or {}).get("opened", [])
+           if o.get("session") == session]
     return hit[-1] if hit else None
+
+
+def note_took(lr, session, at):
+    """学习台：这一份作答（session）没做完时，同一套又推了一次（推送时间 at），孩子接着在原来那一页做。
+    记在 .xg-saves/<原编号>.opened.json 里这一份的 took 上，交卷时连那次推送一起收掉（不然交完重开学习台又弹一份空白的）。"""
+    base = base_session(session)
+    d = X.load_json(_opened_path(lr, base)) or {}
+    hit = [o for o in d.get("opened") or [] if o.get("session") == session]
+    if hit and (hit[-1].get("took") or 0) >= at:
+        return
+    with save_lock(lr, base, 3):
+        d = X.load_json(_opened_path(lr, base)) or {}
+        opened = d.get("opened") or []
+        hit = [o for o in opened if o.get("session") == session]
+        if hit:
+            hit[-1]["took"] = max(hit[-1].get("took") or 0, at)
+        else:
+            opened = opened[-99:] + [{"session": session, "at": at, "took": at}]   # 1.7.0 打开的页面：没有预留记录
+        d["opened"] = opened
+        X.save_json(_opened_path(lr, base), d)
 
 
 def note_desk_result(lr, session, node, passed, also=(), since=None):
@@ -1284,9 +1310,20 @@ def note_desk_result(lr, session, node, passed, also=(), since=None):
     X.save_json(path, st)
 
 
+def _book_diagnosed(lr, book):
+    """这一册的进度里真的写过摸底结果没有（apply_diagnosis 写的历史备注以「摸底」开头）。"""
+    return any(X.book_of(n) == book and any(str(h.get("note") or "").startswith("摸底") for h in it.get("history") or [])
+               for n, it in ((lr.progress or {}).get("items") or {}).items())
+
+
+def _diag_books(trace):
+    return {X.book_of(it.get("node")) for it in trace.get("items") or [] if isinstance(it, dict) and it.get("node")}
+
+
 def _diag_baseline(lr, book, skip):
-    """这一册还没有「现在生效的摸底」记录（从 1.7.0 升级上来、以前的版本存摸底时就写了进度）：
-    用档案里已经存好的摸底里做得最晚的那次当基准，比它早做的晚到记录不改进度。"""
+    """这一册还没有「现在生效的摸底」记录（从 1.7.0 升级上来）：看档案里已经存好的摸底，取做得最晚的那次。
+    这一册的进度里写过摸底结果（1.7.0 存摸底时就写了进度），它就是基准，比它早做的晚到记录不改进度；
+    没写过（1.7.0 用下载文件导入的摸底只存了记录，没写进度），回 unapplied：先补上这最晚的一次。"""
     best = {}
     for path in glob.glob(os.path.join(lr.records_dir, "*-diagnose-*.json")):
         try:
@@ -1297,9 +1334,11 @@ def _diag_baseline(lr, book, skip):
         st = save_state(lr, s)
         if t.get("step") != "diagnose" or s == skip or not t.get("startedAt") or (st and not st.get("done")):
             continue
-        if book in {X.book_of(it.get("node")) for it in t.get("items") or [] if isinstance(it, dict) and it.get("node")}:
+        if book in _diag_books(t):
             if t["startedAt"] > best.get("startedAt", ""):
-                best = {"startedAt": t["startedAt"], "session": s}
+                best = {"startedAt": t["startedAt"], "session": s, "trace": t}
+    if best and not _book_diagnosed(lr, book):
+        best["unapplied"] = True
     return best
 
 
@@ -1319,17 +1358,29 @@ def apply_diagnosis_from(lr, ev, started=None, session=None):
     live = X.load_json(live_path) or {}
     for book, ns in by_book.items():
         cur = live.get(book) or _diag_baseline(lr, book, session)
+        use_ns, use_failed, use_started, use_session = ns, failed, started, session
         if started and cur.get("startedAt") and started < cur["startedAt"]:
-            done.append({"book": book, "skipped": f"这一次摸底比现在生效的那次（练习编号 {cur.get('session')}）做得早，"
-                                                  "是晚到的旧记录：只留作历史，没有改进度"})
-            continue
+            if not cur.get("unapplied"):
+                done.append({"book": book, "skipped": f"这一次摸底比现在生效的那次（练习编号 {cur.get('session')}）做得早，"
+                                                      "是晚到的旧记录：只留作历史，没有改进度"})
+                continue
+            # 1.7.0 导入的那次（做得更晚）没写进度：补上它，这一次只留作历史
+            old_ev = evaluate(cur["trace"], find_spec(lr, cur["session"]))
+            use_failed = set(old_ev.get("failedNodes") or [])
+            use_ns = [n for n in list(old_ev.get("knownNodes") or []) + list(use_failed) if X.book_of(n) == book]
+            use_started, use_session = cur["startedAt"], cur["session"]
         subj = X.subject_of(book)
         info = (lr.profile.get("subjects") or {}).get(subj) or {}
         unit = info.get("unit") if info.get("book") == book and info.get("unit") else 99
-        r = L.apply_diagnosis(lr, book, unit, [n for n in ns if n in failed], len(ns))
-        done.append({"book": book, "uptoUnit": unit, "markedKnown": r["markedKnown"], "failRate": r["failRate"],
-                     "needLearn": [d["id"] for d in r["needLearn"]], "next": r["next"]})
-        live[book] = {"startedAt": started or cur.get("startedAt"), "session": session, "at": time.time()}
+        r = L.apply_diagnosis(lr, book, unit, [n for n in use_ns if n in use_failed], len(use_ns))
+        row = {"book": book, "uptoUnit": unit, "markedKnown": r["markedKnown"], "failRate": r["failRate"],
+               "needLearn": [d["id"] for d in r["needLearn"]], "next": r["next"]}
+        if use_session != session:
+            row["appliedFrom"] = use_session
+            row["note"] = (f"这一次摸底比练习编号 {use_session} 那次做得早，只留作历史；那次是以前的版本用下载文件导入的，"
+                           "当时没写进进度，现在按它补上了")
+        done.append(row)
+        live[book] = {"startedAt": use_started or cur.get("startedAt"), "session": use_session, "at": time.time()}
     X.save_json(live_path, live)
     return done
 

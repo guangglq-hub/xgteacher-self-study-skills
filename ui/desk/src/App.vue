@@ -20,6 +20,22 @@ const core = computed(() => makeCore(shown.value, props.boot.inPanel));
 
 const view = reactive({ book: null, chapter: null, sel: null });
 const mainEl = ref(null), detail = ref(null), board = ref(null), fly = ref(null);
+// 地图下方浮着的按钮（接着做、再看演示、没存好的记录）：排在图例上面一行，画关卡时按它们实际的高度在底下留出地方，
+// 不压在关卡上（展开的记录卡片是临时浮层，不算进去）
+const actionsEl = ref(null), actionsRoom = ref(0);
+let actionsRo = null;
+function measureActions() {
+  const el = actionsEl.value;
+  if (!el || !el.offsetHeight) { actionsRoom.value = 0; return; }
+  const card = el.querySelector(".rescue-card");
+  actionsRoom.value = Math.max(0, el.offsetHeight - (card ? card.offsetHeight + 6 : 0));
+}
+watch(actionsEl, (el) => {
+  if (actionsRo) actionsRo.disconnect();
+  actionsRo = null;
+  if (el && window.ResizeObserver) { actionsRo = new ResizeObserver(measureActions); actionsRo.observe(el); }
+  measureActions();
+});
 const grow = shallowRef(null);   // 刚点亮的关卡：路上的黄色慢慢铺过去
 const guide = shallowRef(null);  // 引导：{ id, at } 从「出发」沿路亮到这一关，标「从这里开始」
 const flashCh = ref(null);       // 单元卡片闪一下
@@ -214,9 +230,9 @@ function onKey(e) {
     <TopBar :core="core" :view="view" :loading="boot.loadingSubject" @pick-subject="pickSubject" @open-mistakes="openMistakes" />
     <BookNav :core="core" :view="view" :flash="flashCh && flashCh.id" @pick-book="openBook" @pick-chapter="pickChapter" />
     <div ref="mainEl" class="main">
-      <MapBoard ref="board" :core="core" :view="view" :waiting="waitingId" :wait-phase="waitPhase" :grow="grow" :guide="guide" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
+      <MapBoard ref="board" :core="core" :view="view" :room="actionsRoom" :waiting="waitingId" :wait-phase="waitPhase" :grow="grow" :guide="guide" @select="select" @jump="jumpTo" @blank="view.sel = null" @drawn="detail && detail.place()" />
       <DetailPop ref="detail" :core="core" :view="view" :main-el="mainEl" @jump="jumpTo" @close="view.sel = null" />
-      <div v-if="boot.desk && !sheetOpen" class="desk-actions">
+      <div v-if="boot.desk && !sheetOpen" ref="actionsEl" class="desk-actions">
         <button v-if="demo" class="desk-chip" type="button" @click="demo.open = true">再看演示 · {{ demo.title }}</button>
         <button v-if="boot.desk.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">{{ boot.desk.state.chip }}</button>
         <RecordRescue v-if="boot.desk.state.unsaved" :desk="boot.desk" />

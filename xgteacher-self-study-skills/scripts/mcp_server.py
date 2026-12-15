@@ -147,7 +147,9 @@ TOOLS = [
                                                       "demoState": {"type": "object", "description": "画板此刻的状态（页面自己带上）"},
                                                       "record": {"type": "object", "description": "刚做完、还没存进档案的一份练习记录（页面自己带上，存好了回 savedRecord）"},
                                                       "claim": {"type": "array", "items": {"type": "string"},
-                                                                "description": "旧版不分档案的待存队列里的练习编号：服务回 claimed（属于这个档案的）"}},
+                                                                "description": "归属还没确认的待存记录的练习编号：服务回 claimed（属于这个档案的）"},
+                                                      "took": {"type": "array", "items": {"type": "object"},
+                                                               "description": "[{session: 这一份作答的编号, at: 它接手的那次推送的时间}]"}},
                      "required": ["workspace"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_log", "title": "诊断日志（页面自己用）",
@@ -548,6 +550,16 @@ def call_tool(name, args):
     if name == "xg_desk_poll":
         ws, lr = learner_at(args.get("workspace"))
         saved = None
+        took = args.get("took")
+        if isinstance(took, list):
+            # 同一套没做完时又推了一次，学习台接着用原来那一页：记下这一份作答接手了哪次推送，交卷时把那次推送一起收掉
+            for t in took[:5]:
+                if isinstance(t, dict) and isinstance(t.get("session"), str) and SESSION_RE.fullmatch(t["session"]) \
+                        and isinstance(t.get("at"), (int, float)) and P.find_spec(lr, t["session"]):
+                    try:
+                        P.note_took(lr, t["session"], t["at"])
+                    except P.SaveBusy:
+                        pass   # 下一轮再记
         if "record" in args:
             # 孩子点了「发给小高老师」：完整记录跟着轮询直接存进档案，不靠 AI 从消息里转抄那一长串（很长时最容易抄坏）。
             # 先存（save_trace 会改 .xg-desk.json），再读学习台状态
@@ -587,6 +599,7 @@ def call_tool(name, args):
                                   "results": {k: {"node": v.get("node"), "passed": v.get("passed"), "at": v.get("at")}
                                               for k, v in (st.get("results") or {}).items() if time.time() - v.get("at", 0) < 600},
                                   "savedRecord": saved,
+                                  "archive": (lr.profile or {}).get("archiveId"),
                                   # 1.7.0 中间版本不分档案的旧待存队列：只认领这个档案里出过的练习，别的留在原处
                                   "claimed": [x for x in (args.get("claim") or [])[:50]
                                               if isinstance(x, str) and SESSION_RE.fullmatch(x) and P.find_spec(lr, x)]
@@ -632,6 +645,10 @@ def call_tool(name, args):
             with captured():
                 data = L.map_data(lr, subject)
             data.pop("bg", None)   # 背景图随页面模板给（window.XG_BG），不重复传
+            try:
+                data["archive"] = X.archive_id(lr)   # 学习台按档案身份分开存没存好的作答（不按文件夹路径）
+            except X.LockBusy as e:
+                raise ToolError(str(e)) from None
             with edit_desk(lr) as st:
                 st["subject"] = subject   # 记住孩子最后看的科目（切 tab 也会记）
                 note_page(lr, st, args.get("page"))

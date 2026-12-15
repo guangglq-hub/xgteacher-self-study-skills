@@ -17,7 +17,7 @@ export function useDesk(H, a, onProgress) {
     unsaved: "",          // 有做完却还没存进档案的记录（或被拒收的）：地图上的提示
     records: [],          // 这些记录逐份列出来 {key, session, state: "waiting" | "rejected", error, at}：每份可以再存一次、复制
   });
-  let pending = null, loaded = null, loadedSession = null, loadedNode = null, version = null, autoBack = 0, focusAt = null;
+  let pending = null, loaded = null, loadedSession = null, loadedAttempt = null, tookAt = null, loadedNode = null, version = null, autoBack = 0, focusAt = null;
   const finished = {};
   let demoPush = null;
   // 画板（沙箱 iframe）把自己现在的样子 postMessage 过来；只认当前这张图，随轮询带给小高老师（只读，不判分）
@@ -103,11 +103,13 @@ export function useDesk(H, a, onProgress) {
     if (loaded && baseOf(loadedSession) === baseOf(p.session) && !finished[loaded]) {
       H.log("学习台：同一套又推了一次，孩子还没做完，接着显示原来的那一页 " + p.session);
       loaded = pushKey(p);
+      tookAt = p.at || null;   // 这一份作答接手了这次推送：随轮询告诉服务，交卷时连这次推送一起收掉（不然交完重开又弹一份空白的）
+      if (loadedAttempt) Object.values(outbox).forEach((b) => { if (b.trace.session === loadedAttempt) b.took = tookAt; });
       show();
       return;
     }
     H.log("学习台：打开推过来的练习 " + p.session);
-    loaded = pushKey(p); loadedSession = p.session; loadedNode = p.node || null;
+    loaded = pushKey(p); loadedSession = p.session; loadedAttempt = null; tookAt = null; loadedNode = p.node || null;
     desk.title = p.title || "练习";
     desk.waiting = null;   // 新的一套来了，上一套的「批改中」就不等了
     // 手上还有这套没存好的记录：告诉服务，这次重做换新编号（两遍的记录、确认各归各的）
@@ -116,6 +118,7 @@ export function useDesk(H, a, onProgress) {
     H.callTool("xg_page_data", { kind: "practice_page", workspace: a.workspace, session: p.session, taken }).then((res) => {
       desk.closeLabel = "先回地图"; desk.closeDone = false;
       desk.html = res.structuredContent.html;
+      loadedAttempt = res.structuredContent.session || p.session;
       show();
     }, (e) => { loaded = null; H.log("练习页没拿到：" + (e && e.message)); });
   }
@@ -126,7 +129,12 @@ export function useDesk(H, a, onProgress) {
   // 服务明确拒收（不是这个档案的练习、对不上题目、和已存的冲突）就挪到「拒收」里留着，不再送、也不丢。
   // 都放进 XGHost.store，按学习档案分开存：换到另一个档案的学习台不会把这一个的记录送走，换回来也都还在。
   // 一份作答用「练习编号@开始时间」认：同一套重做的一遍是另一份，确认、待存、拒收都不会和上一遍混在一起。
-  const OUTBOX = "xg-desk-outbox:" + a.workspace, REJECTED = "xg-desk-rejected:" + a.workspace;
+  // 按档案身份（profile.json 里的 archiveId，随档案走）分开存，不按文件夹路径：同一个文件夹换了个孩子重新建档，
+  // 看不到、也送不出、复制不了上一个孩子的作答；整个档案搬到别处，打开学习台还能接着补交。
+  let ARCH = a.archive || "";
+  const boxKeys = () => (ARCH ? ["xg-desk-outbox:@" + ARCH, "xg-desk-rejected:@" + ARCH]
+    : ["xg-desk-outbox:" + a.workspace, "xg-desk-rejected:" + a.workspace]);
+  let [OUTBOX, REJECTED] = boxKeys();
   const store = (H && H.store) || { get: () => null, set: () => {} };
   const keyOf = (t) => (t && t.session) + "@" + ((t && t.startedAt) || "");
   const load = (k) => {
@@ -141,6 +149,19 @@ export function useDesk(H, a, onProgress) {
   const outbox = load(OUTBOX);
   const rejected = load(REJECTED);
   const goneOut = new Set(), goneRej = new Set();
+  // 是这个档案的：这个档案的练习页交来的，或者服务确认过是这个档案出过的练习（ok），并且记的档案身份就是现在这个
+  const mine = (b) => !!(b && b.ok && (!ARCH || b.aid === ARCH));
+  // 1.7.1 测试版按文件夹路径存的：那个文件夹里现在的档案不一定还是当时那个孩子。都当成归属没确认的，先问服务
+  function adoptPathBoxes() {
+    if (!ARCH) return;
+    [["xg-desk-outbox:" + a.workspace, outbox], ["xg-desk-rejected:" + a.workspace, rejected]].forEach(([k, box]) => {
+      const old = load(k);
+      if (!Object.keys(old).length) return;
+      Object.entries(old).forEach(([key, b]) => { if (!outbox[key] && !rejected[key]) box[key] = { ...b, ok: false, aid: "" }; });
+      try { store.set(k, "{}"); } catch (e) { /* 下次再搬 */ }
+    });
+  }
+  adoptPathBoxes();
   function dropOut(k) { delete outbox[k]; goneOut.add(k); }
   function dropRej(k) { delete rejected[k]; goneRej.add(k); }
   function putOut(k, b) { outbox[k] = b; goneOut.delete(k); }
@@ -154,20 +175,20 @@ export function useDesk(H, a, onProgress) {
   // 没标 ok 的（1.7.0 中间版本不分档案的旧队列 xg-desk-outbox，以及 1.7.1 测试版从旧队列整个搬进某个档案的记录）
   // 先随轮询问服务（claim），只认领服务说是这个档案的；认领以前不送、不显示、不能复制；不是的退回旧队列，留给它真正的档案
   const LEGACY = "xg-desk-outbox";
-  const unverified = () => [...Object.values(outbox), ...Object.values(rejected)].filter((b) => !b.ok).map((b) => b.trace.session);
+  const unverified = () => [...Object.values(outbox), ...Object.values(rejected)].filter((b) => !mine(b)).map((b) => b.trace.session);
   let claimAsk = true;
   function claimList() { return [...new Set(Object.values(load(LEGACY)).map((b) => b.trace.session).concat(unverified()))]; }
-  function adoptClaimed(mine) {
-    const take = new Set(mine), left = load(LEGACY);
+  function adoptClaimed(claimed) {
+    const take = new Set(claimed), left = load(LEGACY);
     Object.entries(left).forEach(([k, b]) => {
       if (!take.has(b.trace.session)) return;
-      if (!outbox[k] && !rejected[k]) putOut(k, { ...b, ok: true });
+      if (!outbox[k] && !rejected[k]) putOut(k, { ...b, ok: true, aid: ARCH });
       delete left[k];
     });
     [[outbox, dropOut], [rejected, dropRej]].forEach(([box, drop]) => {
       Object.entries(box).forEach(([k, b]) => {
-        if (b.ok) return;
-        if (take.has(b.trace.session)) { box[k] = { ...b, ok: true }; return; }
+        if (mine(b)) return;
+        if (take.has(b.trace.session)) { box[k] = { ...b, ok: true, aid: ARCH }; return; }
         left[k] = { trace: b.trace, at: b.at };   // 不是这个档案的：退回旧队列，不留在这里
         drop(k);
       });
@@ -175,6 +196,22 @@ export function useDesk(H, a, onProgress) {
     try { store.set(LEGACY, JSON.stringify(left)); } catch (e) { /* 写不回去就下次再认领 */ }
     claimAsk = false;
     keepOutbox();
+  }
+  // 学习台开着的时候档案换了（文件夹里换了个孩子重新建档）：上一个档案的记录原样留在它自己名下，换成这个档案的；
+  // 开着的练习页也是上一个孩子的，收起来
+  function switchArchive(id) {
+    H.log("学习台：学习档案换了，换成这个档案自己的待存记录");
+    keepOutbox();
+    ARCH = id;
+    [OUTBOX, REJECTED] = boxKeys();
+    [outbox, rejected].forEach((box) => Object.keys(box).forEach((k) => delete box[k]));
+    goneOut.clear(); goneRej.clear();
+    Object.assign(outbox, load(OUTBOX));
+    Object.assign(rejected, load(REJECTED));
+    adoptPathBoxes();
+    claimAsk = true;
+    keepOutbox();
+    if (loaded) { clearTimeout(autoBack); desk.open = false; desk.html = ""; desk.chip = ""; loaded = null; loadedAttempt = null; tookAt = null; }
   }
   const savedNow = {};   // 这一次打开学习台以来存好的：key → { session, saved, markdown }
   const waiters = {};    // 练习页在等存档确认的：key → [{ resolve, reject }]
@@ -186,9 +223,9 @@ export function useDesk(H, a, onProgress) {
     } catch (e) { /* 存不下就只留在内存里 */ }
     // 地图上的提示：只算练习页没在等的（练习页自己弹「再存一次」）——上次没送成的、刷新前留下的、点过重送的、被拒收的；
     // 归属还没确认的不列
-    const list = Object.entries(outbox).filter(([k, b]) => b.ok && !waiters[k] && (b.stale || b.tries || b.shown))
+    const list = Object.entries(outbox).filter(([k, b]) => mine(b) && !waiters[k] && (b.stale || b.tries || b.shown))
       .map(([k, b]) => ({ key: k, session: b.trace.session, state: "waiting", error: b.error || "", at: b.at }))
-      .concat(Object.entries(rejected).filter(([, b]) => b.ok)
+      .concat(Object.entries(rejected).filter(([, b]) => mine(b))
         .map(([k, b]) => ({ key: k, session: b.trace.session, state: "rejected", error: b.error || "", at: b.at })))
       .sort((x, y) => x.at - y.at);
     desk.records = list;
@@ -200,7 +237,7 @@ export function useDesk(H, a, onProgress) {
     delete waiters[key];
   }
   function due() {
-    const now = Date.now(), list = Object.entries(outbox).filter(([, b]) => b.ok && (!b.nextAt || b.nextAt <= now));
+    const now = Date.now(), list = Object.entries(outbox).filter(([, b]) => mine(b) && (!b.nextAt || b.nextAt <= now));
     list.sort(([kx, x], [ky, y]) => (waiters[ky] ? 1 : 0) - (waiters[kx] ? 1 : 0) || x.at - y.at);
     return list[0] || null;
   }
@@ -239,8 +276,9 @@ export function useDesk(H, a, onProgress) {
     keep(trace) {
       if (!trace || !trace.session) return;
       const k = keyOf(trace);
-      if (!outbox[k]) putOut(k, { trace, at: Date.now(), ok: true });
-      else outbox[k] = { ...outbox[k], trace, ok: true };
+      const took = trace.session === loadedAttempt && tookAt ? { took: tookAt } : {};
+      if (!outbox[k]) putOut(k, { trace, at: Date.now(), ok: true, aid: ARCH, ...took });
+      else outbox[k] = { ...outbox[k], trace, ok: true, aid: ARCH, ...took };
       keepOutbox();
       // 这里先不催轮询：消息还没发出去，AI 没在回复，这时的工具调用会挂着等家长确认。发出去以后 flush() 再催
       H.log("学习台：收下练习记录 " + k + "，消息发出去后跟着轮询存进档案");
@@ -261,7 +299,7 @@ export function useDesk(H, a, onProgress) {
     // 拒收的记录重新排进去再送一次（孩子点「再存一次」）
     retry(key) {
       const k = resolveKey(key);
-      if (rejected[k] && rejected[k].ok && !outbox[k]) { putOut(k, { trace: rejected[k].trace, at: Date.now(), ok: true }); dropRej(k); keepOutbox(); }
+      if (mine(rejected[k]) && !outbox[k]) { putOut(k, { ...rejected[k], at: rejected[k].at || Date.now(), error: "" }); dropRej(k); keepOutbox(); }
       return this.flush(k);
     },
     finished(session) {
@@ -279,11 +317,11 @@ export function useDesk(H, a, onProgress) {
   };
   // 地图上逐份恢复：「再存一次」——等着存的马上再送，被拒收的重新排进去再送一次（比如家长处理好以后）
   function saveOne(key) {
-    if (rejected[key] && rejected[key].ok && !outbox[key]) {
-      putOut(key, { trace: rejected[key].trace, at: rejected[key].at || Date.now(), ok: true, shown: true });
+    if (mine(rejected[key]) && !outbox[key]) {
+      putOut(key, { ...rejected[key], at: rejected[key].at || Date.now(), shown: true });
       dropRej(key);
     }
-    if (outbox[key] && outbox[key].ok) { outbox[key].nextAt = 0; outbox[key].shown = true; }   // 重送时一直列着，直到存好
+    if (mine(outbox[key])) { outbox[key].nextAt = 0; outbox[key].shown = true; }   // 重送时一直列着，直到存好
     keepOutbox();
     soon();
   }
@@ -291,7 +329,7 @@ export function useDesk(H, a, onProgress) {
   // 「复制学习记录」：选中的那一份（只有这个档案自己的待存、拒收记录），孩子回到对话里粘贴发送
   function copyOne(key) {
     const b = outbox[key] || rejected[key];
-    if (!b || !b.ok) return Promise.resolve(false);   // 归属没确认的（可能是别的孩子的）不给复制
+    if (!mine(b)) return Promise.resolve(false);   // 归属没确认的、别的档案的（可能是别的孩子的）不给复制
     return copyText(recordText(b.trace)).then((ok) => {
       H.log("学习台：复制没存好的学习记录 " + b.trace.session + (ok ? "" : "（没复制成功）"));
       return ok;
@@ -300,7 +338,7 @@ export function useDesk(H, a, onProgress) {
   // 有还没存好的记录的那一套（按原编号比：重做的一遍 p…-2 也算这一套）：不再当成新推来的题重新打开
   // （刷新后会把空白的题又弹出来，孩子再做一遍就成了另一份）
   const baseOf = (s) => String(s || "").replace(/-\d{1,3}$/, "");
-  const unsavedSession = (s) => [...Object.values(outbox), ...Object.values(rejected)].some((b) => b.ok && baseOf(b.trace.session) === baseOf(s));
+  const unsavedSession = (s) => [...Object.values(outbox), ...Object.values(rejected)].some((b) => mine(b) && baseOf(b.trace.session) === baseOf(s));
 
   function refreshMap() {
     H.callTool("xg_page_data", { kind: "map", workspace: a.workspace, subject: a.subject, page: PAGE_VERSION }, 30000, true)
@@ -325,28 +363,35 @@ export function useDesk(H, a, onProgress) {
     const hit = due(), key = hit && hit[0], box = hit && hit[1];
     if (box) args.record = box.trace;
     if (claimAsk) { const c = claimList(); if (c.length) args.claim = c; else claimAsk = false; }
+    const took = [];
+    if (loadedAttempt && tookAt) took.push({ session: loadedAttempt, at: tookAt });
+    if (box && box.took && box.trace.session !== loadedAttempt) took.push({ session: box.trace.session, at: box.took });
+    if (took.length) args.took = took;
     H.callTool("xg_desk_poll", args, box ? 12000 : 8000, true).then((res) => {
       fast = true;
       if (live) demoDelivered = report;
       const s = res.structuredContent || {};
-      if (args.claim && Array.isArray(s.claimed)) adoptClaimed(s.claimed);
+      // 档案换了：这一轮带去的记录、认领结果都是按上一个档案算的，不用；那份记录还留在上一个档案名下
+      const switched = !!(s.archive && s.archive !== ARCH);
+      if (switched) switchArchive(s.archive);
+      if (!switched && args.claim && Array.isArray(s.claimed)) adoptClaimed(s.claimed);
       // 确认要和带去的这一份对得上（编号 + 开始时间）：别拿上一遍的「存好了」告诉这一遍
       const sr = s.savedRecord;
-      const mine = box && sr && sr.session === box.trace.session && (!("startedAt" in sr) || (sr.startedAt || "") === (box.trace.startedAt || ""));
-      if (mine && sr.saved) {
+      const ours = !switched && box && sr && sr.session === box.trace.session && (!("startedAt" in sr) || (sr.startedAt || "") === (box.trace.startedAt || ""));
+      if (ours && sr.saved) {
         H.log("学习台：练习记录已存进档案 " + sr.saved);
         savedNow[key] = { session: sr.savedAs || sr.session, saved: sr.saved, markdown: sr.markdown };
         dropOut(key);
         keepOutbox();
         settle(key, null, savedNow[key]);
-      } else if (mine && sr.retry === false) {
+      } else if (ours && sr.retry === false) {
         // 服务明确拒收：再送也没用。挪到「拒收」里留着（不丢），告诉在等的练习页
         H.log("学习台：练习记录被存档拒收：" + sr.error);
-        putRej(key, { trace: box.trace, error: sr.error, at: Date.now(), ok: true });
+        putRej(key, { ...box, error: sr.error, at: box.at || Date.now(), triedAt: Date.now(), tries: 0, nextAt: 0, shown: false });   // 做完时间不变，重试时间另记
         dropOut(key);
         keepOutbox();
         settle(key, new Error(sr.error || "存档拒收了这份记录"));
-      } else if (box) {
+      } else if (box && !switched) {
         // 没存上（正在别处存、写文件失败、服务没回 savedRecord）：留着，隔一会儿再带
         if (sr && sr.error) { H.log("学习台：练习记录这次没存上：" + sr.error); box.error = sr.error; }
         box.tries = (box.tries || 0) + 1;

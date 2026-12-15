@@ -3,9 +3,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { CN } from "../core.js";
 import { LOGO, bgInfo, probeImg, sceneImg, sendOrCopy } from "../bridge.js";
-import { C, renderUnitMap } from "../mapRender.js";
+import { C, FOOT, renderUnitMap } from "../mapRender.js";
 
-const props = defineProps({ core: Object, view: Object, waiting: String, waitPhase: String, grow: Object, guide: Object });
+// room：地图底下浮着的按钮那一行的高度（App 量好传进来），画关卡时在底下让出来
+const props = defineProps({ core: Object, view: Object, waiting: String, waitPhase: String, grow: Object, guide: Object, room: { type: Number, default: 0 } });
 const emit = defineEmits(["select", "jump", "blank", "drawn"]);
 
 const box = ref(null), inner = ref(null);
@@ -23,11 +24,14 @@ const bg = computed(() => {
 });
 const tu = computed(() => (ch.value ? props.core.tally(ch.value.stages) : { done: 0, total: 0 }));
 
+// 有浮着的按钮时：按钮占图例那一行（图例和角标先收起来），地图的可视区（连同能上下滚的部分）停在按钮上面，
+// 关卡按这个高度画；地图框太矮、按最小比例画要滚动时，滚到底关卡也不会钻到按钮底下
+const reserve = computed(() => (props.room ? props.room + 18 : 0));
 const map = computed(() => {
   if (!ch.value || !ch.value.stages.length) return null;
   return renderUnitMap({
     core: props.core, ch: ch.value, bookId: props.view.book, sel: props.view.sel, waiting: props.waiting, waitPhase: props.waitPhase, grow: props.grow, guide: props.guide,
-    boxW: size.value.w, boxH: size.value.h - titleH(), sceneIndex: ci.value, bg: bg.value,
+    boxW: size.value.w, boxH: reserve.value ? size.value.h - titleH() - reserve.value + FOOT : size.value.h - titleH(), sceneIndex: ci.value, bg: bg.value,
   });
 });
 
@@ -168,10 +172,10 @@ defineExpose({ box, inner, reveal, follow, starRect, lightStar });
 </script>
 
 <template>
-  <div ref="box" class="mapbox" :class="{ scroll: map && map.scroll }" @click="onClick" @keydown="onKey">
+  <div ref="box" class="mapbox" :class="{ scroll: map && map.scroll, 'with-actions': !!props.room }" @click="onClick" @keydown="onKey">
     <div v-if="!map" class="empty">这个单元还没有关卡</div>
     <template v-else>
-      <div ref="inner" class="map-inner" @scroll.passive="emit('drawn')" v-html="map.svg"></div>
+      <div ref="inner" class="map-inner" :style="reserve ? { bottom: reserve + 'px' } : null" @scroll.passive="emit('drawn')" v-html="map.svg"></div>
       <div class="map-title">
         <span class="kicker">第{{ CN[ch.order - 1] }}单元</span><b>{{ ch.name }}</b>
         <span class="count"><em>{{ tu.done }}</em> / {{ tu.total }} 关</span>

@@ -48,7 +48,7 @@ python3 <skill>/scripts/learner.py init --nickname 小禾 --birth 2017-09 --grad
 
 4. 孩子做完：右侧面板会把完整记录直接存进档案、写成 `学习档案/练习记录/<练习编号>.md`，并发来"我做完练习了……（练习编号 p…）"和这份 MD 的路径，用 `practice.py review <练习编号> --wait 30` 读；网页文件是孩子粘贴一段 `XGR1.` 开头的学习记录，用 `practice.py result "XGR1.…"`。评价里有 `knownNodes`（会）和 `failedNodes`（不会）。**摸底必须拿到这段完整记录**，只有结果码判断不了哪个知识点没会。
 
-5. **记录一存好就自动写进档案**（输出里的 `diagnosisApplied`）：已学单元整体算"默认已会"；答错的和本册里依赖它的算"没学"；`next` 就是接下来学哪几关。不用再手动跑 `apply-diagnosis`（它还在，给特殊情况手动改用）。把 `needLearn`、`next` 用孩子听得懂的话说一遍。
+5. **记录一存好就自动写进档案**（输出里的 `diagnosisApplied`）：已学单元整体算"默认已会"；答错的和本册里依赖它的算"没学"；`next` 就是接下来学哪几关。不用再手动跑 `apply-diagnosis`（它还在，给特殊情况手动改用）。把 `needLearn`、`next` 用孩子听得懂的话说一遍。某一册的结果里有 `skipped`：这次摸底比现在生效的那次做得早（断网后补交的），只留作历史、没改进度；有 `appliedFrom`：这次比较早，按以前导入、当时没写进度的那次（做得更晚）补写了进度，`needLearn`、`next` 说的是那一次的结果。
 
 6. **错得多就往前探**：如果 `failRate` 超过 0.5，说明上一个学期也可能不牢。对上一册再做一次摸底（`kg.py diagnose --book <上一册> --unit 99 --per-unit 1`），做完同样会自动写入（上一册按整册）。
 

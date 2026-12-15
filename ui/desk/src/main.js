@@ -30,6 +30,7 @@ if (!window.XG) {
         boot.inPanel = true;
         boot.xg = markRaw(res.structuredContent.data);
         a.subject = boot.xg.subject;   // 之后轮询刷新、换科都按这一科
+        a.archive = boot.xg.archive || "";   // 档案身份：学习台按它分开存没存好的作答
         // 换科：取过的先拿缓存马上显示，同时取一份最新的
         const cache = {};
         boot.switchSubject = (id) => {

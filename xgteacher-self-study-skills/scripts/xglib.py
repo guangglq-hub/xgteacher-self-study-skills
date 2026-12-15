@@ -7,6 +7,7 @@ import json
 import glob
 import os
 import re
+import secrets
 import sys
 import tempfile
 import time
@@ -520,6 +521,27 @@ def file_lock(path, wait=20.0, stale=120.0, busy="正在忙，请稍后再试"):
 def archive_lock(lr, wait=20.0):
     """同一个学习档案的共享文件（progress.json、错题本、.xg-desk.json）一次只让一个进程改：进锁以后重新读，改完再放。"""
     return file_lock(os.path.join(lr.dir, ".xg-saves", "档案.lock"), wait, busy="学习档案正在被另一处更新，请稍后再试")
+
+
+def new_archive_id():
+    return secrets.token_hex(8)
+
+
+def archive_id(lr, wait=10.0):
+    """这份学习档案的身份：建档时随机生成（以前建的档第一次用到时补上），存在 profile.json 里，整个档案搬到别处也跟着走。
+    学习台按它分开存还没存好的作答：同一个文件夹换了个孩子重新建档，身份就变了，看不到、也复制不了上一个孩子的作答。"""
+    if not lr.profile:
+        return None
+    if not lr.profile.get("archiveId"):
+        with archive_lock(lr, wait):
+            prof = load_json(lr.profile_path)
+            if prof is None:
+                return None
+            if not prof.get("archiveId"):
+                prof["archiveId"] = new_archive_id()
+                save_json(lr.profile_path, prof)
+            lr.profile["archiveId"] = prof["archiveId"]
+    return lr.profile["archiveId"]
 
 
 def book_for_grade(graph, grade, term):
