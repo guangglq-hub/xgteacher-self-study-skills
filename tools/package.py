@@ -60,15 +60,23 @@ def build_pages():
 
 VERSION_JSON = f"{NAME}/version.json"
 
+# 1.7.0 发布后的一批开发提交沿用了旧版本号。用官网实际发布的提交固定该版说明，
+# 否则这些开发记录会被归入 1.7.0，原有说明又会重复出现在 1.7.1。
+PUBLISHED_SNAPSHOTS = {"1.7.0": "9001de211921f562c7ea30628c8586657d79e55b"}
+
 
 def _version_snapshots():
     """version.json 每次提交的内容（从旧到新），最后加上工作区当前的；没有 git 时只有当前的。"""
     snaps = []
     r = subprocess.run(["git", "log", "--reverse", "--format=%H", "--", VERSION_JSON], cwd=ROOT, capture_output=True, text=True)
-    for h in r.stdout.split() if r.returncode == 0 else []:
+    revisions = r.stdout.split() if r.returncode == 0 else []
+    pinned = {v: rev for v, rev in PUBLISHED_SNAPSHOTS.items() if rev in revisions}
+    for h in revisions:
         s = subprocess.run(["git", "show", f"{h}:{VERSION_JSON}"], cwd=ROOT, capture_output=True, text=True)
         try:
-            snaps.append(json.loads(s.stdout))
+            snapshot = json.loads(s.stdout)
+            if pinned.get(snapshot.get("version"), h) == h:
+                snaps.append(snapshot)
         except ValueError:
             continue
     with open(os.path.join(ROOT, VERSION_JSON), encoding="utf-8") as f:

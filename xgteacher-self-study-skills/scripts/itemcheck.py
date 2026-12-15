@@ -6,6 +6,7 @@ practice.py build 会调用 check_items(spec)，返回 (errors, warnings)：
 """
 import ast
 from fractions import Fraction
+from math import isqrt
 import re
 
 # 和 assets/common/visuals.js 保持一致：这些组件默认在图下方印一行算式或分数
@@ -240,12 +241,16 @@ def ambiguous_start(text):
 
 
 # ---- 所求的未知数（var）：答案代回题里的方程验算，验不出来就要出题的人自己写明 ----
-LETTER = re.compile(r"(?<![A-Za-z])([a-z])(?![A-Za-z])")
-MATH_RUN = re.compile(r"[0-9a-z\s+\-−×÷*/=＝()（）²³.^·]+")
+LETTER = re.compile(r"(?<![A-Za-z])([A-Za-z])(?![A-Za-z])")
+# 题干按中文和句读分段，不能在不认识的数学符号处断开，否则会把「2x = 50%」验成「2x = 50」。
+MATH_RUN = re.compile(r"[^\u3400-\u9fff，。！？；、“”‘’\r\n]+")
+APPROXIMATE = re.compile(r"四舍五入|精确[至到]|保留(?:到|至)?(?:小数|整数|有效数字|[0-9０-９一二三四五六七八九十两]+位)"
+                         r"|近似值|取近似|约等于|约为|估算|取整|≈")
+CONDITION = re.compile(r"\(\s*([A-Za-z])\s*([<>≤≥])\s*([-−+]?\d+(?:\.\d+)?)\s*\)$")
 ALGEBRA_BEFORE = set("0123456789+-−×÷*=＝(（^·<>≤≥")
 ALGEBRA_AFTER = set("+-−×÷*=＝)）^<>≤≥")
 GIVEN = re.compile(r"\s*[=＝]\s*[-−+]?\d+(?:\.\d+)?(?!\s*[+\-−×÷*/^²³(（\d.])(?![a-z])")
-SOLVE_ASK = re.compile(r"解方程|方程.{0,16}的解|解出")
+SOLVE_ASK = re.compile(r"解(?:下列|这个|一元一次)?方程|解出\s*[A-Za-z]|方程[^，。；\n]*的解(?:是|为)?[（()）＿_？?。\s]*$")
 
 
 def answer_numbers(it):
@@ -255,7 +260,7 @@ def answer_numbers(it):
     for a in (ans if isinstance(ans, list) else [ans]):
         if a is None or not str(a).strip():
             continue
-        t = re.sub(r"^\s*[a-z]\s*[=＝]\s*", "", str(a)).replace("−", "-").replace(" ", "")
+        t = re.sub(r"^\s*[A-Za-z]\s*[=＝]\s*", "", str(a)).replace("−", "-").replace(" ", "")
         try:
             out.append(Fraction(t))
         except (ValueError, ZeroDivisionError):
@@ -263,13 +268,31 @@ def answer_numbers(it):
     return out or None
 
 
+def is_approximate(q):
+    """题目要求的是舍入结果，不能把近似值代入原式要求精确相等。"""
+    return bool(APPROXIMATE.search(re.sub(r"\s+", "", str(q))))
+
+
+def _function(node):
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and len(node.args) == 1 and not node.keywords:
+        return node.func.id
+    return None
+
+
 def _value(node, env):
-    if isinstance(node, ast.Expression):
-        return _value(node.body, env)
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
         return Fraction(str(node.value))
     if isinstance(node, ast.Name) and node.id in env:
         return env[node.id]
+    if _function(node) in ("abs", "sqrt"):
+        v = _value(node.args[0], env)
+        if node.func.id == "abs":
+            return abs(v)
+        if node.func.id == "sqrt" and v >= 0:
+            root = Fraction(isqrt(v.numerator), isqrt(v.denominator))
+            if root * root == v:
+                return root
+        raise ValueError("不能精确代入")
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
         v = _value(node.operand, env)
         return -v if isinstance(node.op, ast.USub) else v
@@ -288,32 +311,33 @@ def _value(node, env):
     raise ValueError("算不了")
 
 
-def _side(text, env):
+def _side(text):
+    """整边转成语法树，交给 _value 只计算支持的运算。"""
     t = text.strip().replace("−", "-").replace("×", "*").replace("÷", "/").replace("（", "(").replace("）", ")")
-    t = re.sub(r"\s+", "", t.replace("·", "*").replace("^", "**").replace("²", "**2").replace("³", "**3"))
-    t = re.sub(r"(?<=[\d)a-z])(?=[a-z(])", "*", t)   # 2x → 2*x，3(x+1) → 3*(x+1)
-    return _value(ast.parse(t, mode="eval"), env)
-
-
-def _balanced(run):
-    """去掉粘在等式两头、没配对的括号段：「9（x > 0）」只留「9」，「x =（　）」的右边留空。"""
-    t = run.replace("（", "(").replace("）", ")")
-    while t.count("(") > t.count(")"):
-        t = t[:t.rfind("(")]
-    while t.count(")") > t.count("("):
-        t = t[t.find(")") + 1:]
-    return t.strip()
+    t = re.sub(r"\s+", "", t.replace("·", "*").replace("｜", "|").replace("∣", "|"))
+    t = re.sub(r"(\d+(?:\.\d+)?|\.\d+)[%％]", r"(\1/100)", t)
+    t = re.sub(r"\|([^|]+)\|", r"∣(\1)", t)
+    t = re.sub(r"√([A-Za-z]|\d+(?:\.\d+)?)(?![A-Za-z\d.²³^])", r"√(\1)", t)
+    t = t.replace("^", "**").replace("²", "**2").replace("³", "**3")
+    if not re.fullmatch(r"[0-9A-Za-z+\-*/().√∣]+", t):
+        raise ValueError("等式含未支持的符号")
+    # 允许 2x、3(x+1)，但不把 f(2)、D(a) 当成两个因子相乘。
+    t = re.sub(r"(?<=[\d)])(?=[A-Za-z(√∣])|(?<=[A-Za-z])(?=[√∣])", "*", t)
+    t = t.replace("√", "sqrt").replace("∣", "abs")
+    return ast.parse(t, mode="eval").body
 
 
 def equations(q):
     """题干里的等式：[(原文, 左边, 右边, 用到的字母, 是不是「字母 = 数」的给定条件)]。只认只有一个等号、两边都写了的。"""
+    if is_approximate(q):
+        return []
     out = []
     for m in MATH_RUN.finditer(str(q)):
-        run = _balanced(m.group(0))
+        run = m.group(0).strip().lstrip(":：").rstrip(",;?").strip().replace("（", "(").replace("）", ")")
         sides = re.split(r"[=＝]", run)
-        if len(sides) != 2 or not re.search(r"[0-9a-z]", sides[0]) or not re.search(r"[0-9a-z]", sides[1]):
+        if len(sides) != 2 or not re.search(r"[0-9A-Za-z]", sides[0]) or not re.search(r"[0-9A-Za-z]", sides[1]):
             continue
-        given = bool(re.fullmatch(r"\s*[a-z]\s*[=＝]\s*[-−+]?\d+(?:\.\d+)?\s*", run))
+        given = bool(re.fullmatch(r"\s*[A-Za-z]\s*[=＝]\s*[-−+]?\d+(?:\.\d+)?\s*", run))
         out.append((run, sides[0], sides[1], set(LETTER.findall(run)), given))
     return out
 
@@ -321,19 +345,46 @@ def equations(q):
 def holds(eq, var, value):
     """value 代进这个只含 var 的等式成立吗；算不了返回 None。"""
     try:
-        return _side(eq[1], {var: value}) == _side(eq[2], {var: value})
-    except (ValueError, SyntaxError, ZeroDivisionError, OverflowError, TypeError):
+        right = eq[2]
+        cond = CONDITION.search(right)  # 例如 x² = 9（x > 0），还要看根的取值范围
+        if cond and cond[1] == var:
+            bound = Fraction(cond[3].replace("−", "-"))
+            if not {"<": value < bound, ">": value > bound, "≤": value <= bound, "≥": value >= bound}[cond[2]]:
+                return False
+            right = right[:cond.start()]
+        a, b, env = _side(eq[1]), _side(right), {var: value}
+        if _function(b) == "sqrt":
+            a, b = b, a
+        if _function(a) == "sqrt":
+            # √A = B 要求 B 非负且 A = B²。不先开平方，避免 √3 之类因算不尽而漏掉错解。
+            radicand = _value(a.args[0], env)
+            if _function(b) == "sqrt":
+                return radicand >= 0 and radicand == _value(b.args[0], env)
+            other = _value(b, env)
+            return other >= 0 and radicand == other * other
+        return _value(a, env) == _value(b, env)
+    except (ValueError, SyntaxError, ZeroDivisionError, OverflowError, TypeError, RecursionError):
         return None
+
+
+def problem_equations(q):
+    """纠错题只验原式，不能拿题目中给学生辨错的变形证明答案正确。"""
+    q = str(q)
+    if re.search(r"找出.{0,8}错误|改错|纠错|错在|错了", q):
+        original = re.split(r"第[一二三四五六七八九\d]+步写成|误写成|错写成|错误地写成", q, maxsplit=1)[0]
+        if original != q:
+            return equations(original)
+    return equations(q)
 
 
 def verified_var(it):
     """答案代回题里只含这个字母的方程（不算「t = 2」这种给定条件）成立的那个字母：孩子写「x = 答案」是对的。
-    有一个成立就行（「小林解方程……第一步写成 2(2x − 1) − 3x + 3 = 6」里写错的那一步本来就不成立）。
+    纠错题先排除让孩子辨错的变形，再代回原题。
     「已知 x 满足方程 2x + 3 = 9，求 x + 5」答案 8 代进去不成立，不是 x；验不出来、有两个字母都成立的返回 None。"""
     nums = answer_numbers(it)
     if not nums:
         return None
-    eqs = equations(it.get("q"))
+    eqs = problem_equations(it.get("q"))
     found = []
     for x in sorted({x for e in eqs for x in e[3]}):
         if any(all(holds(e, x, n) is True for n in nums) for e in eqs if e[3] == {x} and not e[4]):
@@ -356,36 +407,49 @@ def algebra_letters(q):
             continue
         a = re.sub(r"^[²³]+", "", after.lstrip()).lstrip()
         a_alg = (a[:1] in ALGEBRA_AFTER and a[:1] != "") or bool(re.match(r"/\s*[\d(（]", a))
+        # 单位前有无空格都可以。2m+1、3m=6 中的 m 仍参与运算。
+        if b.isdigit() and m[1] in "gmshLtVANWJKC" and not a_alg:
+            continue
         if b_alg or a_alg:
             out.add(m.group(1))
     return out
 
 
-def unknown_problem(it):
-    """填空、解答题答案是一个数、题里有字母时，所求的是不是那个字母要说清楚，并且答案要对得上。返回出错的说明（没问题返回 None）。"""
-    if it.get("type") not in ("fill", "solve") or not answer_numbers(it):
+def unknown_problem(it, warnings=None):
+    """明确求解时，先核对变量，再代入完整原式。近似值和算不了的等式交由出题者核对。"""
+    if it.get("type") not in ("fill", "solve"):
+        return None
+    nums = answer_numbers(it)
+    if not nums:
         return None
     q, var = str(it.get("q", "")), it.get("var")
-    named = {m.group(1) for a in (it["answer"] if isinstance(it["answer"], list) else [it["answer"]])
-             for m in [re.match(r"^\s*([a-z])\s*[=＝]", str(a))] if m}
-    if var is None and len(named) == 1:   # 答案自己写成 x=11：出题的人写明了问的是 x
-        var = named.pop()
-    shown = "、".join(str(a) for a in (it["answer"] if isinstance(it["answer"], list) else [it["answer"]]))
+    answers = it["answer"] if isinstance(it["answer"], list) else [it["answer"]]
+    named = {m[1] for a in answers if (m := re.match(r"^\s*([A-Za-z])\s*[=＝]", str(a)))}
+    if named:
+        if len(named) != 1 or (var is not None and var not in named):
+            return "答案等号前的字母要和 var 一致。"
+        var = next(iter(named))
+    shown = "、".join(map(str, answers))
+    eqs = problem_equations(q)
+    # 只限制明确要求解一个未知数的题。给出方程求另一个式子时仍允许 var 为空。
+    if SOLVE_ASK.search(q) and len(eqs) == 1 and len(eqs[0][3]) == 1 and not eqs[0][4]:
+        target = next(iter(eqs[0][3]))
+        if var is not None and var != target and not re.search(r"(?:求|计算|算出)(?!解|方程)[^，。；]*[+−\-*/×÷²³]", q):
+            return f'方程求的是 {target}，请写 "var": "{target}" 并核对答案。'
     if isinstance(var, str) and var:
-        # 题里只含这个字母的等式（含「x = 3」这种给定条件）一个都不成立：问的不是它，或者答案算错了
-        mine = [e for e in equations(q) if e[3] == {var}]
-        ok = [all(holds(e, var, n) for n in answer_numbers(it)) for e in mine
-              if all(holds(e, var, n) is not None for n in answer_numbers(it))]
-        if ok and not any(ok):
-            return (f"var 写的是 {var}，可答案 {shown} 代入「{'」「'.join(e[0] for e in mine)}」{'都' if len(mine) > 1 else ''}不成立。题目问的如果是 {var} 本身，"
-                    f"把答案算对；问的是式子的值、距离这类别的量，写 \"var\": \"\"（孩子只写数）")
+        mine = [e for e in eqs if e[3] == {var}]
+        outcomes = [[holds(e, var, n) for n in nums] for e in mine]
+        if outcomes and all(None not in row for row in outcomes) and not any(all(row) for row in outcomes):
+            return (f"var 写的是 {var}，可答案 {shown} 代入「{'」「'.join(e[0] for e in mine)}」不成立。"
+                    '核对所求量和答案，求式子的值请写 "var": ""。')
+        # 多变量应用题、最值题本来就要逐问复审。只为实际遇到的近似值和无法解析的单变量等式另作提醒。
+        if warnings is not None and (is_approximate(q) or any(None in row for row in outcomes)):
+            why = "按题目要求的精度核对舍入结果" if is_approximate(q) else "按完整题意和原式另行验算"
+            warnings.append(f'{it.get("_where", "本题")}：未能精确代入验证 {var}={shown}，请{why}。')
+        return None
+    if var == "":
         return None
     found = verified_var(it)
-    if var == "":
-        if found and SOLVE_ASK.search(q):
-            return (f"这是解方程，答案 {shown} 代回方程成立，孩子写 {found}={shown} 也是对的，却会被判错："
-                    f"写 \"var\": \"{found}\"")
-        return None
     letters = algebra_letters(q)
     if var is None and letters and not found:
         xs, x = "、".join(sorted(letters)), sorted(letters)[0]
@@ -394,7 +458,8 @@ def unknown_problem(it):
     return None
 
 
-CHEM_PLAIN = re.compile(r"[A-Za-z)\]]\d|[A-Za-z)\]\d][+\-−](?!\S)")
+# 忽略空格后，离子电荷在式末或连接符之前（Na+ + Cl-）。HCl + NaOH 中的 + 是连接符。
+CHEM_PLAIN = re.compile(r"[A-Za-z)\]₀-₉]\d|[A-Za-z)\]\d₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹][+\-−](?=$|[+=＝→⇌]|\((?:aq|[slg])\))")
 
 
 def chem_plain(it):
@@ -403,8 +468,7 @@ def chem_plain(it):
     if it.get("_subject") != "chemistry" or it.get("type") != "fill":
         return None
     for a in (it.get("answer") if isinstance(it.get("answer"), list) else [it.get("answer")]):
-        m = CHEM_PLAIN.search(str(a))
-        if m:
+        if CHEM_PLAIN.search(re.sub(r"\s+", "", str(a))):
             return str(a)
     return None
 
@@ -457,7 +521,7 @@ def check_items(spec):
         if it.get("svg") and LEFT_RIGHT.search(words):
             warnings.append(f"{where}：题干用了「{LEFT_RIGHT.search(words).group(0)}」，确认自画图里确实是这样摆的")
 
-        bad_var = unknown_problem(it)
+        bad_var = unknown_problem(it, warnings)
         if bad_var:
             errors.append(f"{where}：{bad_var}")
         plain = chem_plain(it)

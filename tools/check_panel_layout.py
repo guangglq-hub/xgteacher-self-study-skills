@@ -84,8 +84,16 @@ def answer(page, it):
             page.locator(f'[data-pool="{i}"]').click()
 
 
+def check_demo_width(page):
+    # 重置按钮一旦越过右边界，Playwright 会在点击时自动横向滚动，掩盖窄屏溢出。
+    width = page.evaluate("document.documentElement.scrollWidth")
+    assert width <= page.viewport_size["width"], f"画板横向溢出，视口 {page.viewport_size}，页面宽 {width}"
+    expect(page.locator("#reset")).to_be_in_viewport(ratio=1)
+
+
 def check_demo(page, url):
     page.goto(url)
+    check_demo_width(page)
     slider = page.locator("#range-index")
     slider.press("End")
     minus = page.locator(".rail button").first
@@ -104,15 +112,18 @@ def check_demo(page, url):
 
 
 def check_fraction(page, shape):
+    check_demo_width(page)
     parts = page.locator("#plot [data-part]")
     expect(parts).to_have_count(8)
+    # data-part 由图号和份号组成。单图是第 0 组，重置后 Tab 应落在第 0 份。
+    keys = [f"0-{i}" for i in range(8)]
     assert not page.locator("input[type=range]:visible, #controls button:visible").count()
     board = page.locator("#board").bounding_box()
     x, y, w, h = (board[k] for k in ("x", "y", "width", "height"))
 
     def point(i):
         if shape == "bar":
-            b = page.locator(f'#plot [data-part="{i}"]').bounding_box()
+            b = page.locator(f'#plot [data-part="{keys[i]}"]').bounding_box()
             return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
         # 圆饼从十二点钟方向顺时针编号。取扇区内部，避开边界和圆心。
         angle = (i + .5) * math.tau / 8
@@ -122,7 +133,7 @@ def check_fraction(page, shape):
     def shaded(indices):
         actual = parts.evaluate_all("""els => Object.fromEntries(els.map(
             el => [el.dataset.part, el.getAttribute('aria-pressed')]))""")
-        assert actual == {str(i): str(i in indices).lower() for i in range(8)}, (shape, indices, actual)
+        assert actual == {key: str(i in indices).lower() for i, key in enumerate(keys)}, (shape, indices, actual)
         assert f"{len(indices)}/8" in page.locator("#value").inner_text()
 
     shaded({0})
@@ -147,14 +158,16 @@ def check_fraction(page, shape):
     shaded({0})
     page.keyboard.press("Tab")
     focused = page.locator("#plot [data-part]:focus")
-    current = int(focused.get_attribute("data-part"))
-    step = 1 if current < 7 else -1
-    page.keyboard.press("ArrowRight" if step == 1 else "ArrowLeft")
-    assert focused.get_attribute("data-part") == str(current + step)
+    expect(focused).to_have_attribute("data-part", keys[0])
+    page.keyboard.press("ArrowRight")
+    expect(focused).to_have_attribute("data-part", keys[1])
     shaded({0})
     page.keyboard.press("Space")
-    shaded({0, current + step})
+    shaded({0, 1})
     page.keyboard.press("Enter")
+    shaded({0})
+    page.keyboard.press("ArrowLeft")
+    expect(focused).to_have_attribute("data-part", keys[0])
     shaded({0})
 
 
@@ -195,7 +208,8 @@ def check_practice(page, url, sheet):
         scroll.wait_for()
         assert scroll.evaluate("el => el.scrollWidth <= el.clientWidth && el.scrollTop === 0"), f"第 {i} 题初始视口溢出或没有回到题首"
         card = page.locator("#card").bounding_box()
-        assert abs(card["x"] - sheet["x"]) <= 1 and abs(card["width"] - sheet["width"]) <= 1
+        assert abs(card["x"] - sheet["x"]) <= 1 and abs(card["width"] - sheet["width"]) <= 1, \
+            f"第 {i} 题与画板没有左右对齐，题卡 {card}，画板 {sheet}"
         assert it["q"] in page.locator(".q").text_content(), f"未切换至第 {i} 题"
         assert not page.locator(".pad-ok, .pad button:text-is('确定')").count(), "键盘不应重复提供确定"
         assert not page.locator("#nextBtn").is_visible()

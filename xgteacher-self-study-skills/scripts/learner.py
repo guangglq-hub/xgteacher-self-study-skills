@@ -37,10 +37,8 @@ import update as U  # noqa: E402
 import connect as C  # noqa: E402
 import mistakes as M  # noqa: E402
 
-DIAG_ALGO = 4        # 摸底结果怎么算成知识点进度的算法版本（记在 diagnosisByBook 里）。2：按单元合并几份摸底（parts）；3：直接作答优先；
-                     # 4：摸底记录不算学习证据（整卷写了 node 的摸底不再把答错的知识点当真学过保护起来）。算法版本不同的册下次校正时重算
-DIAG_MIGRATION = 2   # progress.json 里 diagnosisByBook（每册现在采用哪一份摸底）的版本：新建的档直接是这个版本，旧档存档时补算一次。
-                     # 2：1.7.1 测试版按旧算法写的摸底进度（比如摸底记录当成学习证据、后面单元盖掉前面答错的）存任何记录时全部重算
+DIAG_ALGO = 5        # 摸底进度算法。2：按单元合并；3：直接作答优先；4：摸底不算学习证据；5：未通过的跳关也不保护旧进度。
+DIAG_MIGRATION = 3   # 旧档下次存记录时校正一次。3：解除未通过跳关的证据关联后重算；新档直接使用当前版本。
 GRADE_CN = "零一二三四五六七八九十"
 
 

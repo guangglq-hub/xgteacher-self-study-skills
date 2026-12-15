@@ -55,7 +55,7 @@ def answer_var(it):
         return it["var"] or None
     ans = it.get("answer")
     answers = [str(a) for a in (ans if isinstance(ans, list) else [ans]) if a is not None and str(a).strip()]
-    lead = re.compile(r"^\s*([a-z])\s*[=＝]\s*(?=\S)")
+    lead = re.compile(r"^\s*([A-Za-z])\s*[=＝]\s*(?=\S)")
     if not answers or any(re.search(r"[A-Za-z]", lead.sub("", a)) for a in answers):
         return None
     named = {m.group(1) for a in answers for m in [lead.match(a)] if m}
@@ -125,8 +125,8 @@ def check_one(it, where, step, errs):
             errs.append(f"{where}：解答题要写 answer（最后的结果，页面自动判对错）；单元复习和一道难题里的证明题、说理题可以不写，由 AI 看过程批改")
     if it.get("tries") is not None and not (isinstance(it.get("tries"), int) and 1 <= it["tries"] <= 3):
         errs.append(f"{where}：tries（机会次数）只能是 1–3")
-    if it.get("var") is not None and not (isinstance(it["var"], str) and re.fullmatch(r"[a-z]?", it["var"])):
-        errs.append(f"{where}：var（所求的未知数）写一个小写字母，比如 \"x\"；写 \"\" 表示不认 x=… 的写法")
+    if it.get("var") is not None and not (isinstance(it["var"], str) and re.fullmatch(r"[A-Za-z]?", it["var"])):
+        errs.append(f"{where}：var（所求的未知数）写一个英文字母，比如 \"x\"；写 \"\" 表示不认 x=… 的写法")
     if it.get("case") is not None and not isinstance(it["case"], bool):
         errs.append(f"{where}：case（是否分大小写）是 true / false")
 
@@ -1272,8 +1272,9 @@ def _save_locked(lr, trace, session, base, spec, fp, lock_wait):
         with shared_lock(lr, lock_wait):
             if "evidence" in shared:
                 rel = "records/" + os.path.basename(dest)
-                # 摸底不是学习：整卷写了 node 的摸底也不记成这个知识点的学习证据（记了就会被当成真学过、答错也不改）
-                if step != "diagnose" and trace.get("node") and lr.exists and trace["node"] in lr.progress["items"]:
+                # 摸底和没过的跳关只留作答记录，不能让它们锁住上一次摸底推断的状态。错题照常处理。
+                learned = step != "diagnose" and (step != "skip" or ev.get("passed"))
+                if learned and trace.get("node") and lr.exists and trace["node"] in lr.progress["items"]:
                     evs = lr.progress["items"][trace["node"]].setdefault("evidence", [])
                     if rel not in evs:
                         evs.append(rel)
@@ -1600,6 +1601,25 @@ def _repair_subject(lr, g, book, covered):
     return True
 
 
+def _unlink_failed_skips(lr, archive):
+    """旧版把没过的跳关也挂成学习证据。只解除核实过的关联，保留原始作答、讲评、错题和其他证据。"""
+    for path in X.glob_in(lr.records_dir, "xg-*-skip-*.json"):
+        try:
+            t = X.read_json(path)
+            if not isinstance(t, dict) or t.get("step") != "skip" or (t.get("archiveId") and t["archiveId"] != archive):
+                continue
+            item = lr.progress["items"].get(t.get("node"))
+            link = "records/" + os.path.basename(path)
+            if not item or link not in (item.get("evidence") or []):
+                continue
+            t = fill_summary(t)
+            if check_trace(t, None) or evaluate(t, None).get("passed") is not False:
+                continue
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue   # 旧记录无法核实，原样保留
+        item["evidence"] = [e for e in item["evidence"] if e != link]
+
+
 def reconcile_diagnosis_locked(lr, incoming=None):
     """按单元合并这一册的几份有效摸底：每个单元取测过它的、开始作答最晚的那份（不按到达顺序）；
     互不重叠的专项摸底（只测第 1 单元、只测第 8 单元）都算数，重叠的单元才比作答时间。常规存摸底和升级校正共用这一个入口，在档案锁里调用。
@@ -1615,6 +1635,7 @@ def reconcile_diagnosis_locked(lr, incoming=None):
     if migrate:
         # 第一次校正前把原来的进度另存一份，校错了也能找回
         X.save_json(os.path.join(lr.dir, SAVE_DIR, f"progress-校正前-{datetime.now().strftime('%Y%m%d%H%M%S')}.json"), lr.progress)
+        _unlink_failed_skips(lr, cur)
     cands, doubtful = _diag_candidates(lr, incoming)
     mine = next((c for c in cands if incoming is not None and c["session"] == str(incoming.get("session"))), None)
     books = sorted({b for c in cands for b in c["books"]}) if migrate else (mine["books"] if mine else [])

@@ -608,6 +608,7 @@ function XGPractice(D, PANEL) {
   // 答案全是小写的不分（孩子打成 X 也认）。题目写 "case": true / false 可以强制
   function caseOn(item) {
     if (typeof item["case"] === "boolean") return item["case"];
+    if (/[A-Z]/.test(item["var"] || "")) return true;
     return [].concat(item.answer).some(function (a) { return /[A-Z]/.test(String(a)); });
   }
   function normAns(s, keepCase, chem) {
@@ -640,15 +641,19 @@ function XGPractice(D, PANEL) {
   }
   // a 孩子写的，b 答案。直接打的 H2O、Na+ 不管位置都算；孩子用了角标就得用对：H²O、Fe₂⁺、SO₄₂⁻ 不算。
   // 系数（2H₂O 的 2、3Fe²⁺ 的 3）是普通数字，写成角标 ₂H₂O、³Fe²⁺ 不算。
-  // 题库写普通数字的（旧题 H2O、Fe2+）：跟在元素、括号后面的数字和 +、- 比不了是下标还是电荷，用哪种角标都算
+  // 旧题 H2O、Fe2+ 的普通数字可能是下标或电荷。只放宽元素或括号后的数字，以及离子末尾的正负号。
+  // 反应物之间的 + 是连接符，后面的数字是另一个化学式的系数（如 MgO + 2HCl）。
   function chemSame(a, b) {
     if (a.length !== b.length) return false;
-    var free = false;
+    var legacyNumber = false;
     for (var i = 0; i < b.length; i++) {
-      free = /^[\d+\-]$/.test(b[i]) && i > 0 && (/^[A-Za-z)\]]$/.test(b[i - 1]) || (free && /^[\d+\-]$/.test(b[i - 1])));
+      var afterElement = i > 0 && (/^[A-Za-z)\]]$/.test(b[i - 1]) || legacyNumber);
+      legacyNumber = afterElement && /^\d$/.test(b[i]);
       if (a[i] === b[i]) continue;
       if (a[i].length === 1 && b[i].length === 2 && b[i].charAt(1) === a[i]) continue;
-      if (free && a[i].length === 2 && a[i].charAt(1) === b[i]) continue;
+      var legacyCharge = afterElement && /^[+-]$/.test(b[i]) &&
+        (i + 1 === b.length || /^[+=→⇌]$/.test(b[i + 1]) || /^\((?:aq|[slg])\)/.test(b.slice(i + 1, i + 5).join("")));
+      if ((legacyNumber || legacyCharge) && a[i].length === 2 && a[i].charAt(1) === b[i]) continue;
       return false;
     }
     return true;
@@ -673,7 +678,9 @@ function XGPractice(D, PANEL) {
     }
     // 所求的未知数（var，出题时 build 认出来的）：x=11、x＝11 和 11 一样算对；写成 y=11 不算
     function bare(s) { return x && s.indexOf(x + "=") === 0 && s.length > x.length + 1 ? s.slice(x.length + 1) : s; }
-    var v = bare(normAns(val, cs, chem)); if (item.unit) v = v.replace(new RegExp(normAns(item.unit, cs, chem).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "");
+    var v = bare(normAns(val, cs, chem));
+    // 化学题已由 chemUnitless 去过一次单位，不能再去一遍（例如 20%%）。
+    if (item.unit && !chem) v = v.replace(new RegExp(normAns(item.unit, cs, chem).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "");
     var answers = [].concat(item.answer).map(function (a) { return bare(normAns(a, cs, chem)); });
     if (answers.indexOf(v) >= 0) return true;
     var nv = toNum(v); if (nv === null) return false;

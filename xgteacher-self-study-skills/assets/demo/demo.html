@@ -26,7 +26,7 @@
   button:disabled { opacity: .42; cursor: default; }
   button:focus-visible, input:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }
   #reset { width: auto; height: 36px; padding: 0 12px; gap: 5px; font-size: 14px; font-weight: 600; }
-  .tools { display: flex; align-items: center; gap: 8px; }
+  .tools { display: flex; flex: none; align-items: center; gap: 8px; }
   /* 画板缩放：画板大小不变，放大缩小的是里面的内容 */
   .zoom { display: flex; align-items: center; border: 1px solid var(--line); background: var(--card); }
   .zoom button { width: 34px; height: 34px; border: 0; font-size: 20px; }
@@ -2633,7 +2633,7 @@
       for (let d=0;d<=180;d+=10) { const t=toRad(d), r1=R-(d%30?8:14);
         line(cx+R*Math.cos(t),cy-R*Math.sin(t),cx+r1*Math.cos(t),cy-r1*Math.sin(t),"#5d7fb0",1.2);
         if (d%30===0) label(cx+(R-26)*Math.cos(t),cy-(R-26)*Math.sin(t)+4,String(d),10,"middle","#5d7fb0"); }
-      line(cx,cy,cx+R+16,cy,ink,3); 
+      line(cx,cy,cx+R+16,cy,ink,3);
       const t=toRad(a), ex=cx+(R+16)*Math.cos(t), ey=cy-(R+16)*Math.sin(t);
       line(cx,cy,ex,ey,ink,3); dot(cx,cy,4,ink);
       angleMark(cx,cy,0,t,34,"#b5541a",a+"°");
