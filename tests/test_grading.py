@@ -17,16 +17,24 @@ import practice as P
 PRACTICE_HTML = os.path.join(SKILL, "assets", "practice", "practice.html")
 
 
-def grade(cases):
-    """cases: [(题目, 孩子写的)] → [对不对]。用练习页里真的判分代码。"""
+def page_js(*names):
+    """练习页里真的那几段代码（函数、键盘常量），原样取出来在 node 里跑。"""
     with open(PRACTICE_HTML, encoding="utf-8") as f:
         html = f.read()
     pieces = []
-    for name in ("caseOn", "normAns", "toNum", "fillCorrect"):
-        m = re.search(r"  function " + name + r"\(.*?\n  \}\n", html, re.S)
+    for name in names:
+        m = (re.search(r"  function " + name + r"\([^\n]*\}\n", html)                 # 一行写完的
+             or re.search(r"  function " + name + r"\(.*?\n  \}\n", html, re.S)
+             or re.search(r"  var " + name + r" = .*?;\n", html, re.S))
         assert m, name
         pieces.append(m.group(0))
-    js = ("const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n" + "".join(pieces)
+    return "".join(pieces)
+
+
+def grade(cases):
+    """cases: [(题目, 孩子写的)] → [对不对]。用练习页里真的判分代码。"""
+    js = ("const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n"
+          + page_js("subjectOf", "caseOn", "normAns", "toNum", "fillCorrect")
           + "process.stdout.write(JSON.stringify(cases.map(c => fillCorrect(c[0], c[1]))));")
     p = subprocess.run(["node", "-e", js], input=json.dumps(cases, ensure_ascii=False), capture_output=True, text=True,
                        encoding="utf-8", timeout=30)
@@ -61,12 +69,48 @@ class FillGrading(unittest.TestCase):
         self.check({"type": "fill", "answer": "H₂O"}, ["H2O", "H₂O"], ["h2o", "H2o"])
         self.check({"type": "fill", "answer": "CO2"}, ["CO₂", "CO2"], ["Co2", "co2"])
 
+    def test_ion_charges_in_chemistry(self):
+        chem = "chemistry_9a_rjb_cpt181"
+        self.check({"type": "fill", "answer": "Na⁺", "node": chem}, ["Na+", "Na⁺"], ["Na", "NA+", "Na-"])
+        self.check({"type": "fill", "answer": "SO₄²⁻", "node": chem}, ["SO42-", "SO₄²⁻", "SO4²⁻"], ["SO4", "SO42+"])
+        self.check({"type": "fill", "answer": "x²", "node": "math_7a_rjb_cpt8"}, ["x²", "x^2"], ["x2"])   # 数学的 ² 不当普通数字
+
     def test_lowercase_answers_still_lenient(self):
         self.check({"type": "fill", "answer": "8x²"}, ["8x²", "8X²", "8x^2", "8*x**2"], ["8x"])
 
     def test_case_override(self):
         self.check({"type": "fill", "answer": "Tom", "case": False}, ["tom", "TOM"], [])
         self.check({"type": "fill", "answer": "abc", "case": True}, ["abc"], ["ABC"])
+
+
+@unittest.skipUnless(shutil.which("node"), "要 node")
+class FillKeys(unittest.TestCase):
+    """填空键盘：化学题不配算式键盘，只在输入框下面给角标；初高中不按答案加字母键（免得把答案摆出来）。"""
+
+    def pad(self, item, stage):
+        js = ("const D = {stage: " + json.dumps(stage) + "};\n"
+              + page_js("STAGE_KEYS", "CHEM_SUBS", "subjectOf", "caseOn", "fillPad")
+              + "const it = " + json.dumps(item, ensure_ascii=False) + ";\n"
+              + "process.stdout.write(JSON.stringify(fillPad(it, [].concat(it.answer).map(String))));")
+        p = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_chemistry_types_on_the_keyboard(self):
+        got = self.pad({"type": "fill", "answer": "Co", "node": "chemistry_9a_rjb_cpt181"}, "junior")
+        self.assertIsNone(got["keys"])
+        self.assertTrue(got["chem"])
+        number = self.pad({"type": "fill", "answer": "18", "node": "chemistry_9a_rjb_cpt181"}, "junior")
+        self.assertEqual((number["keys"], number["chem"], number["numeric"]), (None, False, True))
+
+    def test_junior_keys_do_not_spell_the_answer(self):
+        got = self.pad({"type": "fill", "answer": "a+b", "node": "math_7a_rjb_cpt8"}, "junior")
+        self.assertFalse({"a", "b", "A", "B"} & set(got["keys"]))
+        self.assertIn("x", got["keys"])   # 学段键盘本来就有的照旧
+
+    def test_primary_still_gets_the_letters_it_needs(self):
+        got = self.pad({"type": "fill", "answer": "A", "node": "math_4a_rjb_cpt8"}, "mid")
+        self.assertTrue({"A", "a"} <= set(got["keys"]))
 
 
 class AnswerVar(unittest.TestCase):

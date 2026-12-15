@@ -294,6 +294,10 @@
   .symbar { display: flex; flex-wrap: wrap; gap: 5px; }
   .symbar button { min-width: 38px; height: 36px; padding: 0 8px; border: 1px solid var(--line); background: var(--card); font: 600 17px "Times New Roman", "PingFang SC", serif; }
   .symbar button:hover { border-color: var(--ink); }
+  .chem-syms { flex: 1 1 100%; align-items: center; column-gap: 14px; row-gap: 6px; }
+  .chem-syms .grp { display: flex; align-items: center; gap: 5px; }   /* 下标一组、上标一组，窄屏整组换行 */
+  .chem-syms button { min-width: 34px; font-size: 28px; line-height: 1; }   /* 角标字形本来就小，放大才看得清 */
+  .chem-syms i { font-style: normal; font-size: 13px; color: var(--soft); }
   .work-view { background: var(--paper); border: 1px dashed var(--line); border-left: 4px solid var(--yellow, #ffd447); padding: 10px 14px; font: 20px/1.7 "Times New Roman", "PingFang SC", serif; color: var(--ink, #071a3a); min-height: 44px; }
   .wv-h { display: block; font: 13px var(--mono); color: var(--soft); letter-spacing: .06em; margin-bottom: 2px; }
   .wv-l i { font: 700 11px var(--mono); font-style: normal; color: var(--soft); margin-right: 8px; }
@@ -558,8 +562,15 @@ function XGPractice(D, PANEL) {
     junior: ["+", "-", "×", "/", "(", ")", "x", "y", "²", "³", "√"],
     senior: ["+", "-", "×", "/", "(", ")", "x", "y", "²", "³", "^", "√", "π"]
   };
+  // 化学式、元素符号：初高中的孩子直接用键盘打字，不配算式键盘（键盘上的字母键等于把答案摆出来了），
+  // 只在输入框下面给键盘上不好打的角标：下标 ₁–₆、离子的 ⁺ ⁻ ² ³。直接打 H2O、Na+ 也算对
+  var CHEM_SUBS = ["₁", "₂", "₃", "₄", "₅", "₆"], CHEM_SUPS = ["⁺", "⁻", "²", "³"];
+  function subjectOf(it) { return String(it.node || (typeof D !== "undefined" && D && D.node) || "").split("_")[0]; }
   function fillPad(it, answers) {
     var all = answers.join(""), stage = it.stage || D.stage, cs = caseOn(it);
+    if (subjectOf(it) === "chemistry") {
+      return { numeric: /^[\d\s.\/]*$/.test(all), expr: false, keys: null, chem: it.pad !== false && /[A-Za-z]/.test(all) };
+    }
     var numeric = /^[\d\s.\/:+\-−×÷=]*$/.test(all), exprOk = /^[\d\sa-zA-Z.\/+\-−×÷=()²³√π^*:]*$/.test(all);
     if (it.pad === false || !(numeric || exprOk)) return { numeric: false, expr: false, keys: null };
     var expr = !numeric;
@@ -570,7 +581,8 @@ function XGPractice(D, PANEL) {
     all.replace(/\s/g, "").replace(/−/g, "-").replace(/\*\*/g, "^").split("").forEach(function (c) {
       if (/\d/.test(c) || c === "*") return;
       if (c === "=" && numeric) return;
-      // 分大小写的题（元素符号、化学式）大小写两个键都给，先大写后小写，不从键的顺序看出答案
+      if (/[a-zA-Z]/.test(c) && (stage === "junior" || stage === "senior")) return;   // 初高中的字母用键盘打，不按答案加字母键（免得把答案摆出来）
+      // 分大小写的题大小写两个键都给，先大写后小写，不从键的顺序看出答案
       var ks = cs && /[a-zA-Z]/.test(c) ? [c.toUpperCase(), c.toLowerCase()] : [cs ? c : c.toLowerCase()];
       ks.forEach(function (k) { if (base.indexOf(k) < 0 && need.indexOf(k) < 0) need.push(k); });
     });
@@ -597,10 +609,12 @@ function XGPractice(D, PANEL) {
     if (typeof item["case"] === "boolean") return item["case"];
     return [].concat(item.answer).some(function (a) { return /[A-Z]/.test(String(a)); });
   }
-  function normAns(s, keepCase) {
+  function normAns(s, keepCase, chem) {
     // 全角转半角（x＝11 → x=11），化学下标转普通数字（H₂O → H2O）；代数式：x^2、x**2 都当 x²；8*x、8×x 都当 8x；减号各种写法统一
+    // 化学题的上标也转成普通字符（SO₄²⁻ 和 SO42- 一样，Na⁺ 和 Na+ 一样）；数学题的 ² ³ 留着（x² 不是 x2）
     var t = String(s).trim().replace(/[！-～]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xfee0); })
       .replace(/[₀-₉]/g, function (c) { return String(c.charCodeAt(0) - 0x2080); });
+    if (chem) t = t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/g, function (c) { var k = "⁰¹²³⁴⁵⁶⁷⁸⁹".indexOf(c); return k >= 0 ? String(k) : c === "⁺" ? "+" : "-"; });
     if (!keepCase) t = t.toLowerCase();
     return t.replace(/\s+/g, "").replace(/[。．]$/, "").replace(/[−–—]/g, "-").replace(/×/g, "*").replace(/÷/g, "/")
       .replace(/(\^|\*\*)2/g, "²").replace(/(\^|\*\*)3/g, "³").replace(/(\d|[²³)])\*(?=[a-zA-Z(√π])/g, "$1");
@@ -610,11 +624,11 @@ function XGPractice(D, PANEL) {
     return /^-?\d+(?:\.\d+)?$/.test(s) ? parseFloat(s) : null;
   }
   function fillCorrect(item, val) {
-    var cs = caseOn(item), x = item["var"] ? normAns(item["var"], cs) : "";
+    var cs = caseOn(item), chem = subjectOf(item) === "chemistry", x = item["var"] ? normAns(item["var"], cs) : "";
     // 所求的未知数（var，出题时 build 认出来的）：x=11、x＝11 和 11 一样算对；写成 y=11 不算
     function bare(s) { return x && s.indexOf(x + "=") === 0 && s.length > x.length + 1 ? s.slice(x.length + 1) : s; }
-    var v = bare(normAns(val, cs)); if (item.unit) v = v.replace(new RegExp(normAns(item.unit, cs).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "");
-    var answers = [].concat(item.answer).map(function (a) { return bare(normAns(a, cs)); });
+    var v = bare(normAns(val, cs, chem)); if (item.unit) v = v.replace(new RegExp(normAns(item.unit, cs, chem).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "");
+    var answers = [].concat(item.answer).map(function (a) { return bare(normAns(a, cs, chem)); });
     if (answers.indexOf(v) >= 0) return true;
     var nv = toNum(v); if (nv === null) return false;
     return answers.some(function (a) { var na = toNum(a); return na !== null && Math.abs(na - nv) < 1e-9; });
@@ -976,9 +990,13 @@ function XGPractice(D, PANEL) {
       ok.style.display = "none";
     } else if (it.type === "fill") {
       var answers = [].concat(it.answer).map(String), pad = fillPad(it, answers), numeric = pad.numeric, expr = pad.expr, keys = pad.keys;
+      var symBtn = function (k) { return '<button type="button" data-sym="' + esc(k) + '">' + esc(k) + "</button>"; };
       a.innerHTML = '<div class="fill"><div class="fill-box"><input id="fillIn" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="' + (numeric ? "decimal" : "text") + '" placeholder="' +
-        esc(it.placeholder || (expr ? "用下面的键盘写算式" : "写答案")) + '">' + (it.unit ? '<span class="unit">' + esc(it.unit) + "</span>" : "") + "</div>" +
-        (keys ? padHtml(pad) : "") + "</div>";
+        esc(it.placeholder || (expr ? "用下面的键盘写算式" : pad.chem ? "用键盘直接打" : "写答案")) + '">' + (it.unit ? '<span class="unit">' + esc(it.unit) + "</span>" : "") + "</div>" +
+        (keys ? padHtml(pad) : "") +
+        (pad.chem ? '<div class="symbar chem-syms"><span class="grp"><i>下标</i>' + CHEM_SUBS.map(symBtn).join("") + '</span><span class="grp"><i>上标</i>' +
+          CHEM_SUPS.map(symBtn).join("") + "</span></div>" : "") + "</div>";
+      lastField = "fillIn";
       setTimeout(function () { var f = el("fillIn"); if (f) f.focus({ preventScroll: true }); }, 60);
     } else if (it.type === "solve") {
       var keysS = SOLVE_KEYS[it.stage || D.stage] || SOLVE_KEYS.junior, hasAns = !teacherOnly(it);
