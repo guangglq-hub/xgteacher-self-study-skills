@@ -81,7 +81,7 @@ python3 <skill>/scripts/learner.py status
 
 每个单元终点有**单元复习**（点亮一关即可做）和**一道难题**（全亮解锁，过关得难题徽章）。两项都不加星，见 [learn/unit.md](learn/unit.md)。
 
-出题统一要求（细则在各步骤的文件和 [build/practice-templates.md](build/practice-templates.md)）：选择题一律 4 个选项；判断题 1 次机会、其他 2 次；题型要杂；生活例子要自然、别硬编，初中高中以直接的数学题为主，几何题配图；一二年级的题页面自带「听题」。
+出题统一要求（细则在各步骤的文件和 [build/practice-templates.md](build/practice-templates.md)）：选择题一律 4 个选项；判断题 1 次机会、其他 2 次；题型要杂；生活例子要自然、别硬编，初中高中以直接的数学题为主，几何题配图；一二年级的题页面自带「听题」；填空、解答题先自己做一遍把答案想好：题里有字母、答案是数的写明 `var`（问的是哪个字母，或 `""` 只认数），化学答案写规范角标，build 会代回验算、不对不生成网页。
 
 **发题前复审大题**：`practice.py build` 成功后先读 `review`。对 `proofread` 中每道大题按[大题复审](learn/practice.md#大题再审一遍)只看题面和图，逐问找第二种合理读法。即使没有警告也要做。有歧义就改题、重新验算和生成，复审通过再发。
 

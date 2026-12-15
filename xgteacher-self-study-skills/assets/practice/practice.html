@@ -638,27 +638,39 @@ function XGPractice(D, PANEL) {
     }
     return out;
   }
-  // 直接打的 H2O、Na+ 不管位置都算；孩子用了角标就得用对：H²O、Fe₂⁺、SO₄₂⁻ 不算。题库写的是普通数字的，没法比位置，照旧不管
+  // a 孩子写的，b 答案。直接打的 H2O、Na+ 不管位置都算；孩子用了角标就得用对：H²O、Fe₂⁺、SO₄₂⁻ 不算。
+  // 系数（2H₂O 的 2、3Fe²⁺ 的 3）是普通数字，写成角标 ₂H₂O、³Fe²⁺ 不算。
+  // 题库写普通数字的（旧题 H2O、Fe2+）：跟在元素、括号后面的数字和 +、- 比不了是下标还是电荷，用哪种角标都算
   function chemSame(a, b) {
     if (a.length !== b.length) return false;
-    for (var i = 0; i < a.length; i++) {
+    var free = false;
+    for (var i = 0; i < b.length; i++) {
+      free = /^[\d+\-]$/.test(b[i]) && i > 0 && (/^[A-Za-z)\]]$/.test(b[i - 1]) || (free && /^[\d+\-]$/.test(b[i - 1])));
       if (a[i] === b[i]) continue;
       if (a[i].length === 1 && b[i].length === 2 && b[i].charAt(1) === a[i]) continue;
-      if (b[i].length === 1 && a[i].length === 2 && a[i].charAt(1) === b[i]) continue;
+      if (free && a[i].length === 2 && a[i].charAt(1) === b[i]) continue;
       return false;
     }
     return true;
   }
+  function chemUnitless(item, v, cs) {
+    // 去掉题目给的单位，单位也按角标比：2.7g/cm³、2.7g/cm3 都去得掉
+    var u = item.unit ? chemTokens(item.unit, cs) : [];
+    return u.length && v.length > u.length && chemSame(v.slice(-u.length), u) ? v.slice(0, -u.length) : v;
+  }
   function chemMatch(item, val, cs) {
-    var v = chemTokens(val, cs), u = item.unit ? chemTokens(item.unit, cs) : [];
-    if (u.length && v.length > u.length && v.slice(-u.length).join(" ") === u.join(" ")) v = v.slice(0, -u.length);
+    var v = chemUnitless(item, chemTokens(val, cs), cs);
     return [].concat(item.answer).some(function (a) { return chemSame(v, chemTokens(a, cs)); });
   }
   function fillCorrect(item, val) {
     var cs = caseOn(item), chem = subjectOf(item) === "chemistry", x = item["var"] ? normAns(item["var"], cs) : "";
     // 化学式、离子按位置比角标；纯数字的答案（相对分子质量 18）往下照常比数值，但写了角标的不算
     if (chem && /[A-Za-z]/.test([].concat(item.answer).join(""))) return chemMatch(item, val, cs);
-    if (chem && /[₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/.test(String(val))) return false;
+    if (chem) {
+      var rest = chemUnitless(item, chemTokens(val, cs), cs);
+      if (rest.some(function (t) { return t.length === 2; })) return false;   // 数本身写了角标（¹⁸）
+      val = rest.join("");
+    }
     // 所求的未知数（var，出题时 build 认出来的）：x=11、x＝11 和 11 一样算对；写成 y=11 不算
     function bare(s) { return x && s.indexOf(x + "=") === 0 && s.length > x.length + 1 ? s.slice(x.length + 1) : s; }
     var v = bare(normAns(val, cs, chem)); if (item.unit) v = v.replace(new RegExp(normAns(item.unit, cs, chem).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "");

@@ -37,8 +37,10 @@ import update as U  # noqa: E402
 import connect as C  # noqa: E402
 import mistakes as M  # noqa: E402
 
-DIAG_ALGO = 3        # 摸底结果怎么算成知识点进度的算法版本（记在 diagnosisByBook 里）。2：按单元合并几份摸底（parts）；3：直接作答优先
-DIAG_MIGRATION = 1   # progress.json 里 diagnosisByBook（每册现在采用哪一份摸底）的版本：新建的档直接是这个版本，旧档存档时补算一次
+DIAG_ALGO = 4        # 摸底结果怎么算成知识点进度的算法版本（记在 diagnosisByBook 里）。2：按单元合并几份摸底（parts）；3：直接作答优先；
+                     # 4：摸底记录不算学习证据（整卷写了 node 的摸底不再把答错的知识点当真学过保护起来）。算法版本不同的册下次校正时重算
+DIAG_MIGRATION = 2   # progress.json 里 diagnosisByBook（每册现在采用哪一份摸底）的版本：新建的档直接是这个版本，旧档存档时补算一次。
+                     # 2：1.7.1 测试版按旧算法写的摸底进度（比如摸底记录当成学习证据、后面单元盖掉前面答错的）存任何记录时全部重算
 GRADE_CN = "零一二三四五六七八九十"
 
 
@@ -393,7 +395,7 @@ def cmd_set(a, lr):
         it.setdefault("evidence", []).append(a.evidence)
     # 明确设的状态是正式的：去掉「建档预估」的标记，记下来源（真学过的 learning，其他人工设的 manual），之后摸底、重加科目都不会改它
     it.pop("provisional", None)
-    it["source"] = "learning" if a.state in LEARNED or it.get("evidence") else "manual"
+    it["source"] = "learning" if a.state in LEARNED or learning_evidence(it) else "manual"
     lr.progress["items"][a.node] = it
     if a.state in ("explained", "practiced"):
         lr.progress["current"] = a.node
@@ -424,7 +426,7 @@ def cmd_mark(a, lr):
         it.pop("provisional", None)
         hist = list(it.get("history") or []) + [{"state": a.state, "date": X.today(), "note": a.note or "批量标记"}]
         it.update(state=a.state, date=X.today(), history=hist[-10:],
-                  source="learning" if a.state in LEARNED or it.get("evidence") else "manual")
+                  source="learning" if a.state in LEARNED or learning_evidence(it) else "manual")
         lr.progress["items"][n] = it
         subjects.add(g.subject)
     lr.save()
@@ -491,15 +493,20 @@ LEARNED = ("explained", "practiced", "mastered")
 SOURCES = ("enrollment", "diagnosis", "learning", "manual")
 
 
+def learning_evidence(it):
+    """真实学习的证据：摸底记录（records/xg-…-diagnose-….json，1.7.1 测试版给整卷写了 node 的摸底会记进来）不算。"""
+    return [e for e in it.get("evidence") or [] if not re.search(r"-diagnose-[^/\\]*\.json$", str(e))]
+
+
 def node_source(it):
     """这个知识点现在的状态是怎么来的：enrollment 建档时预估 / diagnosis 摸底推断 / learning 真实学习 / manual 人工明确设的。
-    新写的条目带 source；以前的条目按状态、证据和历史推断：真学过的（讲解、练习、掌握，或有学习证据）一定算 learning；
+    新写的条目带 source；以前的条目按状态、证据和历史推断：真学过的（讲解、练习、掌握，或有学习证据，摸底记录不算）一定算 learning；
     再看最后一条历史是谁写的：建档预估写「建档：…」「换到…」，摸底写「摸底：…」，别的（家长说的、learner.py set 写的）都是人工决定。
     1.7.0 的 set 不去掉预估标记 provisional，所以不能先看它：家长明确标了「没学」的条目还挂着它，照样算人工设的，摸底、重加科目都不改。
     没有历史只挂着 provisional 的才是预估。"""
     if not it:
         return None
-    if it.get("state") in LEARNED or it.get("evidence"):
+    if it.get("state") in LEARNED or learning_evidence(it):
         return "learning"
     if it.get("source") in SOURCES:
         return it["source"]

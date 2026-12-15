@@ -4,6 +4,8 @@ practice.py build 会调用 check_items(spec)，返回 (errors, warnings)：
 - errors：一定是错的，必须改好才生成网页（例如图下方印着的算式就是正确选项）。
 - warnings：很可能有问题，AI 要逐条看一遍，确认没问题再把网页给孩子。
 """
+import ast
+from fractions import Fraction
 import re
 
 # 和 assets/common/visuals.js 保持一致：这些组件默认在图下方印一行算式或分数
@@ -237,6 +239,176 @@ def ambiguous_start(text):
     return None
 
 
+# ---- 所求的未知数（var）：答案代回题里的方程验算，验不出来就要出题的人自己写明 ----
+LETTER = re.compile(r"(?<![A-Za-z])([a-z])(?![A-Za-z])")
+MATH_RUN = re.compile(r"[0-9a-z\s+\-−×÷*/=＝()（）²³.^·]+")
+ALGEBRA_BEFORE = set("0123456789+-−×÷*=＝(（^·<>≤≥")
+ALGEBRA_AFTER = set("+-−×÷*=＝)）^<>≤≥")
+GIVEN = re.compile(r"\s*[=＝]\s*[-−+]?\d+(?:\.\d+)?(?!\s*[+\-−×÷*/^²³(（\d.])(?![a-z])")
+SOLVE_ASK = re.compile(r"解方程|方程.{0,16}的解|解出")
+
+
+def answer_numbers(it):
+    """答案都是数（可以带 x= 前缀、分数 22/2、负号 −）时返回这些数，否则 None。"""
+    ans = it.get("answer")
+    out = []
+    for a in (ans if isinstance(ans, list) else [ans]):
+        if a is None or not str(a).strip():
+            continue
+        t = re.sub(r"^\s*[a-z]\s*[=＝]\s*", "", str(a)).replace("−", "-").replace(" ", "")
+        try:
+            out.append(Fraction(t))
+        except (ValueError, ZeroDivisionError):
+            return None
+    return out or None
+
+
+def _value(node, env):
+    if isinstance(node, ast.Expression):
+        return _value(node.body, env)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return Fraction(str(node.value))
+    if isinstance(node, ast.Name) and node.id in env:
+        return env[node.id]
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        v = _value(node.operand, env)
+        return -v if isinstance(node.op, ast.USub) else v
+    if isinstance(node, ast.BinOp):
+        a, b = _value(node.left, env), _value(node.right, env)
+        if isinstance(node.op, ast.Add):
+            return a + b
+        if isinstance(node.op, ast.Sub):
+            return a - b
+        if isinstance(node.op, ast.Mult):
+            return a * b
+        if isinstance(node.op, ast.Div):
+            return a / b
+        if isinstance(node.op, ast.Pow) and b.denominator == 1 and abs(b) <= 6:
+            return a ** int(b)
+    raise ValueError("算不了")
+
+
+def _side(text, env):
+    t = text.strip().replace("−", "-").replace("×", "*").replace("÷", "/").replace("（", "(").replace("）", ")")
+    t = re.sub(r"\s+", "", t.replace("·", "*").replace("^", "**").replace("²", "**2").replace("³", "**3"))
+    t = re.sub(r"(?<=[\d)a-z])(?=[a-z(])", "*", t)   # 2x → 2*x，3(x+1) → 3*(x+1)
+    return _value(ast.parse(t, mode="eval"), env)
+
+
+def _balanced(run):
+    """去掉粘在等式两头、没配对的括号段：「9（x > 0）」只留「9」，「x =（　）」的右边留空。"""
+    t = run.replace("（", "(").replace("）", ")")
+    while t.count("(") > t.count(")"):
+        t = t[:t.rfind("(")]
+    while t.count(")") > t.count("("):
+        t = t[t.find(")") + 1:]
+    return t.strip()
+
+
+def equations(q):
+    """题干里的等式：[(原文, 左边, 右边, 用到的字母, 是不是「字母 = 数」的给定条件)]。只认只有一个等号、两边都写了的。"""
+    out = []
+    for m in MATH_RUN.finditer(str(q)):
+        run = _balanced(m.group(0))
+        sides = re.split(r"[=＝]", run)
+        if len(sides) != 2 or not re.search(r"[0-9a-z]", sides[0]) or not re.search(r"[0-9a-z]", sides[1]):
+            continue
+        given = bool(re.fullmatch(r"\s*[a-z]\s*[=＝]\s*[-−+]?\d+(?:\.\d+)?\s*", run))
+        out.append((run, sides[0], sides[1], set(LETTER.findall(run)), given))
+    return out
+
+
+def holds(eq, var, value):
+    """value 代进这个只含 var 的等式成立吗；算不了返回 None。"""
+    try:
+        return _side(eq[1], {var: value}) == _side(eq[2], {var: value})
+    except (ValueError, SyntaxError, ZeroDivisionError, OverflowError, TypeError):
+        return None
+
+
+def verified_var(it):
+    """答案代回题里只含这个字母的方程（不算「t = 2」这种给定条件）成立的那个字母：孩子写「x = 答案」是对的。
+    有一个成立就行（「小林解方程……第一步写成 2(2x − 1) − 3x + 3 = 6」里写错的那一步本来就不成立）。
+    「已知 x 满足方程 2x + 3 = 9，求 x + 5」答案 8 代进去不成立，不是 x；验不出来、有两个字母都成立的返回 None。"""
+    nums = answer_numbers(it)
+    if not nums:
+        return None
+    eqs = equations(it.get("q"))
+    found = []
+    for x in sorted({x for e in eqs for x in e[3]}):
+        if any(all(holds(e, x, n) is True for n in nums) for e in eqs if e[3] == {x} and not e[4]):
+            found.append(x)
+    return found[0] if len(found) == 1 else None
+
+
+def algebra_letters(q):
+    """当代数式用的字母（2x、x + 5、= x、x =、x/3、6/x），不算「t = 2」这种给了值的、「时间为 t 秒」这种文字里的、
+    「5 m」「m²」「m/s」这种单位（数和字母中间空了一格的、带 ² ³ 后面不接运算的、斜杠两边是字母的）。"""
+    q = str(q)
+    out = set()
+    for m in LETTER.finditer(q):
+        raw, after = q[:m.start()], q[m.end():]
+        before = raw.rstrip()
+        b = before[-1:] if before else ""
+        b_alg = (b in ALGEBRA_BEFORE and not (b.isdigit() and raw != before)) or \
+            (b == "/" and before[:-1].rstrip()[-1:] in set("0123456789)）"))
+        if not b_alg and GIVEN.match(after):   # 「t = 2 时」给了值；「2x + m = 5」里的 m 不是
+            continue
+        a = re.sub(r"^[²³]+", "", after.lstrip()).lstrip()
+        a_alg = (a[:1] in ALGEBRA_AFTER and a[:1] != "") or bool(re.match(r"/\s*[\d(（]", a))
+        if b_alg or a_alg:
+            out.add(m.group(1))
+    return out
+
+
+def unknown_problem(it):
+    """填空、解答题答案是一个数、题里有字母时，所求的是不是那个字母要说清楚，并且答案要对得上。返回出错的说明（没问题返回 None）。"""
+    if it.get("type") not in ("fill", "solve") or not answer_numbers(it):
+        return None
+    q, var = str(it.get("q", "")), it.get("var")
+    named = {m.group(1) for a in (it["answer"] if isinstance(it["answer"], list) else [it["answer"]])
+             for m in [re.match(r"^\s*([a-z])\s*[=＝]", str(a))] if m}
+    if var is None and len(named) == 1:   # 答案自己写成 x=11：出题的人写明了问的是 x
+        var = named.pop()
+    shown = "、".join(str(a) for a in (it["answer"] if isinstance(it["answer"], list) else [it["answer"]]))
+    if isinstance(var, str) and var:
+        # 题里只含这个字母的等式（含「x = 3」这种给定条件）一个都不成立：问的不是它，或者答案算错了
+        mine = [e for e in equations(q) if e[3] == {var}]
+        ok = [all(holds(e, var, n) for n in answer_numbers(it)) for e in mine
+              if all(holds(e, var, n) is not None for n in answer_numbers(it))]
+        if ok and not any(ok):
+            return (f"var 写的是 {var}，可答案 {shown} 代入「{'」「'.join(e[0] for e in mine)}」{'都' if len(mine) > 1 else ''}不成立。题目问的如果是 {var} 本身，"
+                    f"把答案算对；问的是式子的值、距离这类别的量，写 \"var\": \"\"（孩子只写数）")
+        return None
+    found = verified_var(it)
+    if var == "":
+        if found and SOLVE_ASK.search(q):
+            return (f"这是解方程，答案 {shown} 代回方程成立，孩子写 {found}={shown} 也是对的，却会被判错："
+                    f"写 \"var\": \"{found}\"")
+        return None
+    letters = algebra_letters(q)
+    if var is None and letters and not found:
+        xs, x = "、".join(sorted(letters)), sorted(letters)[0]
+        return (f"题里有字母 {xs}、答案是一个数，要写明问的是什么：问的就是某个字母的值，写那个字母，比如 \"var\": \"{x}\""
+                f"（孩子写 {x}={shown} 也算对，答案会代回题里的方程验算）；问的是式子的值、距离这类别的量，写 \"var\": \"\"")
+    return None
+
+
+CHEM_PLAIN = re.compile(r"[A-Za-z)\]]\d|[A-Za-z)\]\d][+\-−](?!\S)")
+
+
+def chem_plain(it):
+    """化学填空的答案没写规范角标（H2O、Fe2+、Na+、cm3）：返回第一处，没问题返回 None。
+    规范写法 H₂O、Fe²⁺ 才能按位置判（孩子直接打 H2O 照样算对，写了角标的按位置判），普通数字分不清下标、电荷和系数。"""
+    if it.get("_subject") != "chemistry" or it.get("type") != "fill":
+        return None
+    for a in (it.get("answer") if isinstance(it.get("answer"), list) else [it.get("answer")]):
+        m = CHEM_PLAIN.search(str(a))
+        if m:
+            return str(a)
+    return None
+
+
 def check_items(spec):
     errors, warnings = [], []
     for k, it in enumerate(spec.get("items") or [], 1):
@@ -285,6 +457,13 @@ def check_items(spec):
         if it.get("svg") and LEFT_RIGHT.search(words):
             warnings.append(f"{where}：题干用了「{LEFT_RIGHT.search(words).group(0)}」，确认自画图里确实是这样摆的")
 
+        bad_var = unknown_problem(it)
+        if bad_var:
+            errors.append(f"{where}：{bad_var}")
+        plain = chem_plain(it)
+        if plain:
+            errors.append(f"{where}：化学答案「{plain}」要写规范角标：下标 H₂O、CO₂，电荷 Na⁺、Fe²⁺、SO₄²⁻，单位 cm³；系数照常写普通数字（2H₂O）。"
+                          "孩子直接打 H2O、Fe2+ 照样算对，用了角标的按位置判，普通数字分不清是下标、电荷还是系数")
         if it.get("type") == "fill":
             answers = [str(a) for a in (it.get("answer") if isinstance(it.get("answer"), list) else [it.get("answer")])]
             if answers and all(any(not typeable(c) for c in a) for a in answers):

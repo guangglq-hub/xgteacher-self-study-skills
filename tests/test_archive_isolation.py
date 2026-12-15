@@ -113,7 +113,8 @@ class Rebuild(Base):
         self.assertFalse(os.path.isdir(os.path.join(new.dir, "练习")) and
                          any(f.endswith(".spec.json") for f in os.listdir(os.path.join(new.dir, "练习"))))
         self.assertFalse(os.path.exists(os.path.join(self.home, X.SWITCH_FILE)))
-        self.assertEqual(new.progress.get("diagnosisMigrationVersion"), 1)
+        import learner as L
+        self.assertEqual(new.progress.get("diagnosisMigrationVersion"), L.DIAG_MIGRATION)   # 新建的档直接是现在的版本，不用校正
 
     def test_interrupted_switch_puts_the_old_archive_back(self):
         """旧档已经挪进备份、新档还没放好时断了：下次任何脚本拿工作区锁时先把旧档放回原位。"""

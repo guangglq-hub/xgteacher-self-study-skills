@@ -12,6 +12,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILL = os.path.join(ROOT, "xgteacher-self-study-skills")
 sys.path.insert(0, os.path.join(SKILL, "scripts"))
+import itemcheck as I
 import practice as P
 
 PRACTICE_HTML = os.path.join(SKILL, "assets", "practice", "practice.html")
@@ -34,7 +35,7 @@ def page_js(*names):
 def grade(cases):
     """cases: [(题目, 孩子写的)] → [对不对]。用练习页里真的判分代码。"""
     js = ("const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n"
-          + page_js("subjectOf", "caseOn", "normAns", "toNum", "chemTokens", "chemSame", "chemMatch", "fillCorrect")
+          + page_js("subjectOf", "caseOn", "normAns", "toNum", "chemTokens", "chemSame", "chemUnitless", "chemMatch", "fillCorrect")
           + "process.stdout.write(JSON.stringify(cases.map(c => fillCorrect(c[0], c[1]))));")
     p = subprocess.run(["node", "-e", js], input=json.dumps(cases, ensure_ascii=False), capture_output=True, text=True,
                        encoding="utf-8", timeout=30)
@@ -86,6 +87,15 @@ class FillGrading(unittest.TestCase):
         self.check({"type": "fill", "answer": "18", "node": chem}, ["18", "18.0"], ["¹⁸", "₁₈"])   # 纯数字照常比数值
         self.check({"type": "fill", "answer": "44", "unit": "g/mol", "node": chem}, ["44", "44g/mol"], ["4₄"])
 
+    def test_coefficients_and_units_in_chemistry(self):
+        # 复查 3181754：系数是普通数字，写成角标不算；单位栏的 g/cm³ 原样写上也对
+        chem = "chemistry_9a_rjb_cpt260"
+        self.check({"type": "fill", "answer": "2H₂O", "node": chem}, ["2H₂O", "2H2O"], ["₂H₂O", "²H₂O", "H₂O"])
+        self.check({"type": "fill", "answer": "3Fe²⁺", "node": chem}, ["3Fe²⁺", "3Fe2+"], ["³Fe²⁺", "₃Fe²⁺"])
+        self.check({"type": "fill", "answer": "2.7", "unit": "g/cm³", "node": chem}, ["2.7", "2.7g/cm³", "2.7g/cm3"], ["2.8", "²7"])
+        self.check({"type": "fill", "answer": "2H2O", "node": chem}, ["2H₂O", "2H2O"], ["₂H₂O"])   # 旧题写普通数字：系数也得是普通数字
+        self.check({"type": "fill", "answer": "Fe2+", "node": chem}, ["Fe²⁺", "Fe2+", "Fe₂⁺"], ["Fe3+"])   # 旧题比不了下标还是电荷
+
     def test_lowercase_answers_still_lenient(self):
         self.check({"type": "fill", "answer": "8x²"}, ["8x²", "8X²", "8x^2", "8*x**2"], ["8x"])
 
@@ -128,17 +138,49 @@ class AnswerVar(unittest.TestCase):
     def var(self, q, answer, **kw):
         return P.answer_var(dict(kw, type=kw.pop("type", "fill"), q=q, answer=answer))
 
-    def test_asked_letter(self):
-        self.assertEqual(self.var("小林解方程 (2x − 1)/3 − (x + 1)/2 = 1，找出他的错误，解出 x 并检验。", "11", type="solve"), "x")
-        self.assertEqual(self.var("要使这两个方程成为一对，a 应等于多少？", "19"), "a")
-        self.assertEqual(self.var("若关于 x 的方程 2x + m = 5 的解是 x = 1，求 m 的值。", "3"), "m")
+    def need(self, q, answer, **kw):
+        """出题检查要不要题目自己写明 var（返回出错的说明）。"""
+        return I.unknown_problem(dict(kw, type=kw.pop("type", "fill"), q=q, answer=answer))
+
+    def test_verified_by_substituting_the_answer(self):
+        # 答案代回题里的方程成立，才认它是所求的字母（不靠猜题意）
+        self.assertEqual(self.var("小林解方程 (2x − 1)/3 − (x + 1)/2 = 1，第一步写成 2(2x − 1) − 3x + 3 = 6。找出他的错误，解出 x 并检验。",
+                                  "11", type="solve"), "x")   # 写错的那一步不成立没关系
         self.assertEqual(self.var("x =（　）时，2x + 1 = 7", "3"), "x")
         self.assertEqual(self.var("解方程 3x+2=35", "x=11"), "x")
         self.assertEqual(self.var("解方程 3x + 2 = 35。", "11"), "x")
         self.assertEqual(self.var("已知 x + 1 = 4，求 x 的值。", "3"), "x")
         self.assertEqual(self.var("方程 2x − 4 = 0 的解是（　）。", "2"), "x")
-        self.assertEqual(self.var("当 t 为何值时，P、Q 两点相遇？", "3"), "t")
-        self.assertEqual(self.var("x = 2 是方程 3x + a = 10 的解，求 a 的值。", "4"), "a")
+        self.assertEqual(self.var("解方程 x² = 9（x > 0）", "3"), "x")
+        self.assertEqual(self.var("解方程 3x = 2", "2/3"), "x")
+        # 复查 3181754：左右两边对调一样认；问式子的值的不认
+        self.assertEqual(self.var("解方程 x = 2x − 3。", "3"), "x")
+        self.assertEqual(self.var("解方程 2x − 3 = x。", "3"), "x")
+        self.assertIsNone(self.var("已知 x 满足方程 2x + 3 = 9，求 x + 5 的值。", "8"))
+        self.assertIsNone(self.var("若 2x + 3 = 9，求 x + 5 的值。", "8"))
+
+    def test_unverified_letter_must_be_declared(self):
+        # 验不出来的，出题检查要求写明：问的就是这个字母写 var，问别的写 ""
+        for q, a in [("要使这两个方程成为一对，a 应等于多少？已知第一个方程是 2(x − 3) = 3x + 1，第二个方程是 3x − 2 = a。", "19"),
+                     ("若关于 x 的方程 2x + m = 5 的解是 x = 1，求 m 的值。", "3"),
+                     ("已知 x 满足方程 2x + 3 = 9，求 x + 5 的值。", "8"),
+                     ("已知 x = 3，求 2x + 1 的值。", "7")]:
+            self.assertIsNone(self.var(q, a), q)
+            self.assertIn('"var"', self.need(q, a) or "", q)
+        self.assertIsNone(self.need("若关于 x 的方程 2x + m = 5 的解是 x = 1，求 m 的值。", "3", var="m"))
+        self.assertIsNone(self.need("已知 x = 3，求 2x + 1 的值。", "7", var=""))
+        # 没有当代数式用的字母（给了值的、文字里的、单位）不用写
+        for q, a in [("当 t = 2 时，P、Q 两点相距几个单位？", "4"), ("长方形长 5 m，宽 3 m，面积是多少 m²？", "15"),
+                     ("物体以 v = 5 m/s 运动 2 s，路程是多少米？", "10"), ("书架共有几层？", "13"), ("解方程 3x + 2 = 35。", "11")]:
+            self.assertIsNone(self.need(q, a), q)
+
+    def test_declared_var_is_checked(self):
+        # 写了 var，答案代回只含这个字母的等式一个都不成立：问的不是它，或者答案算错了
+        self.assertIn("不成立", self.need("已知 x = 3，求 2x + 1 的值。", "7", var="x"))
+        self.assertIn("不成立", self.need("解方程 3x + 2 = 35。", "12", var="x"))
+        self.assertIsNone(self.need("解方程 3x + 2 = 35。", "11", var="x"))
+        # 解方程却写了 ""：孩子写 x=3 是对的，会被判错
+        self.assertIn('"var": "x"', self.need("解方程 x = 2x − 3。", "3", var=""))
 
     def test_given_value_is_not_the_unknown(self):
         # 复查 997908f：给了值的字母是已知量，问的是距离、式子的值；写 t=4、x=7 不能算对
@@ -158,6 +200,21 @@ class AnswerVar(unittest.TestCase):
         self.assertIsNone(self.var("请写出钴元素的符号。", "Co"))
         self.assertIsNone(self.var("5x = 20，x = ?", "4", var=""))
         self.assertEqual(self.var("x 的值？", "4", var="y"), "y")
+
+    def test_check_items_blocks_unclear_answers(self):
+        # 出题检查：答案没想好的不生成网页
+        def errors(**it):
+            return I.check_items({"items": [dict(it, hint="h", explain="e")]})[0]
+        self.assertTrue(errors(type="fill", q="已知 x = 3，求 2x + 1 的值。", answer="7"))
+        self.assertFalse(errors(type="fill", q="已知 x = 3，求 2x + 1 的值。", answer="7", var=""))
+        self.assertTrue(errors(type="fill", q="解方程 3x + 2 = 35。", answer="12"), "答案算错了也拦不住")
+        self.assertFalse(errors(type="fill", q="解方程 3x + 2 = 35。", answer="11"))
+        chem = dict(type="fill", q="写出水的化学式。", _subject="chemistry")
+        for bad in ["H2O", "Fe2+", "Na+", ["CO₂", "CO2"], "(NH4)2SO4"]:
+            self.assertTrue(errors(**dict(chem, answer=bad)), bad)
+        for good in ["H₂O", "2H₂O", "Fe²⁺", "SO₄²⁻", "(NH₄)₂SO₄", ["CO₂", "二氧化碳"], "18"]:
+            self.assertFalse(errors(**dict(chem, answer=good)), good)
+        self.assertFalse(errors(type="fill", q="H2O 读作什么", answer="Na+"))   # 不是化学题不管
 
     def test_build_writes_var(self):
         home = tempfile.mkdtemp(prefix="xg-test-grade-")

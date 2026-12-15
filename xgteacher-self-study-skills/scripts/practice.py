@@ -44,26 +44,11 @@ TRIES = {"truefalse": 1}
 
 
 # 题目问的是哪个字母：「解出 x」「求 m 的值」「a 应等于多少」「x =（　）」
-ASK_BEFORE = re.compile(r"(?:求|求出|解出|解得|算出)\s*$")
-ASK_AFTER = re.compile(r"\s*(?:的值|应该?等于|等于多少|是多少|为多少|为何值|取何值|[=＝]\s*(?:[（(]\s*[）)]|[_＿]{2,}|[?？]))")
-NOT_ALONE_BEFORE = set("+-−×÷*/^·.)）²³0123456789")
-NOT_ALONE_AFTER = re.compile(r"\s*[+\-−×÷*/^²³·.(（\d]")
-
-
-def _letters(q):
-    """题干里单独出现的小写字母，每处带前后文：(字母, 前面去掉空格, 后面, 是不是单独一项)。
-    单独一项 = 前面不接运算或数字、后面不接运算（2x、x + 5、x² 都不是）。"""
-    for m in re.finditer(r"(?<![A-Za-z])([a-z])(?![A-Za-z])", q):
-        before, after = q[:m.start()].rstrip(), q[m.end():]
-        yield m.group(1), before, after, (not before or before[-1] not in NOT_ALONE_BEFORE) and not NOT_ALONE_AFTER.match(after)
-
-
 def answer_var(it):
-    """所求的未知数。孩子写 x=11、x＝11 和 11 一样算对（页面判分用 var），写 y=11 不算。
-    只在题目明确问一个字母时认：「解出 x」「求 m 的值」「a 应等于多少」「t 为何值」「x =（　）」，
-    或者「解方程 3x + 2 = 35」「方程 2x − 4 = 0 的解」这种只有一个字母的方程。答案得是一个数（可以带 x= 前缀）。
-    题目给了值的字母是已知量（「当 t = 2 时」「已知 x = 3」），不认：问的是距离、式子的值，写 t=4、x=7 不能算对。
-    「求 x + 5」「求 2x + 1 的值」问的是式子，也不认。认不出返回 None。题目 JSON 写了 var 就用它（"var": "" 表示不认）。"""
+    """所求的未知数（页面判分用 var）：孩子写 x=11、x＝11 和 11 一样算对，写 y=11 不算。
+    题目 JSON 写了 var 就用它（"var": "" 表示只认数）；答案自己写成 x=11 的认 x；
+    再就是答案代回题里只含一个字母的方程成立的那个字母（itemcheck.verified_var：「解方程 x = 2x − 3」答案 3 是 x，
+    「已知 x 满足方程 2x + 3 = 9，求 x + 5」答案 8 不是）。不靠猜题意：验不出来的，出题检查要求题目自己写明 var。"""
     if it.get("type") not in ("fill", "solve"):
         return None
     if "var" in it:
@@ -76,16 +61,8 @@ def answer_var(it):
     named = {m.group(1) for a in answers for m in [lead.match(a)] if m}
     if len(named) == 1:
         return named.pop()
-    q = str(it.get("q") or "")
-    seen = list(_letters(q))
-    given = {x for x, _, after, alone in seen if alone and re.match(r"\s*[=＝]\s*[-−+]?\d", after)}
-    asked = {x for x, before, after, alone in seen if alone and (ASK_BEFORE.search(before) or ASK_AFTER.match(after))} - given
-    if len(asked) == 1:
-        return asked.pop()
-    letters = {x for x, *_ in seen}
-    if not asked and len(letters) == 1 and not given and "方程" in q and re.search(r"[=＝]", q):
-        return letters.pop()
-    return None
+    # 应用题的小问连着情境一起验算（方程常写在情境里），和出题检查看到的一样
+    return itemcheck.verified_var(dict(it, q=(str(it.get("scene") or "") + "\n" + str(it.get("q") or "")).strip()))
 
 
 def tries_of(it):
@@ -378,6 +355,7 @@ def cmd_build(a, lr):
     flat = expand(spec.get("items") or []) if not errs else []
     # 图文检查按拆开后的每一问做：应用题的小问连着情境一起看，报错时写「第 3 题第 2 问」
     checked = [dict(it, q=(str(it.get("scene", "")) + "\n" + str(it.get("q", ""))).strip(),
+                    _subject=X.subject_of(it.get("node") or spec.get("node")),
                     _where=f"第 {it['no']} 题" + (f"第 {it['part']} 问" if it.get("part") else "")) for it in flat]
     quality, warnings = itemcheck.check_items({"items": checked}) if not errs else ([], [])
     warnings = (warn_spec(spec) + warnings) if not errs else []
@@ -1294,7 +1272,8 @@ def _save_locked(lr, trace, session, base, spec, fp, lock_wait):
         with shared_lock(lr, lock_wait):
             if "evidence" in shared:
                 rel = "records/" + os.path.basename(dest)
-                if trace.get("node") and lr.exists and trace["node"] in lr.progress["items"]:
+                # 摸底不是学习：整卷写了 node 的摸底也不记成这个知识点的学习证据（记了就会被当成真学过、答错也不改）
+                if step != "diagnose" and trace.get("node") and lr.exists and trace["node"] in lr.progress["items"]:
                     evs = lr.progress["items"][trace["node"]].setdefault("evidence", [])
                     if rel not in evs:
                         evs.append(rel)
@@ -1661,7 +1640,8 @@ def reconcile_diagnosis_locked(lr, incoming=None):
         stored_sig = _sig([(p.get("session"), p.get("fingerprint"), p["units"] if p.get("units") is not None else
                             [u for u in orders if int(p.get("fromUnit") or 1) <= u <= int(p.get("uptoUnit") or 0)], p.get("direct"))
                            for p in stored])
-        in_use = bool(stored) and stored_sig == _sig([(c["session"], c["fp"], units, owned) for c, units, owned in plan])
+        in_use = (bool(stored) and now.get("algorithmVersion") == L.DIAG_ALGO
+                  and stored_sig == _sig([(c["session"], c["fp"], units, owned) for c, units, owned in plan]))   # 旧算法算的重算
         me = next((c for c in cs if mine is not None and c["session"] == mine["session"]), None)
         newest = max(cs, key=lambda c: (c["at"], c["session"]))
         mine_part = next((i for i, (c, _, _) in enumerate(plan) if c is me), None)
