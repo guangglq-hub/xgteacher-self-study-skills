@@ -765,16 +765,21 @@ class Panel(unittest.TestCase):
         import mistakes as M
         mid = M.load(lr, "math")["items"][0]["id"]
         v0 = self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["progressVersion"]
-        r = self.call("xg_mistake", workspace=self.home, action="cause", id=mid, cause="reading")
+        aid = lr.profile["archiveId"]
+        old_page = self.call("xg_mistake", workspace=self.home, action="cause", id=mid, cause="reading")
+        self.assertTrue(old_page.get("isError"))                 # 不带档案身份的旧页面：请它刷新，不改
+        self.assertIn("重新打开", old_page["content"][0]["text"])
+        self.assertTrue(self.call("xg_save_photo", workspace=self.home, data="aGVsbG8=").get("isError"))
+        r = self.call("xg_mistake", workspace=self.home, archive=aid, action="cause", id=mid, cause="reading")
         self.assertFalse(r.get("isError"), r)
         it = M.load(lr, "math")["items"][0]
         self.assertEqual((it["cause"], it["causeBy"]), ("reading", "child"))
         self.assertGreaterEqual(self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["progressVersion"], v0)
         jpg = base64.b64encode(b"\xff\xd8\xff\xe0" + b"0" * 100).decode()
-        r = self.call("xg_save_photo", workspace=self.home, data=jpg, thumb=jpg)
+        r = self.call("xg_save_photo", workspace=self.home, archive=aid, data=jpg, thumb=jpg)
         self.assertTrue(r["structuredContent"]["path"].startswith("错题本/照片/"))
-        self.assertTrue(self.call("xg_save_photo", workspace=self.home, data="aGVsbG8=").get("isError"))   # 不是图片
-        r = self.call("xg_mistake", workspace=self.home, action="clear", id=mid)
+        self.assertTrue(self.call("xg_save_photo", workspace=self.home, archive=aid, data="aGVsbG8=").get("isError"))   # 不是图片
+        r = self.call("xg_mistake", workspace=self.home, archive=aid, action="clear", id=mid)
         self.assertTrue(r.get("isError"))                        # 还没做对同类题
         self.assertIn("同类题", r["content"][0]["text"])
 

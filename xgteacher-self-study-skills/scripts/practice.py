@@ -11,7 +11,6 @@ review 单元复习 / explore 一道难题（后两个是单元小结里的，no
 """
 import argparse
 import contextlib
-import glob
 import io
 import json
 import os
@@ -322,7 +321,7 @@ def cmd_build(a, lr):
         spec = X.read_json(a.spec)
     except (OSError, json.JSONDecodeError) as e:
         X.fail(f"读不了题目文件：{e}")
-    errs = validate(spec, lr)
+    errs = validate(spec, lr) + scope_errors(spec)
     if spec.get("step") == "redo" and lr.exists:
         for mid in sorted({it.get("mistake") for it in spec.get("items") or [] if it.get("mistake")}):
             if not M.find(lr, mid)[2]:
@@ -352,9 +351,11 @@ def cmd_build(a, lr):
         items.append(it)
     short = re.sub(r"^[a-z]+_", "", node)
     # 归属在出题时定：记下出题的学习档案身份（题目 JSON 里自己写的不算）。页面、作答记录都带着它，存档时先核对
-    spec = {k: v for k, v in spec.items() if k != "archiveId"}
+    spec = {k: v for k, v in spec.items() if k not in ("archiveId", "diagnosisScopes")}
     if lr.exists:
         spec["archiveId"] = X.archive_id(lr)
+        if spec["step"] == "diagnose":
+            spec["diagnosisScopes"] = diagnosis_scopes(lr, spec)
     data = page_data(dict(spec, session=session, title=title, items=items))
     tpl = X.read_text(os.path.join(X.ASSETS_DIR, "practice", "practice.html"))
     boot = "window.XG_PRACTICE = " + json.dumps(data, ensure_ascii=False).replace("</", "<\\/") + ";"
@@ -509,7 +510,7 @@ def base_session(session):
 
 def find_spec(lr, session):
     for s in dict.fromkeys([session, base_session(session)]):
-        hits = glob.glob(os.path.join(lr.dir, "练习", f"*{s}.spec.json")) if s else []
+        hits = X.glob_in(os.path.join(lr.dir, "练习"), f"*{s}.spec.json") if s else []
         if hits:
             return X.read_json(hits[0])
     return None
@@ -607,7 +608,7 @@ def cmd_collect(a, lr):
     dirs = [os.path.expanduser("~/Downloads"), os.path.expanduser("~/Desktop"), os.getcwd(), lr.dir] + (a.dir or [])
     hits = []
     for d in dirs:
-        hits += glob.glob(os.path.join(d, f"*{session}*.json")) + glob.glob(os.path.join(d, "*", f"*{session}*.json"))
+        hits += X.glob_in(d, f"*{session}*.json") + X.glob_in(d, "*", f"*{session}*.json")
     hits = [h for h in set(hits) if not h.endswith(".spec.json") and os.sep + "records" + os.sep not in h]
     # 优先完整编号：要第一遍（p…）时不拿第二遍的文件（p…-2）。浏览器重名下载会加「 (1)」
     exact = [h for h in hits if re.sub(r" \(\d+\)$", "", os.path.basename(h)[:-5]).endswith(f"-{session}")]
@@ -966,7 +967,7 @@ def _record_path(lr, trace, session):
 
 
 def _saved_json(lr, session):
-    hits = [h for h in glob.glob(os.path.join(lr.records_dir, f"*{session}.json")) if h.endswith(f"-{session}.json")]
+    hits = [h for h in X.glob_in(lr.records_dir, f"*{session}.json") if h.endswith(f"-{session}.json")]
     return max(hits, key=os.path.getmtime) if hits else None
 
 
@@ -976,7 +977,7 @@ def attempt_sessions(lr, base):
     if save_state(lr, base) or _saved_json(lr, base):
         found.add(base)
     pat = re.compile(re.escape(base) + r"-(\d{1,3})")
-    for h in glob.glob(os.path.join(lr.dir, SAVE_DIR, f"{base}-*.json")) + glob.glob(os.path.join(lr.records_dir, f"*-{base}-*.json")):
+    for h in X.glob_in(os.path.join(lr.dir, SAVE_DIR), f"{base}-*.json") + X.glob_in(lr.records_dir, f"*-{base}-*.json"):
         m = pat.search(os.path.basename(h)[:-5])
         if m and os.path.basename(h)[:-5].endswith(m.group(0)):
             found.add(m.group(0))
@@ -1386,7 +1387,7 @@ def _diag_candidates(lr, incoming=None):
     返回 (候选, 说不清的编号)。"""
     cur = X.archive_id(lr)
     raw, arrived = {}, {}
-    for path in glob.glob(os.path.join(lr.records_dir, "*-diagnose-*.json")):
+    for path in X.glob_in(lr.records_dir, "*-diagnose-*.json"):
         try:
             t = X.read_json(path)
         except (json.JSONDecodeError, OSError):
@@ -1413,19 +1414,89 @@ def _diag_candidates(lr, incoming=None):
     return out, doubtful
 
 
+def scope_errors(spec):
+    """题目 JSON 里的 diagnosisScope（只测某几个单元的摸底，比如连跳时只测一个单元）格式对不对。"""
+    s = spec.get("diagnosisScope")
+    if s is None:
+        return []
+    ok = (isinstance(s, dict) and s.get("kind", "units") == "units"
+          and all(isinstance(s.get(k), int) and not isinstance(s.get(k), bool) and 1 <= s[k] <= 99 for k in ("fromUnit", "uptoUnit"))
+          and s["fromUnit"] <= s["uptoUnit"] and (s.get("book") is None or isinstance(s.get("book"), str)))
+    if not ok or spec.get("step") != "diagnose":
+        return ['diagnosisScope 只给摸底用，写成 {"kind": "units", "fromUnit": 8, "uptoUnit": 8}（第几到第几单元，可以加 "book" 指定哪一册）']
+    return []
+
+
+def diagnosis_scopes(lr, spec):
+    """摸底的适用范围在出题时定下来，每册一份，存进原题：交卷时这一科学到第几单元可能已经改了（改成第 0 单元、换了学期、从头学），
+    不能拿交卷时的单元、更不能拿「整册」代替。题目 JSON 写了 diagnosisScope（只测某几个单元）就按它；
+    没写就是这一册已经学过的单元：现在学的这一册是第 1–学到的单元，以前的册整册，以后的册（预习）没有。"""
+    ask = spec.get("diagnosisScope") if isinstance(spec.get("diagnosisScope"), dict) else None
+    out = {}
+    for b in sorted({X.book_of(it["node"]) for it in spec.get("items") or [] if isinstance(it, dict) and it.get("node")}):
+        if ask and (not ask.get("book") or ask["book"] == b):
+            out[b] = {"kind": "units", "fromUnit": ask["fromUnit"], "uptoUnit": ask["uptoUnit"], "given": True}
+        else:
+            out[b] = {"kind": "units", "fromUnit": 1, "uptoUnit": _learned_unit(lr, b)}
+    return out
+
+
+def _learned_unit(lr, book):
+    """现在这个档案里这一册学到第几单元：现在学的这一册按档案，以前的册 99（整册），以后的册 0。"""
+    g = X.Graph(X.subject_of(book))
+    info = ((lr.profile or {}).get("subjects") or {}).get(g.subject) or {}
+    cur = info.get("book")
+    if cur == book:
+        return int(info.get("unit") or 0)
+    if cur in g.book and book in g.book:
+        return 99 if g.order(book) < g.order(cur) else 0
+    return 99
+
+
+def _scope_of(lr, spec, book):
+    """这份摸底在这一册适用第几到第几单元。出题时定下的为准；以前的版本出的题没记，按现在的档案推（学到第 0 单元就是一个都没学，不当整册）。"""
+    s = ((spec or {}).get("diagnosisScopes") or {}).get(book)
+    if isinstance(s, dict) and isinstance(s.get("uptoUnit"), int):
+        return max(1, int(s.get("fromUnit") or 1)), s["uptoUnit"]
+    return 1, _learned_unit(lr, book)
+
+
 def _apply_from(lr, c, book, cur):
     """按候选记录 c 把这一册的摸底结果合并进进度，同时记下这一册现在采用的就是它（diagnosisByBook，同一次写盘）。"""
     import learner as L  # noqa: E402  learner 会 import 别的脚本，用到时再导入
     ev = evaluate(c["trace"], c["spec"])
     failed = set(ev.get("failedNodes") or [])
     ns = [n for n in list(ev.get("knownNodes") or []) + list(failed) if X.book_of(n) == book]
-    info = (lr.profile.get("subjects") or {}).get(X.subject_of(book)) or {}
-    unit = info.get("unit") if info.get("book") == book and info.get("unit") else 99
+    lo, unit = _scope_of(lr, c["spec"], book)
     receipt = {"archiveId": cur, "session": c["session"], "startedAt": c["trace"].get("startedAt") or c["at"].isoformat(), "fingerprint": c["fp"]}
-    r = L.apply_diagnosis(lr, book, unit, [n for n in ns if n in failed], len(ns), receipt=receipt)
-    return {"book": book, "uptoUnit": unit, "changed": r["changed"], "markedKnown": r["markedKnown"], "failRate": r["failRate"],
+    r = L.apply_diagnosis(lr, book, unit, [n for n in ns if n in failed], len(ns), receipt=receipt, from_unit=lo)
+    return {"book": book, "fromUnit": lo, "uptoUnit": unit, "changed": r["changed"], "markedKnown": r["markedKnown"], "failRate": r["failRate"],
             "needLearn": [d["id"] for d in r["needLearn"]], "reviewSuggested": [d["id"] for d in r["reviewSuggested"]],
             "next": r["next"]}
+
+
+def _repair_subject(lr, book):
+    """这一册现在采用的摸底已经写进进度（凭据对得上），但上次写到一半断了、这一科「已摸底」的标记没写上：按凭据补上，刷新地图。
+    不重写知识点、不加历史。补了返回 True。"""
+    import learner as L  # noqa: E402
+    g = X.Graph(X.subject_of(book))
+    if not L.mark_subject_diagnosed(lr, g, book):
+        return False
+    lr.save()
+    L.refresh_maps(lr, [g.subject])
+    return True
+
+
+def _receipt_row(now, book, repaired):
+    """同一份摸底再交：按已存的凭据回结果（第一次算出来的需要学、建议复习、算会的数），不重算、不改进度。"""
+    res, scope = now.get("result") or {}, now.get("scope") or {}
+    row = {"book": book, "fromUnit": scope.get("fromUnit"), "uptoUnit": scope.get("uptoUnit"),
+           "markedKnown": res.get("markedKnown"), "needLearn": res.get("needLearn") or [],
+           "reviewSuggested": res.get("reviewSuggested") or [],
+           "unchanged": "这一册现在采用的就是这份摸底，进度没有变"}
+    if book in repaired:
+        row["repaired"] = "上次存到一半断了：这一科「已摸底」的标记按这份摸底补上了，地图也刷新了"
+    return row
 
 
 def reconcile_diagnosis_locked(lr, incoming=None):
@@ -1446,7 +1517,7 @@ def reconcile_diagnosis_locked(lr, incoming=None):
     mine = next((c for c in cands if incoming is not None and c["session"] == str(incoming.get("session"))), None)
     books = sorted({b for c in cands for b in c["books"]}) if migrate else (mine["books"] if mine else [])
     live = lr.progress.get("diagnosisByBook") or {}
-    rows, others = [], []
+    rows, others, repaired = [], [], set()
     for book in books:
         cs = [c for c in cands if book in c["books"]]
         if not cs:
@@ -1457,12 +1528,14 @@ def reconcile_diagnosis_locked(lr, incoming=None):
         if not in_use and now.get("startedAt") and _utc(now["startedAt"]) and _utc(now["startedAt"]) > newest["at"]:
             in_use, newest = True, next((c for c in cs if c["session"] == now.get("session")), newest)   # 现在采用的更晚（记录文件不在了）：不动
         row = None if in_use else _apply_from(lr, newest, book, cur)
+        if in_use and _repair_subject(lr, book):
+            repaired.add(book)
         if mine is None or book not in mine["books"]:
             if row:
                 others.append(row)
             continue
         if newest is mine:
-            rows.append(row or {"book": book, "unchanged": "这一册现在采用的就是这份摸底，进度没有变"})
+            rows.append(row or _receipt_row(now, book, repaired))
         elif row and row.get("changed"):
             rows.append(dict(row, appliedFrom=newest["session"],
                              note=f"这一次摸底比练习编号 {newest['session']} 那次做得早，只留作历史；那次之前没算进进度，现在按它补上了"))
@@ -1481,15 +1554,36 @@ def reconcile_diagnosis_locked(lr, incoming=None):
 
 def cmd_review(a, lr):
     """学习台直接存进档案的记录：按练习编号找出来评价（不用转抄消息里那串学习记录）。
-    --wait：孩子刚点「发给小高老师」，学习台正在存，最多等这么多秒。"""
+    --wait：孩子刚点「发给小高老师」，学习台正在存，最多等这么多秒。
+    只有等待在工作区锁外面；找到记录以后进锁，核对档案还是发起时的那一个，重读记录和原题，再补写讲评。
+    中间重新建过档（换了孩子）就停下，不把上一个孩子的答案写进新档案。"""
+    owner = X.archive_id(lr) if lr.exists else None
     path = find_saved(lr, a.session, a.wait)
     if not path:
         X.emit({"ok": False, "found": False,
                 "next": ("自动存档里还没有这次练习的记录。消息里带着「学习记录：XGR1.…」就用 practice.py result 解开；"
                          "没有或者解不开，请孩子在完成页点「复制学习记录」，原样粘贴过来")})
         sys.exit(3)
+    try:
+        with X.workspace_guard(lr.dir):
+            out = _review_locked(lr, a, owner)
+    except X.LockBusy as e:
+        X.fail(str(e))
+    X.emit(out)
+
+
+def _review_locked(lr, a, owner):
+    lr.fresh()
+    changed = "学习档案换了（中间重新建过档或者换了孩子）：这份讲评没有写。请重新打开学习台，按现在这个孩子的练习来"
+    if not lr.exists or X.archive_id(lr) != owner:
+        X.fail(changed)
+    path = find_saved(lr, a.session, 0)
+    if not path:
+        X.fail(changed)
     trace = X.read_json(path)
     spec = find_spec(lr, a.session)
+    if (trace.get("archiveId") and trace["archiveId"] != owner) or (spec and spec.get("archiveId") and spec["archiveId"] != owner):
+        X.fail("这份记录不是这个学习档案的：没有写讲评")
     ev = evaluate(trace, spec)
     md = os.path.join(lr.dir, MD_DIR, f"{a.session}.md")
     if not os.path.exists(md):
@@ -1508,7 +1602,7 @@ def cmd_review(a, lr):
                               (f"后来又做了第 {'、'.join(str(o['attempt']) for o in later)} 遍（{'、'.join(o['session'] for o in later)}）："
                                "孩子刚发来的成绩对得上哪一遍，就用 practice.py review <那一遍的编号> 读那一遍" if later else
                                "前面几遍的结果在 otherAttempts 里，不要把几遍的成绩混在一起讲"))
-    X.emit(out)
+    return out
 
 
 def cmd_code(a, lr):
@@ -1518,7 +1612,7 @@ def cmd_code(a, lr):
         X.fail("结果码格式不对，应该像 XG-7F3A-8-5-7-2（重做的一遍像 XG-7F3AR2-8-5-7-2）")
     tail, again = m.group(1), m.group(2)
     total, first, final, hints = map(int, m.groups()[2:])
-    specs = glob.glob(os.path.join(lr.dir, "练习", f"*{tail.lower()}.spec.json"))
+    specs = X.glob_in(os.path.join(lr.dir, "练习"), f"*{tail.lower()}.spec.json")
     spec = X.read_json(max(specs, key=os.path.getmtime)) if specs else {}
     trace = {"step": spec.get("step"), "node": spec.get("node"), "items": [],
              "summary": {"total": total, "firstTryCorrect": first, "finalCorrect": final, "hints": hints}}

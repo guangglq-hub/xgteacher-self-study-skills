@@ -20,6 +20,8 @@ export function useDesk(H, a, onProgress) {
   let pending = null, loaded = null, loadedSession = null, loadedAttempt = null, tookAt = null, loadedNode = null, version = null, autoBack = 0, focusAt = null;
   // 档案换了一次就加一：换档前发出去的取页、刷新地图、取演示，回来时已经不是这个档案的了，丢掉（A → B → A 也认得出）
   let gen = 0;
+  // 取练习页、刷新地图各有一个请求序号：先发的后回来，不盖住后发的；needMap：换档以后新档案的地图还没拿到，没拿到就过一会儿再取
+  let openSeq = 0, mapSeq = 0, needMap = false;
   const finished = {};
   let demoPush = null;
   // 画板（沙箱 iframe）把自己现在的样子 postMessage 过来；只认当前这张图，随轮询带给小高老师（只读，不判分）
@@ -119,15 +121,15 @@ export function useDesk(H, a, onProgress) {
     // 手上还有这套没存好的记录：告诉服务，这次重做换新编号（两遍的记录、确认各归各的）
     const taken = [...new Set([...Object.values(outbox), ...Object.values(rejected)].map((b) => b.trace.session)
       .concat(Object.values(savedNow).map((r) => r.session)))];
-    const g = gen, args = { kind: "practice_page", workspace: a.workspace, session: p.session, taken };
+    const g = gen, seq = ++openSeq, args = { kind: "practice_page", workspace: a.workspace, session: p.session, taken };
     if (ARCH) args.archive = ARCH;
     H.callTool("xg_page_data", args).then((res) => {
-      if (g !== gen) return;   // 取页期间档案换了：这一页是上一个档案的
+      if (g !== gen || seq !== openSeq) return;   // 取页期间档案换了、或者又推来了另一套：这一页不要了
       desk.closeLabel = "先回地图"; desk.closeDone = false;
       desk.html = res.structuredContent.html;
       loadedAttempt = res.structuredContent.session || p.session;
       show();
-    }, (e) => { if (g === gen) loaded = null; H.log("练习页没拿到：" + (e && e.message)); });
+    }, (e) => { if (g === gen && seq === openSeq) loaded = null; H.log("练习页没拿到：" + (e && e.message)); });
   }
   function resume() { if (pending) open(pending); }
 
@@ -157,7 +159,9 @@ export function useDesk(H, a, onProgress) {
   const rejected = load(REJECTED);
   const goneOut = new Set(), goneRej = new Set();
   // 是这个档案的：这个档案的练习页交来的，或者服务确认过是这个档案出过的练习（ok），并且记的档案身份就是现在这个
-  const mine = (b) => !!(b && b.ok && (!ARCH || b.aid === ARCH));
+  // 作答记录自己带着出题档案的身份（archiveId）：和现在的档案不一样，就算标了 ok 也不是这个档案的（认领、显示、复制、送出都按它再核对一遍）
+  const traceOk = (t) => !t || !t.archiveId || !ARCH || t.archiveId === ARCH;
+  const mine = (b) => !!(b && b.ok && (!ARCH || b.aid === ARCH) && traceOk(b.trace));
   // 1.7.1 测试版按文件夹路径存的：那个文件夹里现在的档案不一定还是当时那个孩子。都当成归属没确认的，先问服务
   function adoptPathBoxes() {
     if (!ARCH) return;
@@ -182,20 +186,32 @@ export function useDesk(H, a, onProgress) {
   // 没标 ok 的（1.7.0 中间版本不分档案的旧队列 xg-desk-outbox，以及 1.7.1 测试版从旧队列整个搬进某个档案的记录）
   // 先随轮询问服务（claim），只认领服务说是这个档案的；认领以前不送、不显示、不能复制；不是的退回旧队列，留给它真正的档案
   const LEGACY = "xg-desk-outbox";
-  const unverified = () => [...Object.values(outbox), ...Object.values(rejected)].filter((b) => !mine(b)).map((b) => b.trace.session);
+  // 存在这个档案名下、作答却带着别的档案身份的（以前的版本错放进来的）：退回旧队列，留给它自己的档案认领
+  function returnForeign() {
+    if (!ARCH) return;
+    [[outbox, dropOut], [rejected, dropRej]].forEach(([box, drop]) => Object.entries(box).forEach(([k, b]) => {
+      if (!traceOk(b.trace)) { toLegacy(k, b); drop(k); }
+    }));
+  }
+  returnForeign();
   let claimAsk = true;
-  function claimList() { return [...new Set(Object.values(load(LEGACY)).map((b) => b.trace.session).concat(unverified()))]; }
+  function claimList() {
+    // 带着别的档案身份的不用问：一定不是这个档案的
+    const ask = (b) => traceOk(b.trace);
+    return [...new Set(Object.values(load(LEGACY)).filter(ask).map((b) => b.trace.session)
+      .concat([...Object.values(outbox), ...Object.values(rejected)].filter((b) => !mine(b) && ask(b)).map((b) => b.trace.session)))];
+  }
   function adoptClaimed(claimed) {
     const take = new Set(claimed), left = load(LEGACY);
     Object.entries(left).forEach(([k, b]) => {
-      if (!take.has(b.trace.session)) return;
+      if (!take.has(b.trace.session) || !traceOk(b.trace)) return;
       if (!outbox[k] && !rejected[k]) putOut(k, { ...b, ok: true, aid: ARCH });
       delete left[k];
     });
     [[outbox, dropOut], [rejected, dropRej]].forEach(([box, drop]) => {
       Object.entries(box).forEach(([k, b]) => {
         if (mine(b)) return;
-        if (take.has(b.trace.session)) { box[k] = { ...b, ok: true, aid: ARCH }; return; }
+        if (take.has(b.trace.session) && traceOk(b.trace)) { box[k] = { ...b, ok: true, aid: ARCH }; return; }
         left[k] = { trace: b.trace, at: b.at };   // 不是这个档案的：退回旧队列，不留在这里
         drop(k);
       });
@@ -216,9 +232,13 @@ export function useDesk(H, a, onProgress) {
     Object.assign(outbox, load(OUTBOX));
     Object.assign(rejected, load(REJECTED));
     adoptPathBoxes();
+    returnForeign();
     claimAsk = true;
     gen++;
     a.archive = id;   // main.js 也用这一份（错题、照片带着它）
+    a.subject = "";   // 上一个孩子在看的科目新档案不一定有：按新档案的默认科目取地图
+    needMap = true;
+    if (a.onArchive) a.onArchive(id);
     // 上一个档案的练习、演示、「批改中」、做完标记、存好的确认、在等确认的练习页、自动回地图的计时都作废（它的待存记录留在它自己名下）
     clearTimeout(autoBack);
     Object.keys(finished).forEach((k) => delete finished[k]);
@@ -370,14 +390,20 @@ export function useDesk(H, a, onProgress) {
   const unsavedSession = (s) => [...Object.values(outbox), ...Object.values(rejected)].some((b) => mine(b) && baseOf(b.trace.session) === baseOf(s));
 
   function refreshMap() {
-    const g = gen, args = { kind: "map", workspace: a.workspace, subject: a.subject, page: PAGE_VERSION };
+    const g = gen, seq = ++mapSeq, args = { kind: "map", workspace: a.workspace, page: PAGE_VERSION };
+    if (a.subject) args.subject = a.subject;
     if (ARCH) args.archive = ARCH;   // 档案换了服务就不给（轮询会先告诉学习台换成哪个档案）
     H.callTool("xg_page_data", args, 30000, true)
       .then((res) => {
         const d = (res.structuredContent || {}).data;
-        if (!d || (g !== gen && d.archive !== ARCH)) return;   // 换档前发出去的：不是这个档案的地图
-        if (!a.subject || d.subject === a.subject) onProgress(d);   // 刚换了科：旧科的数据不要了
-      }, () => { /* 下次轮询再试 */ });
+        // 换档前发出去的、比后一次刷新先发的、带着别的档案身份的：都不是现在该显示的地图
+        if (!d || g !== gen || seq !== mapSeq || (ARCH && d.archive && d.archive !== ARCH)) return;
+        if (!a.subject) a.subject = d.subject;   // 换档以后：新档案的默认科目
+        if (d.subject === a.subject) { needMap = false; onProgress(d); }   // 刚换了科：旧科的数据不要了
+      }, () => {
+        // 换档以后新档案的地图还没拿到：过一会儿再取（不然一直显示上一个孩子的地图）；平时下次轮询再试
+        if (g === gen && seq === mapSeq && needMap) setTimeout(() => { if (g === gen && needMap) refreshMap(); }, 1500);
+      });
   }
   // 轮询：AI 正在回复时 WorkBuddy 秒回；AI 没在回复时它要家长确认右侧页面的工具调用（确认框显示不出来，会一直挂着），
   // 所以没回音就放慢到 20 秒一次，别每 2.5 秒堆一个确认请求；一有回音就恢复。

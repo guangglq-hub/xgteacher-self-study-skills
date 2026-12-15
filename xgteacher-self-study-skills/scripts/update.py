@@ -261,7 +261,7 @@ def swap_in(new_dir, old_dest):
 
 
 def prune_old_skills(lr):
-    olds = sorted(glob.glob(os.path.join(backup_root(lr), "技能旧版-v*")), key=os.path.getmtime)
+    olds = sorted(glob.glob(os.path.join(glob.escape(backup_root(lr)), "技能旧版-v*")), key=os.path.getmtime)
     for p in olds[:-KEEP_OLD_SKILLS]:
         shutil.rmtree(p, ignore_errors=True)
 
@@ -368,7 +368,7 @@ def up_to_date(lr, cur):
 def cmd_rollback(a, lr):
     cur = read_version()
     writable_or_fail()
-    olds = sorted(glob.glob(os.path.join(backup_root(lr), "技能旧版-v*")), key=os.path.getmtime)
+    olds = sorted(glob.glob(os.path.join(glob.escape(backup_root(lr)), "技能旧版-v*")), key=os.path.getmtime)
     if not olds:
         X.fail("没有找到旧版本，没法退回")
     target = olds[-1]

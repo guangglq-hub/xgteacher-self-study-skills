@@ -97,6 +97,7 @@ def ui_meta(resource, model=True):
 
 WS = {"type": "string", "description": "孩子的工作空间文件夹的绝对路径（里面有「学习档案/」）"}
 DEMO_SESSION = {"type": "string", "description": "演示编号 d…"}
+ARCH = {"type": "string", "description": "页面认得的学习档案身份（profile.json 的 archiveId），服务先核对，换了档案就不写"}
 DEMO_AT = {"type": "number", "description": "推送时间，区分同一演示的不同次推送"}
 TOOLS = [
     {"name": "xg_open_demo", "title": "把互动演示推到学习台",
@@ -134,7 +135,7 @@ TOOLS = [
      "_meta": ui_meta(RES_MAP)},
     {"name": "xg_page_data", "title": "页面数据（页面自己用）",
      "description": "右侧页面打开后取数据用，AI 不用调。",
-     "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["practice", "practice_page", "demo_page", "map"]}, "workspace": WS,
+     "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["practice", "practice_page", "demo_page", "map", "archive"]}, "workspace": WS, "archive": ARCH,
                                                       "session": {"type": "string"}, "subject": {"type": "string"}, "demoAt": DEMO_AT,
                                                       "page": {"type": "string", "description": "页面自己的版本"},
                                                       "taken": {"type": "array", "items": {"type": "string"},
@@ -143,7 +144,7 @@ TOOLS = [
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_desk_poll", "title": "学习台轮询（页面自己用）",
      "description": "学习台每隔几秒问一次有没有新练习、进度变了没有，AI 不用调。",
-     "inputSchema": {"type": "object", "properties": {"workspace": WS, "page": {"type": "string"},
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "page": {"type": "string"}, "archive": ARCH,
                                                       "demoState": {"type": "object", "description": "画板此刻的状态（页面自己带上）"},
                                                       "record": {"type": "object", "description": "刚做完、还没存进档案的一份练习记录（页面自己带上，存好了回 savedRecord）"},
                                                       "claim": {"type": "array", "items": {"type": "string"},
@@ -159,13 +160,13 @@ TOOLS = [
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_mistake", "title": "错题本（页面自己用）",
      "description": "学习台的错题本里，孩子改错因、把做对过同类题的错题消掉，AI 不用调（AI 用 mistakes.py）。",
-     "inputSchema": {"type": "object", "properties": {"workspace": WS, "action": {"type": "string", "enum": ["cause", "clear"]},
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "archive": ARCH, "action": {"type": "string", "enum": ["cause", "clear"]},
                                                       "id": {"type": "string"}, "cause": {"type": "string"}},
                      "required": ["workspace", "action", "id"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_save_photo", "title": "保存错题照片（页面自己用）",
      "description": "学习台错题本「录入错题」里拍的照片存进学习档案，AI 不用调（录入的消息里会给照片路径）。",
-     "inputSchema": {"type": "object", "properties": {"workspace": WS, "data": {"type": "string", "description": "照片（base64，JPG / PNG）"},
+     "inputSchema": {"type": "object", "properties": {"workspace": WS, "archive": ARCH, "data": {"type": "string", "description": "照片（base64，JPG / PNG）"},
                                                       "thumb": {"type": "string", "description": "卡片上显示的小图（base64 JPG）"}},
                      "required": ["workspace", "data"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
@@ -498,9 +499,11 @@ def current_archive(lr):
 
 def archive_mismatch(name, args):
     """页面说它是档案 A 的（archive），现在这个文件夹里是档案 B：轮询回 archive_changed（学习台换成 B 的，A 的作答留在 A 名下），
-    别的调用（取题、存记录、改错题、存照片）直接拒绝。"""
+    别的调用（取题、存记录、改错题、存照片）直接拒绝。错题本改动和照片一定要带：不带的是旧版本的页面，分不清是哪个孩子的，请它刷新。"""
     want = args.get("archive")
     if not want or not isinstance(want, str):
+        if name in ("xg_mistake", "xg_save_photo") and learner_at(args.get("workspace"))[1].exists:
+            raise ToolError("这个学习台页面是旧版本，分不清是哪个孩子的档案：没有改动错题本。请关掉学习台重新打开")
         return None
     ws, lr = learner_at(args.get("workspace"))
     cur = current_archive(lr)
@@ -682,6 +685,8 @@ def _call_tool(name, args):
         return text_result(msg, out)
     if name == "xg_page_data":
         ws, lr = learner_at(args.get("workspace"))
+        if args.get("kind") == "archive":   # 只问现在是哪个档案（带着 archive 来，对不上前面就报错了）
+            return text_result("学习档案身份", {"archive": current_archive(lr)})
         if args.get("kind") == "practice":
             data = attempt_page_data(lr, args.get("session"), args.get("taken"))
         elif args.get("kind") == "demo_page":

@@ -39,6 +39,7 @@ python3 <skill>/scripts/learner.py init --nickname 小禾 --birth 2017-09 --grad
    每个已学单元会挑 1–2 个最能说明问题的知识点（重要的、单元里靠后的），附课本习题当参考。单元多（超过 6 个）时用 `--per-unit 1`，控制在 10–14 题，10–15 分钟做完。
 
 2. 出题：每个知识点出 1 道题（重要的可以 2 道），**每道题都要标 `node`**，`step` 用 `diagnose`。题目格式见 [../build/practice-templates.md](../build/practice-templates.md)。摸底题偏基础，考"会不会"，不考难题。
+   适用范围在 `build` 时定下来、存进原题：默认是这一册已经学过的单元（第 1 单元到建档时说的那个单元）。**只测某几个单元**（比如连跳时只测这一个单元）一定要在题目 JSON 里写 `"diagnosisScope": {"kind": "units", "fromUnit": 8, "uptoUnit": 8}`，结果只改这几个单元，前面单元的进度不动。之后改了学到第几单元、换了学期再交卷，也按出题时的范围算。
 
 3. 生成网页，让孩子做：
 

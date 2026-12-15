@@ -144,7 +144,7 @@ def diag(path, data):
         lines.append("WorkBuddy 的工具缓存里有我们的工具：" + {True: "有（启动过）", False: "没有（从没启动过）", None: "看不出来"}[seen])
     st = selftest()
     lines.append("服务自检：" + ("通过，工具 " + ",".join(st.get("tools") or []) if st.get("ok") else "失败 " + str(st.get("error"))))
-    files = sorted(glob.glob(os.path.join(M.log_dir(), "panel-*.log")))[-2:] + sorted(glob.glob(os.path.join(M.log_dir(), "update-*.log")))[-2:]
+    files = sorted(glob.glob(os.path.join(glob.escape(M.log_dir()), "panel-*.log")))[-2:] + sorted(glob.glob(os.path.join(glob.escape(M.log_dir()), "update-*.log")))[-2:]
     lines.append("日志目录：" + M.log_dir())
     if not files:
         lines.append("没有面板日志：WorkBuddy 还没启动过这个服务（没接好，或者接好后没有新开任务）")

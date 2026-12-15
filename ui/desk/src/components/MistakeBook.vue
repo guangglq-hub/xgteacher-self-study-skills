@@ -5,7 +5,11 @@
 import { computed, reactive, ref, watch } from "vue";
 import { sendOrCopy, copyText } from "../bridge.js";
 
-const props = defineProps({ core: Object, act: Function, savePhoto: Function });
+const props = defineProps({ core: Object, act: Function, savePhoto: Function, archive: String, archiveNow: Function, checkArchive: Function });
+// 错题本打开时是哪个孩子的档案：改错因、传照片、发消息都带着它；中途换了档案（重新建档、换了孩子）就不发，草稿不会进别人的档案
+const bound = props.archive || "";
+const stale = () => !!(props.archiveNow && bound && props.archiveNow() !== bound);
+const SWITCHED = "学习档案换了：这份草稿没有发出去。请回到地图重新打开错题本";
 const emit = defineEmits(["close"]);
 
 const LET = "ABCDEF";
@@ -71,9 +75,10 @@ const toast = ref("");
 const big = ref(null);   // 点卡片上的照片放大看
 function say(t) { toast.value = t; setTimeout(() => { if (toast.value === t) toast.value = ""; }, 2600); }
 async function edit(m, action, cause) {
+  if (stale()) { say(SWITCHED); return; }
   if (props.core.inPanel && props.act) {
     try {
-      const r = await props.act(action, m.id, cause);
+      const r = await props.act(action, m.id, cause, bound);
       local[m.id] = { ...(local[m.id] || {}), cause: r.cause, status: r.status, ...(action === "cause" ? { causeBy: "child", why: "自己选的" } : {}) };
       say(action === "clear" ? "消掉了，在「已消」里还能看到" : "错因改成了「" + causes.value[cause] + "」");
     } catch (e) {
@@ -153,16 +158,23 @@ function dropPhoto(p) { photos.value = photos.value.filter((x) => x !== p); }
 
 async function sendEntry() {
   if (!form.q.trim() && !photos.value.length) { sent.value = { label: "先写上题目或者拍张照片", done: false }; return; }
+  if (stale()) { sent.value = { label: SWITCHED, done: false }; return; }
   sent.value = { busy: true };
   const saved = [];
   for (const p of photos.value) {
     if (!p.saved) {
-      try { p.saved = await props.savePhoto(p.data, p.thumb); } catch (e) {
-        sent.value = { label: "照片没传上：直接在对话里发照片也行", done: false };
+      if (stale()) { sent.value = { label: SWITCHED, done: false }; return; }
+      try { p.saved = await props.savePhoto(p.data, p.thumb, bound); } catch (e) {
+        sent.value = { label: stale() || /档案/.test((e && e.message) || "") ? SWITCHED : "照片没传上：直接在对话里发照片也行", done: false };
         return;
       }
     }
     saved.push(p.saved);
+  }
+  // 发给小高老师以前再核对一次（学习台可能还没发现档案换了）：不是这个档案就不发
+  if (stale() || (props.core.inPanel && bound && props.checkArchive && !(await props.checkArchive(bound)))) {
+    sent.value = { label: SWITCHED, done: false };
+    return;
   }
   const r = await sendOrCopy(props.core.inPanel, props.core.mistakeEntryPrompt(form, saved), {
     what: "录入错题", sent: "已发给小高老师，回到对话看分析", copied: "已复制，去 WorkBuddy 粘贴",

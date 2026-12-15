@@ -419,6 +419,7 @@ class Learner:
     def __init__(self, home=None):
         base = home or os.environ.get("XG_HOME") or os.getcwd()
         self.dir = base if os.path.basename(os.path.normpath(base)) == "学习档案" else os.path.join(base, "学习档案")
+        _finish_switch(os.path.dirname(os.path.abspath(self.dir)))
         self.profile_path = os.path.join(self.dir, "profile.json")
         self.progress_path = os.path.join(self.dir, "progress.json")
         self.records_dir = os.path.join(self.dir, "records")
@@ -576,6 +577,18 @@ def _os_unlock(f):
         pass
 
 
+def _finish_switch(root):
+    """上次重新建档中途断了（留着换档日志）：任何脚本一读档案就先收尾，不等到下一个存档的命令。
+    不然像画板这样不拿工作区锁的命令会在原位置新建一个空的「学习档案」，挡住自动恢复。收尾不了就照常往下（写档案的命令会拿锁、报忙）。"""
+    if not os.path.exists(os.path.join(root, SWITCH_FILE)) or _guards.get(os.path.normcase(os.path.realpath(root))):
+        return
+    try:
+        with workspace_guard(root, wait=5):
+            pass
+    except LockBusy:
+        pass
+
+
 @contextlib.contextmanager
 def workspace_guard(home=None, wait=20.0):
     """整个工作区一次只让一个进程改档案：重新建档（换掉整个「学习档案」）和存练习记录、出题、改进度互斥。
@@ -590,57 +603,115 @@ def workspace_guard(home=None, wait=20.0):
             _guards[key] -= 1
         return
     try:
+        os.makedirs(root, exist_ok=True)   # 第一次建档：工作区文件夹可能还没有
         f = open(os.path.join(root, WORKSPACE_LOCK), "a+b")
-    except OSError:
-        f = None   # 工作区还没建好或者只读：没有可保护的
+    except OSError as e:
+        # 拿不到锁就不往下做（不然两个第一次建档会互相覆盖）
+        raise LockBusy(f"工作区文件夹不能写（{e.strerror or e}）：没有改动学习档案。请换一个可以写的文件夹再试") from None
     try:
-        if f is not None:
-            _os_lock(f, wait, "学习档案正在被另一处更新（比如正在重新建档或存档），请稍后再试")
+        _os_lock(f, wait, "学习档案正在被另一处更新（比如正在重新建档或存档），请稍后再试")
         _guards[key] = 1
         try:
-            if f is not None:
-                recover_switch(root)
+            recover_switch(root)
             yield root
         finally:
             _guards.pop(key, None)
-            if f is not None:
-                _os_unlock(f)
+            _os_unlock(f)
     finally:
-        if f is not None:
-            f.close()
+        f.close()
+
+
+def glob_in(folder, *pattern):
+    """在 folder 里按通配符找文件。folder 本身原样当路径用（工作区名里可能有 [ ] * ? 这些通配符字符），只有 pattern 部分是通配符。"""
+    return glob.glob(os.path.join(glob.escape(folder), *pattern))
 
 
 def _archive_id_at(arc):
     return (load_json(os.path.join(arc, "profile.json")) or {}).get("archiveId") if os.path.isdir(arc) else None
 
 
+TXN_RE = re.compile(r"\d{14}-[0-9a-f]{6}")          # 一次换档的事务编号：时间 + 6 位随机
+ARCHIVE_ID_RE = re.compile(r"[0-9a-f]{16}|noid")
+
+
+def switch_paths(root, j):
+    """换档日志 → 这次换档的暂存目录和备份目录。不直接用日志里的路径字符串（在 Windows 上写的日志拿到 macOS 上，
+    分隔符不认，拆出来的上一级可能就是工作区本身）：只取事务编号和旧档案身份，按固定的目录结构在本机重新拼。
+    第一版日志只记了路径：两种分隔符都认，拆开以后必须正好是 .xg-stage/<事务编号>/学习档案 和
+    .xg-archives/<旧身份>-<事务编号>/学习档案，否则认不出，返回 None（调用方保留现场，不清理）。"""
+    old, txn = j.get("oldId"), j.get("txn")
+    split = lambda v: [p for p in re.split(r"[\\/]+", str(v or "")) if p]  # noqa: E731
+    if not txn:
+        parts = split(j.get("stage"))
+        txn = parts[1] if len(parts) == 3 and parts[0] == STAGE_DIR and parts[2] == "学习档案" else None
+        if txn and split(j.get("backup")) != [BACKUP_DIR, f"{old}-{txn}", "学习档案"]:
+            txn = None
+    if not (isinstance(txn, str) and TXN_RE.fullmatch(txn) and isinstance(old, str) and ARCHIVE_ID_RE.fullmatch(old)):
+        return None
+    return {"txn": txn, "stage": os.path.join(root, STAGE_DIR, txn, "学习档案"),
+            "backup": os.path.join(root, BACKUP_DIR, f"{old}-{txn}", "学习档案")}
+
+
+def _plain_dir(p):
+    """普通文件夹：不是链接（也不是 Windows 的目录联接）。"""
+    return os.path.isdir(p) and not os.path.islink(p) and not getattr(os.path, "isjunction", lambda x: False)(p)
+
+
+def _child_of(p, parent):
+    return os.path.dirname(os.path.realpath(p)) == os.path.realpath(parent)
+
+
+def remove_stage(root, txn, new_id=None):
+    """删掉一次换档的暂存目录 工作区/.xg-stage/<事务编号>。只删这一层，而且要样样核对过：编号格式对、两层都是普通文件夹、
+    真实位置就在工作区的 .xg-stage 下面、里面只有这次建的「学习档案」（它的档案身份是这次的新身份或者还没有）。
+    有一样对不上就不删（留着不碍事，删错了找不回来）。返回删没删。"""
+    import shutil
+    stage_root, top = os.path.join(root, STAGE_DIR), os.path.join(root, STAGE_DIR, str(txn))
+    if not (isinstance(txn, str) and TXN_RE.fullmatch(txn) and _plain_dir(stage_root) and _plain_dir(top)
+            and _child_of(stage_root, root) and _child_of(top, stage_root)):
+        return False
+    inside = os.listdir(top)
+    if any(e != "学习档案" for e in inside):
+        return False
+    arc = os.path.join(top, "学习档案")
+    if inside and (not _plain_dir(arc) or _archive_id_at(arc) not in (None, new_id)):
+        return False
+    shutil.rmtree(top)
+    return True
+
+
 def recover_switch(root):
-    """重新建档换目录时中断了（.xg-switch.json 还在）：按磁盘上真实的档案身份收尾。在工作区锁里调用。"""
+    """重新建档换目录时中断了（.xg-switch.json 还在）：按磁盘上真实的档案身份收尾。在工作区锁里调用。
+    - 原位置是新档案：换档已经完成，删日志（暂存目录核对过才删）；
+    - 原位置还是旧档案：这次换档没生效，删日志（暂存目录核对过才删）；
+    - 旧档案已经挪进备份、原位置空着（或者只有中途别的程序新建的、没有 profile.json 的空壳）：把旧档案放回去，空壳挪到一边留着；
+    - 别的情况、日志认不出：保留现场，什么都不动，报「忙」请家长联系技术支持。"""
     path = os.path.join(root, SWITCH_FILE)
     j = load_json(path)
     if not j:
         return
     arc = os.path.join(root, "学习档案")
-    stage, backup = os.path.join(root, j.get("stage", "")), os.path.join(root, j.get("backup", ""))
-    cur = _archive_id_at(arc)
-    if os.path.isdir(arc) and cur == j.get("newId"):
-        os.remove(path)   # 新档已经就位：完成这次换档，旧档留在备份里
-        return
-    if os.path.isdir(arc) and cur == j.get("oldId"):
-        _rmtree(os.path.dirname(stage))   # 旧档还在原位：这次换档没生效，撤掉
+    p = switch_paths(root, j) if isinstance(j, dict) else None
+    old_id, new_id = (j.get("oldId"), j.get("newId")) if isinstance(j, dict) else (None, None)
+    cur = _archive_id_at(arc) if _plain_dir(arc) else None
+    if cur and cur in (new_id, old_id):
+        if p:
+            remove_stage(root, p["txn"], new_id)
         os.remove(path)
         return
-    if not os.path.exists(arc) and _archive_id_at(backup) == j.get("oldId"):
-        os.rename(backup, arc)   # 旧档已经挪走、新档还没放好：先把旧档放回去，新档留在临时目录
-        os.remove(path)
-        return
-    raise LockBusy("上次重新建档没做完，现在的档案和记录对不上（.xg-switch.json）：先别存档，请家长联系技术支持")
-
-
-def _rmtree(path):
-    import shutil
-    if path and os.path.isdir(path):
-        shutil.rmtree(path, ignore_errors=True)
+    if p and _plain_dir(p["backup"]) and _archive_id_at(p["backup"]) == old_id:
+        if not os.path.lexists(arc):
+            os.rename(p["backup"], arc)
+            os.remove(path)
+            return
+        if _plain_dir(arc) and cur is None and not os.path.exists(os.path.join(arc, "profile.json")):
+            aside = os.path.join(root, BACKUP_DIR, f"stray-{p['txn']}-{time.strftime('%Y%m%d%H%M%S')}", "学习档案")
+            os.makedirs(os.path.dirname(aside), exist_ok=True)
+            os.rename(arc, aside)
+            os.rename(p["backup"], arc)
+            os.remove(path)
+            return
+    raise LockBusy("上次重新建档没做完，现在的档案和记录对不上（.xg-switch.json）：先别存档，档案和备份都原样留着，请家长联系技术支持")
 
 
 def new_archive_id():
@@ -884,7 +955,7 @@ def map_backgrounds():
     """学习台地图的背景图（彩色手绘插画，tools/gen_backgrounds.sh 生成），按场景顺序给 data URI；没有就空列表（页面画线稿）。"""
     import base64
     out = []
-    for f in sorted(glob.glob(os.path.join(ASSETS_DIR, "map", "bg", "scene-*.jpg"))):
+    for f in sorted(glob_in(os.path.join(ASSETS_DIR, "map", "bg"), "scene-*.jpg")):
         with open(f, "rb") as fh:
             out.append("data:image/jpeg;base64," + base64.b64encode(fh.read()).decode())
     return out

@@ -15,6 +15,7 @@
 }
 ```
 
+- `diagnosisScope`（只给摸底，可以不写）：只测某几个单元时写 `{"kind": "units", "fromUnit": 8, "uptoUnit": 8}`，可以加 `"book"` 指定哪一册；不写就是这一册已经学过的单元。范围在 `build` 时定下来存进原题。
 - `step`：`practice` 练习 / `transfer` 举一反三 / `diagnose` 摸底 / `skip` 跳关挑战（孩子说「我已经会了」，至少 5 道，见 [../learn/skip.md](../learn/skip.md)）/ `review` 单元复习 / `explore` 一道难题（后两个见 [../learn/unit.md](../learn/unit.md)）/ `redo` 消错题（错题本里的同类题，每道题写 `mistake`，见 [../learn/mistakes.md](../learn/mistakes.md) 第四节；`node` 可以不写）。
 - `node`：这一关的知识点编号；`review`、`explore` 写**单元编号**（像 `math_8a_rjb_ch12`）。摸底、单元复习、一道难题**每道题必须写自己的 `node`**。
 - `title`：可省略，默认"知识点名 · 阶段"。

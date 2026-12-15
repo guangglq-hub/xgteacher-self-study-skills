@@ -292,16 +292,18 @@ def _switch_archive(lr, build):
     new.save()
     check = X.Learner(new.dir)
     if not check.exists or check.profile.get("archiveId") != new.profile["archiveId"] or "items" not in check.progress:
-        X._rmtree(os.path.dirname(new.dir))
+        X.remove_stage(root, stamp)
         X.fail("新档案没有建好（校验没通过），原来的档案没动")
     journal = os.path.join(root, X.SWITCH_FILE)
-    X.save_json(journal, {"oldId": old_id, "newId": new.profile["archiveId"], "stage": stage_rel, "backup": backup_rel,
+    # 日志按事务编号恢复（xglib.switch_paths 在本机按固定结构重拼路径）；stage / backup 只给人看，统一写成 / 分隔
+    X.save_json(journal, {"v": 2, "txn": stamp, "oldId": old_id, "newId": new.profile["archiveId"],
+                          "stage": stage_rel.replace(os.sep, "/"), "backup": backup_rel.replace(os.sep, "/"),
                           "at": datetime.now().isoformat(timespec="seconds")})
     os.makedirs(os.path.dirname(os.path.join(root, backup_rel)), exist_ok=True)
     os.rename(lr.dir, os.path.join(root, backup_rel))
     os.rename(new.dir, lr.dir)
     os.remove(journal)
-    X._rmtree(os.path.join(root, X.STAGE_DIR, stamp))
+    X.remove_stage(root, stamp, new.profile["archiveId"])
     return X.Learner(lr.dir), os.path.join(root, backup_rel)
 
 
@@ -429,10 +431,34 @@ def cmd_mark(a, lr):
     X.emit({"ok": True, "count": len(nodes), "state": X.STATE_LABEL[a.state], "maps": refresh_maps(lr, list(subjects))})
 
 
-def learned_in_book(g, book, unit):
-    """这一册第 1–unit 单元的知识点（unit 给 99 = 整册）。"""
+def learned_in_book(g, book, unit, from_unit=1):
+    """这一册第 from_unit–unit 单元的知识点（unit 给 99 = 整册）。"""
     m = g.book_map(book)
-    return [s["id"] for ch in m["chapters"] if ch["order"] <= unit for s in ch["stages"] if X.book_of(s["id"]) == book]
+    return [s["id"] for ch in m["chapters"] if from_unit <= ch["order"] <= unit for s in ch["stages"] if X.book_of(s["id"]) == book]
+
+
+def counts_for_subject(lr, g, book):
+    """这一册的摸底算不算这一科「摸过底」：是这一科现在学的这一册；或者这一册还一个单元都没学（刚开学），往前探的上一册。
+    别的册（换学期以前的旧卷、从头学以后补交的旧卷）只更新那一册的进度，不让这一科显示「已摸底」。"""
+    info = (lr.profile or {}).get("subjects", {}).get(g.subject) or {}
+    cur = info.get("book")
+    if not cur or cur == book:
+        return True
+    return not info.get("unit") and cur in g.book and g.order(book) < g.order(cur) and info.get("diagnosed") != "notNeeded"
+
+
+def mark_subject_diagnosed(lr, g, book):
+    """这一册的摸底算这一科摸过底时，补上「已摸底」的标记（中途断过、标记没写上的也补）。改了返回 True（不写盘）。"""
+    info = (lr.profile or {}).get("subjects", {}).get(g.subject)
+    if info is None or not counts_for_subject(lr, g, book) or (info.get("diagnosed") and info["diagnosed"] != "notNeeded"):
+        return False
+    info["diagnosed"] = X.today()
+    return True
+
+
+def known_in_book(lr, book):
+    """这一册现在算会的知识点数（默认已会 + 掌握），按合并以后档案里的实际状态数。"""
+    return sum(1 for n, it in lr.progress["items"].items() if X.book_of(n) == book and it.get("state") in ("default", "mastered"))
 
 
 def mark_learned_units(lr, g, book, unit):
@@ -457,17 +483,20 @@ SOURCES = ("enrollment", "diagnosis", "learning", "manual")
 
 def node_source(it):
     """这个知识点现在的状态是怎么来的：enrollment 建档时预估 / diagnosis 摸底推断 / learning 真实学习 / manual 人工明确设的。
-    新写的条目带 source；以前的条目按状态、证据和历史推断：真学过的（讲解、练习、掌握，或有学习证据）一定算 learning，
-    哪怕旧数据里同时挂着 provisional；预估的带 provisional；摸底写的历史以「摸底」开头；别的说不清来历的按人工设的处理（不让摸底改）。"""
+    新写的条目带 source；以前的条目按状态、证据和历史推断：真学过的（讲解、练习、掌握，或有学习证据）一定算 learning；
+    再看最后一条历史是谁写的：建档预估写「建档：…」「换到…」，摸底写「摸底：…」，别的（家长说的、learner.py set 写的）都是人工决定。
+    1.7.0 的 set 不去掉预估标记 provisional，所以不能先看它：家长明确标了「没学」的条目还挂着它，照样算人工设的，摸底、重加科目都不改。
+    没有历史只挂着 provisional 的才是预估。"""
     if not it:
         return None
     if it.get("state") in LEARNED or it.get("evidence"):
         return "learning"
     if it.get("source") in SOURCES:
         return it["source"]
-    if it.get("provisional"):
-        return "enrollment"
-    last = str(((it.get("history") or [{}])[-1] or {}).get("note") or "")
+    hist = it.get("history") or []
+    if not hist:
+        return "enrollment" if it.get("provisional") else "manual"
+    last = str((hist[-1] or {}).get("note") or "")
     if last.startswith("摸底"):
         return "diagnosis"
     if last.startswith("建档") or last.startswith("换到"):
@@ -491,7 +520,7 @@ def merge_node(old, proposed, note):
     return item, "changed"
 
 
-def apply_diagnosis(lr, book, unit, failed, asked=0, receipt=None):
+def apply_diagnosis(lr, book, unit, failed, asked=0, receipt=None, from_unit=1):
     """摸底结果写进档案，返回结果（不打印）。practice.py 存摸底记录时也直接调它（带上 receipt：这一册现在采用的是哪一份摸底，
     和知识点进度一起写进 progress.json 的 diagnosisByBook，一次写盘）。
     已学单元整体算「默认已会」；答错的、以及本册里依赖它的算「没学」。每个知识点都经过 merge_node：真学过的、人工设的不改，
@@ -504,7 +533,8 @@ def apply_diagnosis(lr, book, unit, failed, asked=0, receipt=None):
             X.fail(f"图谱里没有这个编号：{n}")
     m = g.book_map(book)
     items = lr.progress["items"]
-    learned = learned_in_book(g, book, unit)
+    from_unit = max(1, int(from_unit or 1))
+    learned = learned_in_book(g, book, unit, from_unit)
     protected = lambda n: node_source(items.get(n)) in ("learning", "manual")  # noqa: E731
     # 依赖答错知识点的（本册内，沿解锁方向）也不能算会；真学过、人工设的知识点不往下推，也不被推成没学
     weak, stack = set(failed), [n for n in failed if not protected(n)]
@@ -513,7 +543,9 @@ def apply_diagnosis(lr, book, unit, failed, asked=0, receipt=None):
             if t in learned and t not in weak and not protected(t):
                 weak.add(t)
                 stack.append(t)
-    note = f"摸底：{g.book[book]['name']} 第 1–{min(unit, len(m['chapters']))} 单元"
+    upto = min(unit, len(m["chapters"]))
+    note = f"摸底：{g.book[book]['name']} " + (f"第 {from_unit} 单元" if from_unit == upto else f"第 {from_unit}–{upto} 单元"
+                                               if from_unit < upto else "（这一册还没有学过的单元，只记答错的）")
     proposals = {n: ("none" if n in weak else "default", note) for n in learned}
     for n in failed:
         if n not in proposals:
@@ -526,16 +558,14 @@ def apply_diagnosis(lr, book, unit, failed, asked=0, receipt=None):
             changed += 1
         elif act == "review":
             review.append(n)
-    info = lr.profile["subjects"].get(g.subject) if lr.profile else None
-    if info is not None:
-        info["diagnosed"] = X.today()
+    mark_subject_diagnosed(lr, g, book)
     order = lambda x: (g.nodes[x].get("chapter", ""), x)  # noqa: E731
     need = sorted((n for n in weak if not protected(n)), key=order)
     review = sorted(review, key=order)
-    known = len([n for n in learned if n not in weak])
+    known = known_in_book(lr, book)   # 合并以后实际算会的（人工设的「没学」、建议复习以外的不多算）
     if receipt is not None:
         lr.progress.setdefault("diagnosisByBook", {})[book] = dict(
-            receipt, scope={"kind": "units", "fromUnit": 1, "uptoUnit": unit}, algorithmVersion=DIAG_ALGO,
+            receipt, scope={"kind": "units", "fromUnit": from_unit, "uptoUnit": unit}, algorithmVersion=DIAG_ALGO,
             result={"markedKnown": known, "needLearn": need, "reviewSuggested": review})
     lr.save()
     return {"ok": True, "book": book, "uptoUnit": unit, "markedKnown": known, "changed": changed,

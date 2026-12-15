@@ -52,7 +52,8 @@ watch(core, (c) => {
   if (!view.book || !c.DATA[view.book]) openBook(c.DATA[c.learner.currentBook] ? c.learner.currentBook : c.BOOKS.find((b) => c.DATA[b[0]])[0]);
   else if (!c.DATA[view.book].chapters.some((x) => x.id === view.chapter)) openBook(view.book);
 }, { immediate: true });
-const ready = computed(() => !!(view.book && core.value.DATA[view.book]));
+// 档案刚换（重新建档、换了孩子）、新档案的地图还没到：不显示上一个孩子的地图
+const ready = computed(() => !props.boot.switching && !!(view.book && core.value.DATA[view.book]));
 const demo = computed(() => props.boot.desk?.state.demo);
 const sheetOpen = computed(() => demo.value?.open || props.boot.desk?.state.open);
 
@@ -140,7 +141,7 @@ const calm = () => window.matchMedia && window.matchMedia("(prefers-reduced-moti
 let playing = false, queued = null;
 watch(() => props.boot.xg, (next) => {
   if (!next) return;
-  if (!shown.value || next.subject !== shown.value.subject) { shown.value = next; return; }   // 换科：直接换，不比星星
+  if (!shown.value || next.subject !== shown.value.subject || next.archive !== shown.value.archive) { shown.value = next; return; }   // 换科、换档案：直接换，不比星星
   if (playing) { queued = next; return; }
   celebrate(next);
 });
@@ -205,6 +206,11 @@ function closeGate() { gateTab.value = null; }
 // 错题本：盖在地图上，跟着当前科目（换到没在学的科目就收起）
 const mistakesOpen = ref(false);
 watch(() => core.value.P.browse, (b) => { if (b) mistakesOpen.value = false; });
+// 档案换了：上一个孩子的错题本（写了一半的草稿、选好的照片）、弹窗、选中的关卡都收起，按新档案重新开
+watch(() => props.boot.archive, (now, before) => {
+  if (now === before) return;
+  mistakesOpen.value = false; gateTab.value = null; view.sel = null; view.book = null;
+});
 function openMistakes() { view.sel = null; gateTab.value = null; mistakesOpen.value = true; }
 // 小高老师指的那一关 / 等批改的那一关在别的科目：先换过去
 const subjOf = (id) => String(id || "").split("_")[0];
@@ -238,7 +244,8 @@ function onKey(e) {
         <RecordRescue v-if="boot.desk.state.unsaved" :desk="boot.desk" />
       </div>
       <div v-if="toast" class="map-toast">{{ toast }}</div>
-      <MistakeBook v-if="mistakesOpen" :core="core" :act="boot.mistake" :save-photo="boot.savePhoto" @close="mistakesOpen = false" />
+      <MistakeBook v-if="mistakesOpen" :key="boot.archive" :core="core" :act="boot.mistake" :save-photo="boot.savePhoto"
+                   :archive="boot.archive" :archive-now="boot.archiveNow" :check-archive="boot.checkArchive" @close="mistakesOpen = false" />
       <SubjectGate v-if="gateTab" :core="core" :tab="gateTab" @close="closeGate" @browse="browseSubject" />
     </div>
   </div>
