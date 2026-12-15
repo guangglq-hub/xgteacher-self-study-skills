@@ -6,7 +6,7 @@
 
 **听讲解 → 用自己的话讲一遍 → 练习闯关 → 举一反三**
 
-当前版本 **1.7.0**（见 [version.json](xgteacher-self-study-skills/version.json)）。下载安装包和看更新说明：[edu.xgteacher.cn/skills](https://edu.xgteacher.cn/skills)。
+当前版本 **1.7.1**（见 [version.json](xgteacher-self-study-skills/version.json)）。下载安装包和看更新说明：[edu.xgteacher.cn/skills](https://edu.xgteacher.cn/skills)。
 
 ## 能做什么
 
