@@ -452,6 +452,8 @@ def attempt_page_data(lr, session, taken=None):
     if got != data["session"]:
         data["fileName"] = data["fileName"].replace(data["session"], got)
         data["attemptOf"], data["session"] = data["session"], got
+    # 作答记录带着出题档案的身份。以前出的题（原题里没记）就在这个档案里，记成这个档案的
+    data.setdefault("archiveId", current_archive(lr))
     return data
 
 
@@ -473,7 +475,63 @@ def save_record(lr, ws, rec, from_poll=False):
 
 
 def call_tool(name, args):
+    """每次调用都在工作区锁里做（和重新建档、AI 跑的脚本互斥），锁里才读档案；页面带着它的档案身份（archive）来的，
+    先和现在的档案比，对不上就什么都不写（档案换了：重新建档、换了孩子）。"""
     args = args or {}
+    ws = args.get("workspace")
+    if name == "xg_log" or not isinstance(ws, str) or not os.path.isabs(ws):
+        return _call_tool(name, args)
+    try:
+        with X.workspace_guard(os.path.realpath(ws), wait=8):
+            changed = archive_mismatch(name, args)
+            return changed if changed is not None else _call_tool(name, args)
+    except X.LockBusy as e:
+        raise ToolError(str(e)) from None
+
+
+def current_archive(lr):
+    try:
+        return X.archive_id(lr) if lr.exists else None
+    except X.LockBusy as e:
+        raise ToolError(str(e)) from None
+
+
+def archive_mismatch(name, args):
+    """页面说它是档案 A 的（archive），现在这个文件夹里是档案 B：轮询回 archive_changed（学习台换成 B 的，A 的作答留在 A 名下），
+    别的调用（取题、存记录、改错题、存照片）直接拒绝。"""
+    want = args.get("archive")
+    if not want or not isinstance(want, str):
+        return None
+    ws, lr = learner_at(args.get("workspace"))
+    cur = current_archive(lr)
+    if not cur or cur == want:
+        return None
+    if name == "xg_desk_poll":
+        rec = args.get("record") if isinstance(args.get("record"), dict) else None
+        return text_result("学习档案换了", {
+            "status": "archive_changed", "archive": cur, "pending": None, "results": {},
+            "savedRecord": {"session": rec.get("session"), "startedAt": rec.get("startedAt"), "retry": True,
+                            "error": "学习档案换了：这份作答留在原来那个档案名下，没有存进现在的档案"} if rec else None})
+    raise ToolError("学习档案已经换了（重新建过档或换了孩子）：这个页面是上一个档案的，没有改动现在的档案。请关掉学习台重新打开")
+
+
+def record_owner_problem(lr, rec):
+    """学习台带来的作答是不是这个档案的：带着别的档案身份、原题属于别的档案、这个档案里根本没出过这套题，都说不清归属。"""
+    if not isinstance(rec, dict):
+        return None
+    cur = current_archive(lr)
+    session = rec.get("session")
+    spec = P.find_spec(lr, session) if isinstance(session, str) and SESSION_RE.fullmatch(session) else None
+    if rec.get("archiveId") and rec["archiveId"] != cur:
+        return "这份作答是另一个学习档案出的练习：没有存进现在的档案"
+    if spec is not None and spec.get("archiveId") and spec["archiveId"] != cur:
+        return "这套练习的原题属于另一个学习档案：没有存"
+    if spec is None and isinstance(session, str) and SESSION_RE.fullmatch(session):
+        return "这个学习档案里没有出过这套练习：可能是别的档案的作答，没有存"
+    return None
+
+
+def _call_tool(name, args):
     if name == "xg_demo_state":
         return demo_state(args)
     if name == "xg_open_demo":
@@ -550,12 +608,14 @@ def call_tool(name, args):
     if name == "xg_desk_poll":
         ws, lr = learner_at(args.get("workspace"))
         saved = None
+        cur = current_archive(lr)
         took = args.get("took")
         if isinstance(took, list):
             # 同一套没做完时又推了一次，学习台接着用原来那一页：记下这一份作答接手了哪次推送，交卷时把那次推送一起收掉
             for t in took[:5]:
                 if isinstance(t, dict) and isinstance(t.get("session"), str) and SESSION_RE.fullmatch(t["session"]) \
-                        and isinstance(t.get("at"), (int, float)) and P.find_spec(lr, t["session"]):
+                        and isinstance(t.get("at"), (int, float)) and P.find_spec(lr, t["session"]) \
+                        and (P.find_spec(lr, t["session"]).get("archiveId") or cur) == cur:
                     try:
                         P.note_took(lr, t["session"], t["at"])
                     except P.SaveBusy:
@@ -567,16 +627,21 @@ def call_tool(name, args):
             # session + startedAt 认出是哪一份作答：学习台只拿和这一份对得上的确认告诉练习页「存好了」
             saved = {"session": rec.get("session") if isinstance(rec, dict) else None,
                      "startedAt": rec.get("startedAt") if isinstance(rec, dict) else None}
-            try:
-                got = save_record(lr, ws, rec, from_poll=True)
-                saved.update(saved=got["saved"], markdown=got["markdown"], savedAs=got["session"])
-            except ToolError as e:   # 记录本身有问题（不是这个档案的练习、对不上题目、和已存的冲突）：再送也没用
-                saved.update(error=str(e), retry=False)
-            except P.SaveBusy as e:  # 同一套正在别处存：学习台过一会儿再送
-                saved.update(error=str(e), retry=True)
-            except Exception as e:  # noqa: BLE001  写文件失败之类：学习台留着记录，过一会儿再送，存档接着没做完的步骤
-                log("学习台带来的学习记录没存完：" + traceback.format_exc().replace("\n", " | ")[-400:])
-                saved.update(error=f"存档没做完：{e}", retry=True)
+            owner = record_owner_problem(lr, rec)
+            if owner:
+                # 归属说不清：不存、不写任何文件；学习台把它放回「归属待确认」，不列在这个孩子的拒收里
+                saved.update(error=owner, retry=False, owner="unverified")
+            else:
+                try:
+                    got = save_record(lr, ws, rec, from_poll=True)
+                    saved.update(saved=got["saved"], markdown=got["markdown"], savedAs=got["session"])
+                except ToolError as e:   # 记录本身有问题（对不上题目、和已存的冲突）：再送也没用
+                    saved.update(error=str(e), retry=False)
+                except P.SaveBusy as e:  # 同一套正在别处存：学习台过一会儿再送
+                    saved.update(error=str(e), retry=True)
+                except Exception as e:  # noqa: BLE001  写文件失败之类：学习台留着记录，过一会儿再送，存档接着没做完的步骤
+                    log("学习台带来的学习记录没存完：" + traceback.format_exc().replace("\n", " | ")[-400:])
+                    saved.update(error=f"存档没做完：{e}", retry=True)
             log(f"学习台带来的学习记录：{saved}")
         try:
             with edit_desk(lr, wait=3) as st:
@@ -599,7 +664,7 @@ def call_tool(name, args):
                                   "results": {k: {"node": v.get("node"), "passed": v.get("passed"), "at": v.get("at")}
                                               for k, v in (st.get("results") or {}).items() if time.time() - v.get("at", 0) < 600},
                                   "savedRecord": saved,
-                                  "archive": (lr.profile or {}).get("archiveId"),
+                                  "archive": cur,
                                   # 1.7.0 中间版本不分档案的旧待存队列：只认领这个档案里出过的练习，别的留在原处
                                   "claimed": [x for x in (args.get("claim") or [])[:50]
                                               if isinstance(x, str) and SESSION_RE.fullmatch(x) and P.find_spec(lr, x)]
@@ -649,6 +714,7 @@ def call_tool(name, args):
                 data["archive"] = X.archive_id(lr)   # 学习台按档案身份分开存没存好的作答（不按文件夹路径）
             except X.LockBusy as e:
                 raise ToolError(str(e)) from None
+            data["archiveBinding"] = 1   # 这个服务会核对页面带来的档案身份（新旧页面混用时页面据此判断）
             with edit_desk(lr) as st:
                 st["subject"] = subject   # 记住孩子最后看的科目（切 tab 也会记）
                 note_page(lr, st, args.get("page"))

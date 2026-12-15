@@ -36,7 +36,7 @@ if (!window.XG) {
         boot.switchSubject = (id) => {
           if (boot.xg && boot.xg.subject) cache[boot.xg.subject] = boot.xg;
           a.subject = id;
-          if (cache[id]) boot.xg = cache[id];
+          if (cache[id] && cache[id].archive === a.archive) boot.xg = cache[id];   // 档案换过：上一个档案缓存的地图不用
           boot.loadingSubject = id;
           return H.callTool("xg_page_data", { kind: "map", workspace: a.workspace, subject: id, page: PAGE_VERSION }).then((r) => {
             if (a.subject === id) boot.xg = markRaw(r.structuredContent.data);
@@ -46,10 +46,10 @@ if (!window.XG) {
         const d = useDesk(H, a, window.XGMapUpdate);
         boot.desk = { state: d.desk, hide: d.hide, resume: d.resume, saveOne: d.saveOne, copyOne: d.copyOne };
         // 错题本：孩子改错因、消掉（做对过同类题的）错题，直接写进学习档案，写完刷新地图数据
-        boot.mistake = (action, id, cause) => H.callTool("xg_mistake", { workspace: a.workspace, action, id, cause })
+        boot.mistake = (action, id, cause) => H.callTool("xg_mistake", { workspace: a.workspace, archive: a.archive || undefined, action, id, cause })
           .then((r) => { d.refreshMap(); return r.structuredContent; });
         // 录入错题：拍的照片存进 学习档案/错题本/照片/，发给小高老师的话里带上路径
-        boot.savePhoto = (data, thumb) => H.callTool("xg_save_photo", { workspace: a.workspace, data, thumb }, 60000)
+        boot.savePhoto = (data, thumb) => H.callTool("xg_save_photo", { workspace: a.workspace, archive: a.archive || undefined, data, thumb }, 60000)
           .then((r) => r.structuredContent);
       });
     }).catch((e) => {

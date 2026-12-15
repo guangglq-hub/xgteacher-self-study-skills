@@ -444,6 +444,12 @@ class Learner:
         self.progress = load_json(self.progress_path) or self.progress
         return self
 
+    def fresh(self):
+        """严格按磁盘重读（进了工作区锁以后用）：档案可能刚被整个换掉（重新建档），文件没了就是没了，不沿用内存里旧档的进度。"""
+        self.profile = load_json(self.profile_path)
+        self.progress = load_json(self.progress_path) or {"schema": "xg-progress/1", "defaultBooks": [], "current": None, "items": {}}
+        return self
+
     def save(self):
         os.makedirs(self.records_dir, exist_ok=True)
         save_json(self.progress_path, self.progress)
@@ -521,6 +527,120 @@ def file_lock(path, wait=20.0, stale=120.0, busy="正在忙，请稍后再试"):
 def archive_lock(lr, wait=20.0):
     """同一个学习档案的共享文件（progress.json、错题本、.xg-desk.json）一次只让一个进程改：进锁以后重新读，改完再放。"""
     return file_lock(os.path.join(lr.dir, ".xg-saves", "档案.lock"), wait, busy="学习档案正在被另一处更新，请稍后再试")
+
+
+# ---------------------------------------------------------------- 工作区锁和换档
+# 锁放在「学习档案」外面（工作区/.xg-workspace.lock）：重新建档会把整个「学习档案」换掉，放在里面的锁会跟着换，挡不住正在存档的进程。
+# 加锁顺序固定：工作区锁 → 同一套练习的存档锁 → 档案锁。同一个进程里可以重入（MCP 服务处理一次调用时会层层调用到）。
+WORKSPACE_LOCK = ".xg-workspace.lock"
+SWITCH_FILE = ".xg-switch.json"
+BACKUP_DIR = ".xg-archives"
+STAGE_DIR = ".xg-stage"
+_guards = {}
+
+
+def workspace_root(home=None):
+    """工作区根目录（「学习档案」所在的文件夹）。--home、XG_HOME、当前目录、直接给「学习档案」都归到这里。"""
+    base = os.path.abspath(home or os.environ.get("XG_HOME") or os.getcwd())
+    return os.path.dirname(base) if os.path.basename(os.path.normpath(base)) == "学习档案" else base
+
+
+def _os_lock(f, wait, busy):
+    end = time.time() + wait
+    while True:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except OSError:
+            if time.time() >= end:
+                raise LockBusy(busy)
+            time.sleep(0.05)
+
+
+def _os_unlock(f):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+@contextlib.contextmanager
+def workspace_guard(home=None, wait=20.0):
+    """整个工作区一次只让一个进程改档案：重新建档（换掉整个「学习档案」）和存练习记录、出题、改进度互斥。
+    用系统文件锁，进程退出自动释放。进锁后先处理上次没做完的换档。不要拿着它等网络、等孩子作答。"""
+    root = workspace_root(home)
+    key = os.path.normcase(os.path.realpath(root))
+    if _guards.get(key):
+        _guards[key] += 1
+        try:
+            yield root
+        finally:
+            _guards[key] -= 1
+        return
+    try:
+        f = open(os.path.join(root, WORKSPACE_LOCK), "a+b")
+    except OSError:
+        f = None   # 工作区还没建好或者只读：没有可保护的
+    try:
+        if f is not None:
+            _os_lock(f, wait, "学习档案正在被另一处更新（比如正在重新建档或存档），请稍后再试")
+        _guards[key] = 1
+        try:
+            if f is not None:
+                recover_switch(root)
+            yield root
+        finally:
+            _guards.pop(key, None)
+            if f is not None:
+                _os_unlock(f)
+    finally:
+        if f is not None:
+            f.close()
+
+
+def _archive_id_at(arc):
+    return (load_json(os.path.join(arc, "profile.json")) or {}).get("archiveId") if os.path.isdir(arc) else None
+
+
+def recover_switch(root):
+    """重新建档换目录时中断了（.xg-switch.json 还在）：按磁盘上真实的档案身份收尾。在工作区锁里调用。"""
+    path = os.path.join(root, SWITCH_FILE)
+    j = load_json(path)
+    if not j:
+        return
+    arc = os.path.join(root, "学习档案")
+    stage, backup = os.path.join(root, j.get("stage", "")), os.path.join(root, j.get("backup", ""))
+    cur = _archive_id_at(arc)
+    if os.path.isdir(arc) and cur == j.get("newId"):
+        os.remove(path)   # 新档已经就位：完成这次换档，旧档留在备份里
+        return
+    if os.path.isdir(arc) and cur == j.get("oldId"):
+        _rmtree(os.path.dirname(stage))   # 旧档还在原位：这次换档没生效，撤掉
+        os.remove(path)
+        return
+    if not os.path.exists(arc) and _archive_id_at(backup) == j.get("oldId"):
+        os.rename(backup, arc)   # 旧档已经挪走、新档还没放好：先把旧档放回去，新档留在临时目录
+        os.remove(path)
+        return
+    raise LockBusy("上次重新建档没做完，现在的档案和记录对不上（.xg-switch.json）：先别存档，请家长联系技术支持")
+
+
+def _rmtree(path):
+    import shutil
+    if path and os.path.isdir(path):
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def new_archive_id():

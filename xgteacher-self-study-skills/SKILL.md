@@ -63,7 +63,9 @@ python3 <skill>/scripts/learner.py status
 | 说"我想预习下学期的""先学初三的" | `learner.py preview --subject <学科>`，再按 `next` 往下学（见上面 `previewOffer`） |
 | 家长说"更新技能""升级技能""退回上一版""新版本有问题" | 走 [routes/update.md](routes/update.md)：`update.py apply` 要联网，一开始就申请联网权限运行（别先在沙箱里白等）；换好文件后**一定**请家长完全退出 WorkBuddy（⌘Q）再打开、新建任务——WorkBuddy 会把旧的右侧页面留在内存里，不重开就一直是老样子 |
 | 问"现在是什么版本""有没有新版本" | `update.py check`（连不上就用 `update.py version`） |
-| 家长说"重新建档""重新摸底" | 先确认"之前的进度会被清掉，确定吗？"，确定后 `learner.py init … --force`，再走 [routes/plan.md](routes/plan.md) |
+| 家长说"重新摸底""再测一次""摸底不准" | **同一个孩子，档案留着**：按 [routes/plan.md](routes/plan.md) 的 B 节出一份新的摸底（`kg.py diagnose` 挑题、`step` 用 `diagnose`、`practice.py build`），做完自动按作答时间合并进进度，真学过的、家长明确设过的知识点不会被改。**不要** `init --force`，也不要 `add-subject` |
+| 家长说"换个孩子用""给弟弟/妹妹建档" | 每个孩子用自己的工作区文件夹：请家长给另一个孩子新开一个文件夹，在那里建档（这个孩子的档案不动）。家长坚持就用这个文件夹，才按下一行重新建档 |
+| 家长明确说"重新建档""从头来" | 先确认"现在的档案会整个备份起来，新档案从头开始，确定吗？"，确定后 `learner.py init … --force`：旧档案整个挪到工作区的 `.xg-archives/` 里（输出的 `backup` 告诉家长），之前推给学习台的练习、没存好的作答都留在旧档案里，不会算到新档案上。再走 [routes/plan.md](routes/plan.md) |
 | 都不是 | 问一句："今天想接着闯关、补一道错题，还是攻一道难题？" |
 
 不是所有孩子都要先摸底：只有第一次建档时摸底。已经有档案的孩子，按上表直接走。

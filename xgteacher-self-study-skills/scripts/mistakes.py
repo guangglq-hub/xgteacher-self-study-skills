@@ -369,6 +369,14 @@ def main():
     for sp in (ls, sh, ad, ca, cl):
         sp.add_argument("--home")
     a = p.parse_args()
+    try:
+        with X.workspace_guard(a.home):   # 和学习台存档、重新建档互斥
+            run(a)
+    except X.LockBusy as e:
+        X.fail(str(e))
+
+
+def run(a):
     lr = X.Learner(a.home)
     if not lr.exists:
         X.fail("还没有学习档案")

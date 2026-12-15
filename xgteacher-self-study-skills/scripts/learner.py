@@ -29,7 +29,7 @@ import json
 import os
 import re
 import sys
-from datetime import date
+from datetime import date, datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xglib as X  # noqa: E402
@@ -37,6 +37,8 @@ import update as U  # noqa: E402
 import connect as C  # noqa: E402
 import mistakes as M  # noqa: E402
 
+DIAG_ALGO = 1        # 摸底结果怎么算成知识点进度的算法版本（记在 diagnosisByBook 里）
+DIAG_MIGRATION = 1   # progress.json 里 diagnosisByBook（每册现在采用哪一份摸底）的版本：新建的档直接是这个版本，旧档存档时补算一次
 GRADE_CN = "零一二三四五六七八九十"
 
 
@@ -274,23 +276,65 @@ def refresh_maps(lr, subjects=None):
 
 # ---------------------------------------------------------------- 命令
 
+def _switch_archive(lr, build):
+    """重新建档（--force）：新档先在工作区/.xg-stage/ 里建好、校验过，再把旧的「学习档案」整个挪到
+    工作区/.xg-archives/<旧档案身份>-<时间>/ 备份，最后把新档放到原位。换档过程记在 .xg-switch.json，中途断了下次进锁时按磁盘真实情况收尾
+    （xglib.recover_switch）。旧档里的练习、待做任务、学习台状态都跟着旧档走，不会落到新档里。在工作区锁里调用。返回 (新 Learner, 备份路径)。"""
+    root = X.workspace_root(lr.dir)
+    if os.path.islink(lr.dir) or getattr(os.path, "isjunction", lambda p: False)(lr.dir):
+        X.fail("「学习档案」是一个指向别处的链接：为了不把别处的文件搬走，不自动重新建档。请家长先把它换成普通文件夹")
+    old_id = X.archive_id(lr) or "noid"
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S") + "-" + X.new_archive_id()[:6]
+    stage_rel = os.path.join(X.STAGE_DIR, stamp, "学习档案")
+    backup_rel = os.path.join(X.BACKUP_DIR, f"{old_id}-{stamp}", "学习档案")
+    new = X.Learner(os.path.join(root, stage_rel))
+    build(new)
+    new.save()
+    check = X.Learner(new.dir)
+    if not check.exists or check.profile.get("archiveId") != new.profile["archiveId"] or "items" not in check.progress:
+        X._rmtree(os.path.dirname(new.dir))
+        X.fail("新档案没有建好（校验没通过），原来的档案没动")
+    journal = os.path.join(root, X.SWITCH_FILE)
+    X.save_json(journal, {"oldId": old_id, "newId": new.profile["archiveId"], "stage": stage_rel, "backup": backup_rel,
+                          "at": datetime.now().isoformat(timespec="seconds")})
+    os.makedirs(os.path.dirname(os.path.join(root, backup_rel)), exist_ok=True)
+    os.rename(lr.dir, os.path.join(root, backup_rel))
+    os.rename(new.dir, lr.dir)
+    os.remove(journal)
+    X._rmtree(os.path.join(root, X.STAGE_DIR, stamp))
+    return X.Learner(lr.dir), os.path.join(root, backup_rel)
+
+
 def cmd_init(a, lr):
     if lr.exists and not a.force:
-        X.fail("已经有学习档案了。要重新建档请加 --force（旧进度会被覆盖）")
+        X.fail("已经有学习档案了。要重新建档请加 --force（旧档案会整个备份到 .xg-archives/，新档案从头开始）")
     subj = resolve_subject(a.subject)
     g = X.Graph(subj)
     if not re.fullmatch(r"\d{4}-\d{2}", a.birth or ""):
         X.fail("出生年月格式是 YYYY-MM，例如 2017-09")
     entry = subject_entry(g, a.grade, a.term, a.unit, a.book, a.edition)
-    lr.profile = {"schema": "xg-profile/1", "nickname": a.nickname, "birth": a.birth, "grade": a.grade, "term": a.term,
-                  "subjects": {subj: entry}, "input": a.input, "createdAt": X.today(), "termAt": X.today(),
-                  "archiveId": X.new_archive_id()}
-    lr.progress = {"schema": "xg-progress/1", "defaultBooks": default_books(g, entry["book"]), "current": None, "items": {}}
-    mark_learned_units(lr, g, entry["book"], a.unit)
-    lr.save()
+
+    def build(new):
+        new.profile = {"schema": "xg-profile/1", "nickname": a.nickname, "birth": a.birth, "grade": a.grade, "term": a.term,
+                       "subjects": {subj: entry}, "input": a.input, "createdAt": X.today(), "termAt": X.today(),
+                       "archiveId": X.new_archive_id()}
+        new.progress = {"schema": "xg-progress/1", "defaultBooks": default_books(g, entry["book"]), "current": None, "items": {},
+                        "diagnosisMigrationVersion": DIAG_MIGRATION}
+        mark_learned_units(new, g, entry["book"], a.unit)
+
+    backup = None
+    if lr.exists:
+        lr, backup = _switch_archive(lr, build)
+    else:
+        build(lr)
+        lr.save()
     maps = refresh_maps(lr)
     out = summary(lr)
     out["created"] = True
+    if backup:
+        out["backup"] = backup
+        out["note"] = (f"原来的档案整个备份在 {backup}（练习记录、进度、错题本都在里面）。新档案是全新的："
+                       "之前推给学习台的练习、没存好的作答都留在旧档案里，不会算到新档案上")
     out["maps"] = maps
     out["next"] = "建档完成。下一步：对当前这一册已经学过的单元做摸底（kg.py diagnose）"
     X.emit(out)
@@ -313,9 +357,15 @@ def cmd_add_subject(a, lr):
     if a.from_start:
         entry["diagnosed"] = "notNeeded"
     if subj in lr.profile["subjects"]:
-        # 重新加这一科（比如加了还没摸底、又说从头开始学）：清掉上次「学到第几单元」先记的默认已会
-        for i in [i for i, it in lr.progress["items"].items() if X.subject_of(i) == subj and it.get("provisional")]:
-            del lr.progress["items"][i]
+        # 重新加这一科（比如加了还没摸底、又说从头开始学）：只清掉上次「学到第几单元」先记的预估；
+        # 真学过的、人工设的、摸底推断的都留着（旧数据里真学过的条目还挂着预估标记的，把标记去掉）
+        for i, it in list(lr.progress["items"].items()):
+            if X.subject_of(i) != subj:
+                continue
+            if node_source(it) == "enrollment":
+                del lr.progress["items"][i]
+            elif it.get("provisional"):
+                it.pop("provisional")
     lr.profile["subjects"][subj] = entry
     keep = [b for b in lr.progress.get("defaultBooks", []) if X.subject_of(b) != subj]
     lr.progress["defaultBooks"] = keep + default_books(g, entry["book"])
@@ -339,6 +389,9 @@ def cmd_set(a, lr):
     it.update({"state": a.state, "date": X.today(), "history": hist[-10:]})
     if a.evidence:
         it.setdefault("evidence", []).append(a.evidence)
+    # 明确设的状态是正式的：去掉「建档预估」的标记，记下来源（真学过的 learning，其他人工设的 manual），之后摸底、重加科目都不会改它
+    it.pop("provisional", None)
+    it["source"] = "learning" if a.state in LEARNED or it.get("evidence") else "manual"
     lr.progress["items"][a.node] = it
     if a.state in ("explained", "practiced"):
         lr.progress["current"] = a.node
@@ -365,7 +418,12 @@ def cmd_mark(a, lr):
         g = X.Graph(X.subject_of(n))
         if n not in g.nodes:
             X.fail(f"图谱里没有这个编号：{n}")
-        lr.progress["items"][n] = {"state": a.state, "date": X.today(), "history": [{"state": a.state, "date": X.today(), "note": a.note or "批量标记"}]}
+        it = dict(lr.progress["items"].get(n) or {})   # 保留以前的历史和证据
+        it.pop("provisional", None)
+        hist = list(it.get("history") or []) + [{"state": a.state, "date": X.today(), "note": a.note or "批量标记"}]
+        it.update(state=a.state, date=X.today(), history=hist[-10:],
+                  source="learning" if a.state in LEARNED or it.get("evidence") else "manual")
+        lr.progress["items"][n] = it
         subjects.add(g.subject)
     lr.save()
     X.emit({"ok": True, "count": len(nodes), "state": X.STATE_LABEL[a.state], "maps": refresh_maps(lr, list(subjects))})
@@ -385,16 +443,59 @@ def mark_learned_units(lr, g, book, unit):
     note = f"建档：说这学期已学到第 {unit if unit < 99 else '全部'} 单元（待摸底确认）"
     n = 0
     for i in learned_in_book(g, book, unit):
-        if lr.progress["items"].get(i, {}).get("state") in ("explained", "practiced", "mastered"):
-            continue
-        lr.progress["items"][i] = {"state": "default", "provisional": True, "date": X.today(),
+        if node_source(lr.progress["items"].get(i)) not in (None, "enrollment"):
+            continue   # 真学过的、人工设的、摸底推断的：预估不盖掉它
+        lr.progress["items"][i] = {"state": "default", "provisional": True, "source": "enrollment", "date": X.today(),
                                    "history": [{"state": "default", "date": X.today(), "note": note}]}
         n += 1
     return n
 
 
-def apply_diagnosis(lr, book, unit, failed, asked=0):
-    """摸底结果写进档案，返回结果（不打印）。practice.py 存摸底记录时也直接调它。"""
+LEARNED = ("explained", "practiced", "mastered")
+SOURCES = ("enrollment", "diagnosis", "learning", "manual")
+
+
+def node_source(it):
+    """这个知识点现在的状态是怎么来的：enrollment 建档时预估 / diagnosis 摸底推断 / learning 真实学习 / manual 人工明确设的。
+    新写的条目带 source；以前的条目按状态、证据和历史推断：真学过的（讲解、练习、掌握，或有学习证据）一定算 learning，
+    哪怕旧数据里同时挂着 provisional；预估的带 provisional；摸底写的历史以「摸底」开头；别的说不清来历的按人工设的处理（不让摸底改）。"""
+    if not it:
+        return None
+    if it.get("state") in LEARNED or it.get("evidence"):
+        return "learning"
+    if it.get("source") in SOURCES:
+        return it["source"]
+    if it.get("provisional"):
+        return "enrollment"
+    last = str(((it.get("history") or [{}])[-1] or {}).get("note") or "")
+    if last.startswith("摸底"):
+        return "diagnosis"
+    if last.startswith("建档") or last.startswith("换到"):
+        return "enrollment"
+    return "manual"
+
+
+def merge_node(old, proposed, note):
+    """摸底提议把一个知识点记成 proposed（default 会 / none 没学）：只有预估和以前摸底推断的可以改；
+    真学过的、人工设的不动（真学过的这次答错了，回 review：建议复习，状态和星星都留着）。没有变化就原样返回，不重写日期和历史。
+    返回 (条目, 动作)：changed / unchanged / keep / review。不写盘。"""
+    src = node_source(old)
+    if src in ("learning", "manual"):
+        return old, ("review" if proposed == "none" and old.get("state") in LEARNED else "keep")
+    if old is not None and old.get("state") == proposed and not old.get("provisional"):
+        return old, "unchanged"
+    item = dict(old or {})
+    item.pop("provisional", None)
+    hist = list(item.get("history") or []) + [{"state": proposed, "date": X.today(), "note": note}]
+    item.update(state=proposed, date=X.today(), source="diagnosis", history=hist[-10:])
+    return item, "changed"
+
+
+def apply_diagnosis(lr, book, unit, failed, asked=0, receipt=None):
+    """摸底结果写进档案，返回结果（不打印）。practice.py 存摸底记录时也直接调它（带上 receipt：这一册现在采用的是哪一份摸底，
+    和知识点进度一起写进 progress.json 的 diagnosisByBook，一次写盘）。
+    已学单元整体算「默认已会」；答错的、以及本册里依赖它的算「没学」。每个知识点都经过 merge_node：真学过的、人工设的不改，
+    真学过的这次答错了放进 reviewSuggested（建议复习），也不从它往下推断别的知识点没学。"""
     g = X.Graph(X.subject_of(book))
     if book not in g.book:
         X.fail(f"没有这一册：{book}")
@@ -402,30 +503,44 @@ def apply_diagnosis(lr, book, unit, failed, asked=0):
         if n not in g.nodes:
             X.fail(f"图谱里没有这个编号：{n}")
     m = g.book_map(book)
+    items = lr.progress["items"]
     learned = learned_in_book(g, book, unit)
-    # 依赖答错知识点的（本册内，沿解锁方向）也不能算会
-    weak, stack = set(failed), list(failed)
+    protected = lambda n: node_source(items.get(n)) in ("learning", "manual")  # noqa: E731
+    # 依赖答错知识点的（本册内，沿解锁方向）也不能算会；真学过、人工设的知识点不往下推，也不被推成没学
+    weak, stack = set(failed), [n for n in failed if not protected(n)]
     while stack:
         for t in g.unlocks(stack.pop()):
-            if t in learned and t not in weak:
+            if t in learned and t not in weak and not protected(t):
                 weak.add(t)
                 stack.append(t)
     note = f"摸底：{g.book[book]['name']} 第 1–{min(unit, len(m['chapters']))} 单元"
-    for n in learned:
-        if lr.progress["items"].get(n, {}).get("state") in ("explained", "practiced", "mastered"):
-            continue  # 已经有真实学习记录的不覆盖
-        st = "none" if n in weak else "default"
-        lr.progress["items"][n] = {"state": st, "date": X.today(), "history": [{"state": st, "date": X.today(), "note": note}]}
+    proposals = {n: ("none" if n in weak else "default", note) for n in learned}
     for n in failed:
-        if n not in learned:
-            lr.progress["items"][n] = {"state": "none", "date": X.today(), "history": [{"state": "none", "date": X.today(), "note": note + "（答错）"}]}
+        if n not in proposals:
+            proposals[n] = ("none", note + "（答错）")
+    review, changed = [], 0
+    for n, (st, why) in proposals.items():
+        item, act = merge_node(items.get(n), st, why)
+        if act == "changed":
+            items[n] = item
+            changed += 1
+        elif act == "review":
+            review.append(n)
     info = lr.profile["subjects"].get(g.subject) if lr.profile else None
     if info is not None:
         info["diagnosed"] = X.today()
+    order = lambda x: (g.nodes[x].get("chapter", ""), x)  # noqa: E731
+    need = sorted((n for n in weak if not protected(n)), key=order)
+    review = sorted(review, key=order)
+    known = len([n for n in learned if n not in weak])
+    if receipt is not None:
+        lr.progress.setdefault("diagnosisByBook", {})[book] = dict(
+            receipt, scope={"kind": "units", "fromUnit": 1, "uptoUnit": unit}, algorithmVersion=DIAG_ALGO,
+            result={"markedKnown": known, "needLearn": need, "reviewSuggested": review})
     lr.save()
-    need = sorted(weak, key=lambda x: (g.nodes[x].get("chapter", ""), x))
-    return {"ok": True, "book": book, "uptoUnit": unit, "markedKnown": len([n for n in learned if n not in weak]),
+    return {"ok": True, "book": book, "uptoUnit": unit, "markedKnown": known, "changed": changed,
             "needLearn": [g.brief(n, lr) for n in need],
+            "reviewSuggested": [g.brief(n, lr) for n in review],
             "failRate": round(len(failed) / max(1, asked), 2) if asked else None,
             "next": X.frontier(g, lr, lr.current_book(g.subject) or book, 3),
             "maps": refresh_maps(lr, [g.subject])}
@@ -542,7 +657,7 @@ def cmd_new_term(a, lr):
         passed = [b["id"] for b in g.books if g.order(old) <= b["order"] < g.order(new)]   # 跳过的学期也算学校学过
         for i in (i for b in passed for i in X.book_stages(g, b)):
             if i not in lr.progress["items"]:
-                lr.progress["items"][i] = {"state": "default", "provisional": True, "date": X.today(),
+                lr.progress["items"][i] = {"state": "default", "provisional": True, "source": "enrollment", "date": X.today(),
                                            "history": [{"state": "default", "date": X.today(), "note": note}]}
                 n += 1
         info.update(book=new, unit=0)
@@ -624,6 +739,15 @@ def main():
     s["new-term"].add_argument("--term", choices=["上", "下"])
     s["new-term"].add_argument("--skip", action="store_true", help="家长说先不换：不再提醒这一学期")
     a = p.parse_args()
+    # 改档案的命令都在工作区锁里做（和学习台存档、重新建档互斥）；锁里再读档案，读到的就是这一刻磁盘上的那一份
+    try:
+        with X.workspace_guard(a.home):
+            run(a)
+    except X.LockBusy as e:
+        X.fail(str(e))
+
+
+def run(a):
     lr = X.Learner(a.home)
     if a.cmd == "status":
         X.emit(summary(lr))

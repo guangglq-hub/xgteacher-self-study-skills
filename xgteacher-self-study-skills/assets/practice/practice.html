@@ -436,11 +436,17 @@ function XGPractice(D, PANEL) {
   var trace = { schema: "xg-trace/2", session: D.session, node: D.node, step: D.step,
                 startedAt: null, finishedAt: null, items: [], summary: null };
   if (D.attemptOf) { trace.attemptOf = D.attemptOf; trace.attempt = +(D.session.split("-").pop()) || 2; }   // 学习台再开同一套：服务给了新编号
+  // 作答记录一直带着出题时的学习档案身份：存档时服务先核对，换了档案（重新建档、换了孩子）就不会存进别人的档案
+  if (D.archiveId) trace.archiveId = D.archiveId;
+  // 这个浏览器里的作答缓存也按档案分开存
+  var traceKey = function (s) { return "xg-trace-" + (D.archiveId ? D.archiveId + ":" : "") + s; };
   // 网页文件版：这套在这个浏览器里已经做完过一遍，再做就是重做——换新编号 <原编号>-2、-3…，
   // 两遍各有自己的记录文件，导入时不会被当成第一遍的「重复」或冲突，成绩也不会混在一起
   function newAttempt() {
     if (PANEL || D.attemptOf) return;
-    var done = function (s) { try { var t = JSON.parse(STORE.get("xg-trace-" + s) || "null"); return !!(t && t.finishedAt); } catch (e) { return false; } };
+    var finishedIn = function (k) { try { var t = JSON.parse(STORE.get(k) || "null"); return !!(t && t.finishedAt && (!t.archiveId || t.archiveId === D.archiveId)); } catch (e) { return false; } };
+    var pre = "xg-trace-" + (D.archiveId ? D.archiveId + ":" : "");
+    var done = function (s) { return finishedIn(pre + s) || finishedIn("xg-trace-" + s); };   // 以前不分档案存的也认（只认没标档案、或者就是这个档案的）
     if (!done(D.session)) return;
     var base = D.session, n = 2;
     while (done(base + "-" + n)) n++;
@@ -1222,7 +1228,7 @@ function XGPractice(D, PANEL) {
     if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(function () { return true; }, fallback);
     return Promise.resolve(fallback());
   }
-  function saveLocal() { STORE.set("xg-trace-" + D.session, JSON.stringify(trace)); }
+  function saveLocal() { STORE.set(traceKey(D.session), JSON.stringify(trace)); }
   function download() {
     try {
       var blob = new Blob([JSON.stringify(trace, null, 1)], { type: "application/json" }), a = document.createElement("a");

@@ -20,7 +20,7 @@ import re
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xglib as X  # noqa: E402
@@ -351,6 +351,10 @@ def cmd_build(a, lr):
         it["tries"] = tries_of(it)
         items.append(it)
     short = re.sub(r"^[a-z]+_", "", node)
+    # 归属在出题时定：记下出题的学习档案身份（题目 JSON 里自己写的不算）。页面、作答记录都带着它，存档时先核对
+    spec = {k: v for k, v in spec.items() if k != "archiveId"}
+    if lr.exists:
+        spec["archiveId"] = X.archive_id(lr)
     data = page_data(dict(spec, session=session, title=title, items=items))
     tpl = X.read_text(os.path.join(X.ASSETS_DIR, "practice", "practice.html"))
     boot = "window.XG_PRACTICE = " + json.dumps(data, ensure_ascii=False).replace("</", "<\\/") + ";"
@@ -400,7 +404,8 @@ def page_data(spec):
     read = spec.get("read") if isinstance(spec.get("read"), bool) else stage == "low"
     return {"session": spec["session"], "node": spec.get("node"), "step": spec["step"], "title": spec["title"],
             "stage": stage, "items": items, "read": read, "groups": spec.get("groups") or len({it.get("no", k) for k, it in enumerate(items)}),
-            "fileName": f"xg-{short}-{spec['step']}-{spec['session']}.json"}
+            "fileName": f"xg-{short}-{spec['step']}-{spec['session']}.json",
+            **({"archiveId": spec["archiveId"]} if spec.get("archiveId") else {})}
 
 
 TRACE_SCHEMAS = {"xg-trace/1", "xg-trace/2"}
@@ -1087,7 +1092,7 @@ def reserve_attempt(lr, session, taken=()):
                 n += 1
             got = f"{base}-{n}"
         d = X.load_json(_opened_path(lr, base)) or {}
-        d["opened"] = (d.get("opened") or [])[-99:] + [{"session": got, "at": time.time()}]
+        d["opened"] = (d.get("opened") or [])[-99:] + [{"session": got, "at": time.time(), "archiveId": X.archive_id(lr)}]
         X.save_json(_opened_path(lr, base), d)
     return got
 
@@ -1120,11 +1125,50 @@ def save_trace(lr, trace, lock_wait=20.0):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", session):
         X.fail("学习记录里的练习编号不对")
     base = base_session(session)
-    spec = find_spec(lr, session)
     fp = _fingerprint(trace)   # 认「同一份」用交来时的样子；存下来的那份补全了统计
     trace = fill_summary(trace)
-    with save_lock(lr, base, lock_wait):
-        return _save_locked(lr, trace, session, base, spec, fp, lock_wait)
+    try:
+        with X.workspace_guard(lr.dir, wait=lock_wait):
+            lr.fresh()   # 进锁以后按磁盘重读：档案可能刚被整个换掉
+            spec = find_spec(lr, session)
+            verify_origin(lr, trace, spec, session, fp)   # 写任何文件之前
+            with save_lock(lr, base, lock_wait):
+                return _save_locked(lr, trace, session, base, spec, fp, lock_wait)
+    except X.LockBusy as e:
+        raise SaveBusy(str(e)) from None
+
+
+def _known_copy(lr, session, fp):
+    """这个档案里已经存过这一份（按内容指纹）：原题文件丢了的旧练习，还可以重读、补讲评。"""
+    for s in dict.fromkeys(attempt_sessions(lr, base_session(session)) + [session]):
+        st = save_state(lr, s)
+        if st and fp in _fps(st):
+            return True
+        p = _saved_json(lr, s)
+        try:
+            if p and _fingerprint(clean_text(X.read_json(p))) == fp:
+                return True
+        except (json.JSONDecodeError, OSError):
+            pass
+    return False
+
+
+def verify_origin(lr, trace, spec, session, fp):
+    """存档前先确认这份作答是这个学习档案的。路径、练习编号、找到同名的题都单独证明不了归属：
+    作答记录带着出题时的档案身份（archiveId）就和现在的档案比；原题也带着就也比；
+    都没带（1.7.0 及更早的页面），要有这个档案里出过的原题，或者这里已经存过的同一份。对不上就不存，什么文件都不写。"""
+    if not lr.exists:
+        X.fail("还没有学习档案：这份学习记录没有地方存")
+    cur = X.archive_id(lr)
+    rid, sid = trace.get("archiveId"), (spec or {}).get("archiveId")
+    if rid and rid != cur:
+        X.fail(f"这份学习记录（练习编号 {session}）是另一个学习档案出的练习，不是现在这个档案的：没有存。"
+               "可能是重新建过档、换了孩子，或者粘贴了别人的记录")
+    if sid and sid != cur:
+        X.fail(f"练习 {session} 的原题属于另一个学习档案：没有存")
+    if spec is None and not _known_copy(lr, session, fp):
+        X.fail(f"这个学习档案里没有出过这套练习（练习编号 {session}），也没有存过这份记录：没有存。"
+               "可能是别的孩子、别的档案的学习记录；是这个孩子的就请小高老师重新出题")
 
 
 def _save_locked(lr, trace, session, base, spec, fp, lock_wait):
@@ -1144,8 +1188,8 @@ def _save_locked(lr, trace, session, base, spec, fp, lock_wait):
         if old is not None and cand is None and _fingerprint(clean_text(old)) == fp:
             # 以前的版本存的同一份：当时已经全部处理过
             target, st = session, {"session": session, "fingerprint": fp, "steps": list(SAVE_STEPS), "done": True, "out": {}, "legacy": True}
-            if old.get("step") == "diagnose" and lr.exists and not all(_book_diagnosed(lr, b) for b in _diag_books(old) if b):
-                # 1.7.0 用下载文件导入的摸底：只存了记录，没写进度。补做摸底这一步
+            if old.get("step") == "diagnose" and lr.exists:
+                # 以前的版本存的摸底（1.7.0 用下载文件导入的只存了记录、没写进度）：只重做「摸底」这一步，按凭据校正，不重复收错题、加证据
                 st.update(steps=[x for x in SAVE_STEPS if x != "diagnosis"], done=False)
         elif old is None:
             target = session
@@ -1215,8 +1259,19 @@ def _save_locked(lr, trace, session, base, spec, fp, lock_wait):
                 mark("mistakes")
             if "diagnosis" in shared:
                 if step == "diagnose" and lr.exists:
-                    st["out"]["diagnosisApplied"] = apply_diagnosis_from(lr, ev, trace.get("startedAt"), target)
+                    rows, others = reconcile_diagnosis_locked(lr, incoming=trace)
+                    st["out"]["diagnosisApplied"] = rows
+                    if others:
+                        st["out"]["diagnosisReconciled"] = others
                 mark("diagnosis")
+    if lr.exists and lr.progress.get("diagnosisMigrationVersion") != _diag_migration():
+        # 以前的版本建的档：存任何一份记录时把各册的摸底按凭据校正一次（1.7.0 导入了没算进度的摸底在这里补上）
+        with shared_lock(lr, lock_wait):
+            if lr.progress.get("diagnosisMigrationVersion") != _diag_migration():
+                _, others = reconcile_diagnosis_locked(lr)
+                if others:
+                    st["out"]["diagnosisReconciled"] = others
+                    X.save_json(_save_path(lr, target), st)
     if refresh:
         M.refresh(lr)   # 重建网页版地图里的错题本：慢，放在档案锁外面
     if not st.get("done"):
@@ -1310,21 +1365,27 @@ def note_desk_result(lr, session, node, passed, also=(), since=None):
     X.save_json(path, st)
 
 
-def _book_diagnosed(lr, book):
-    """这一册的进度里真的写过摸底结果没有（apply_diagnosis 写的历史备注以「摸底」开头）。"""
-    return any(X.book_of(n) == book and any(str(h.get("note") or "").startswith("摸底") for h in it.get("history") or [])
-               for n, it in ((lr.progress or {}).get("items") or {}).items())
+def _diag_migration():
+    import learner as L  # noqa: E402
+    return L.DIAG_MIGRATION
 
 
-def _diag_books(trace):
-    return {X.book_of(it.get("node")) for it in trace.get("items") or [] if isinstance(it, dict) and it.get("node")}
+def _utc(iso):
+    """作答开始时间按 UTC 比（不同时区写法的字符串不能直接比）。没写时区的当 UTC。认不出回 None。"""
+    try:
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
 
 
-def _diag_baseline(lr, book, skip):
-    """这一册还没有「现在生效的摸底」记录（从 1.7.0 升级上来）：看档案里已经存好的摸底，取做得最晚的那次。
-    这一册的进度里写过摸底结果（1.7.0 存摸底时就写了进度），它就是基准，比它早做的晚到记录不改进度；
-    没写过（1.7.0 用下载文件导入的摸底只存了记录，没写进度），回 unapplied：先补上这最晚的一次。"""
-    best = {}
+def _diag_candidates(lr, incoming=None):
+    """这个档案里能当摸底依据的记录：records/ 里的摸底（含 1.7.0 没有存档步骤记录的、已经存完的）和正在存的这一份。
+    要有这个档案里的原题、逐题对得上原题、带档案身份的要是这个档案的；别的进程正在存、还没存完的不算。
+    按开始作答的时间排先后；没写开始时间的（更早的页面、AI 手写的记录）用做完的时间，再没有就用送到的时间（文件的修改时间）。
+    返回 (候选, 说不清的编号)。"""
+    cur = X.archive_id(lr)
+    raw, arrived = {}, {}
     for path in glob.glob(os.path.join(lr.records_dir, "*-diagnose-*.json")):
         try:
             t = X.read_json(path)
@@ -1332,57 +1393,90 @@ def _diag_baseline(lr, book, skip):
             continue
         s = str(t.get("session") or "")
         st = save_state(lr, s)
-        if t.get("step") != "diagnose" or s == skip or not t.get("startedAt") or (st and not st.get("done")):
+        if t.get("step") == "diagnose" and s and not (st and not st.get("done")):
+            raw[s] = t
+            arrived[s] = datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
+    if incoming is not None:
+        raw[str(incoming.get("session"))] = incoming
+        arrived.setdefault(str(incoming.get("session")), datetime.now(timezone.utc))
+    out, doubtful = [], []
+    for s, t in raw.items():
+        t = fill_summary(clean_text(t))
+        spec = find_spec(lr, s)
+        when = _utc(t.get("startedAt")) or _utc(t.get("finishedAt")) or arrived.get(s)
+        if (t.get("archiveId") and t["archiveId"] != cur) or spec is None or (spec.get("archiveId") and spec["archiveId"] != cur) \
+                or check_trace(t, spec):
+            doubtful.append(s)
             continue
-        if book in _diag_books(t):
-            if t["startedAt"] > best.get("startedAt", ""):
-                best = {"startedAt": t["startedAt"], "session": s, "trace": t}
-    if best and not _book_diagnosed(lr, book):
-        best["unapplied"] = True
-    return best
+        out.append({"trace": t, "spec": spec, "session": s, "at": when, "fp": _fingerprint(t),
+                    "books": sorted({X.book_of(it.get("node")) for it in t.get("items") or [] if isinstance(it, dict) and it.get("node")})})
+    return out, doubtful
 
 
-def apply_diagnosis_from(lr, ev, started=None, session=None):
-    """摸底记录一存好就写进档案（不再等 AI 另外跑 apply-diagnosis，免得漏掉、又从第一单元学起）。
-    按册分开写：当前这一册按建档时说的「学到第几单元」，往前探的上一册按整册。
-    按作答时间生效，不按到达顺序：每册记下现在生效的是哪一次摸底（.xg-saves/摸底生效.json）；
-    比它早做的摸底晚到（断网后补交），只留作历史，不改进度。在档案锁里调用。"""
+def _apply_from(lr, c, book, cur):
+    """按候选记录 c 把这一册的摸底结果合并进进度，同时记下这一册现在采用的就是它（diagnosisByBook，同一次写盘）。"""
     import learner as L  # noqa: E402  learner 会 import 别的脚本，用到时再导入
-    nodes = list(ev.get("knownNodes") or []) + list(ev.get("failedNodes") or [])
+    ev = evaluate(c["trace"], c["spec"])
     failed = set(ev.get("failedNodes") or [])
-    by_book = {}
-    for n in nodes:
-        by_book.setdefault(X.book_of(n), []).append(n)
-    done = []
-    live_path = os.path.join(lr.dir, SAVE_DIR, "摸底生效.json")
-    live = X.load_json(live_path) or {}
-    for book, ns in by_book.items():
-        cur = live.get(book) or _diag_baseline(lr, book, session)
-        use_ns, use_failed, use_started, use_session = ns, failed, started, session
-        if started and cur.get("startedAt") and started < cur["startedAt"]:
-            if not cur.get("unapplied"):
-                done.append({"book": book, "skipped": f"这一次摸底比现在生效的那次（练习编号 {cur.get('session')}）做得早，"
-                                                      "是晚到的旧记录：只留作历史，没有改进度"})
-                continue
-            # 1.7.0 导入的那次（做得更晚）没写进度：补上它，这一次只留作历史
-            old_ev = evaluate(cur["trace"], find_spec(lr, cur["session"]))
-            use_failed = set(old_ev.get("failedNodes") or [])
-            use_ns = [n for n in list(old_ev.get("knownNodes") or []) + list(use_failed) if X.book_of(n) == book]
-            use_started, use_session = cur["startedAt"], cur["session"]
-        subj = X.subject_of(book)
-        info = (lr.profile.get("subjects") or {}).get(subj) or {}
-        unit = info.get("unit") if info.get("book") == book and info.get("unit") else 99
-        r = L.apply_diagnosis(lr, book, unit, [n for n in use_ns if n in use_failed], len(use_ns))
-        row = {"book": book, "uptoUnit": unit, "markedKnown": r["markedKnown"], "failRate": r["failRate"],
-               "needLearn": [d["id"] for d in r["needLearn"]], "next": r["next"]}
-        if use_session != session:
-            row["appliedFrom"] = use_session
-            row["note"] = (f"这一次摸底比练习编号 {use_session} 那次做得早，只留作历史；那次是以前的版本用下载文件导入的，"
-                           "当时没写进进度，现在按它补上了")
-        done.append(row)
-        live[book] = {"startedAt": use_started or cur.get("startedAt"), "session": use_session, "at": time.time()}
-    X.save_json(live_path, live)
-    return done
+    ns = [n for n in list(ev.get("knownNodes") or []) + list(failed) if X.book_of(n) == book]
+    info = (lr.profile.get("subjects") or {}).get(X.subject_of(book)) or {}
+    unit = info.get("unit") if info.get("book") == book and info.get("unit") else 99
+    receipt = {"archiveId": cur, "session": c["session"], "startedAt": c["trace"].get("startedAt") or c["at"].isoformat(), "fingerprint": c["fp"]}
+    r = L.apply_diagnosis(lr, book, unit, [n for n in ns if n in failed], len(ns), receipt=receipt)
+    return {"book": book, "uptoUnit": unit, "changed": r["changed"], "markedKnown": r["markedKnown"], "failRate": r["failRate"],
+            "needLearn": [d["id"] for d in r["needLearn"]], "reviewSuggested": [d["id"] for d in r["reviewSuggested"]],
+            "next": r["next"]}
+
+
+def reconcile_diagnosis_locked(lr, incoming=None):
+    """每一册只采用作答时间最晚的那份有效摸底（不按到达顺序）。常规存摸底和升级校正共用这一个入口，在档案锁里调用。
+    1. 找出这个档案里每册最晚的有效摸底（_diag_candidates）；
+    2. 和这一册现在采用的那份比（progress.json 的 diagnosisByBook：编号 + 内容指纹）；
+    3. 不一样才合并：只改建档预估和以前摸底推断的知识点（learner.merge_node），真学过的、人工设的不动；
+    4. 知识点进度和「这一册现在采用哪一份」一起写进 progress.json，一次写盘。中途断了，再来时按凭据判断，不会重复改。
+    还没校正过的旧档（diagnosisMigrationVersion 不对）一次把所有册都对一遍，之后只对正在存的这一份涉及的册。
+    返回 (这一份每册的结果, 顺带校正了的别的册)。"""
+    import learner as L  # noqa: E402
+    cur = X.archive_id(lr)
+    migrate = lr.progress.get("diagnosisMigrationVersion") != L.DIAG_MIGRATION
+    if migrate:
+        # 第一次校正前把原来的进度另存一份，校错了也能找回
+        X.save_json(os.path.join(lr.dir, SAVE_DIR, f"progress-校正前-{datetime.now().strftime('%Y%m%d%H%M%S')}.json"), lr.progress)
+    cands, doubtful = _diag_candidates(lr, incoming)
+    mine = next((c for c in cands if incoming is not None and c["session"] == str(incoming.get("session"))), None)
+    books = sorted({b for c in cands for b in c["books"]}) if migrate else (mine["books"] if mine else [])
+    live = lr.progress.get("diagnosisByBook") or {}
+    rows, others = [], []
+    for book in books:
+        cs = [c for c in cands if book in c["books"]]
+        if not cs:
+            continue
+        newest = max(cs, key=lambda c: (c["at"], c["session"]))
+        now = live.get(book) or {}
+        in_use = now.get("session") == newest["session"] and now.get("fingerprint") == newest["fp"]
+        if not in_use and now.get("startedAt") and _utc(now["startedAt"]) and _utc(now["startedAt"]) > newest["at"]:
+            in_use, newest = True, next((c for c in cs if c["session"] == now.get("session")), newest)   # 现在采用的更晚（记录文件不在了）：不动
+        row = None if in_use else _apply_from(lr, newest, book, cur)
+        if mine is None or book not in mine["books"]:
+            if row:
+                others.append(row)
+            continue
+        if newest is mine:
+            rows.append(row or {"book": book, "unchanged": "这一册现在采用的就是这份摸底，进度没有变"})
+        elif row and row.get("changed"):
+            rows.append(dict(row, appliedFrom=newest["session"],
+                             note=f"这一次摸底比练习编号 {newest['session']} 那次做得早，只留作历史；那次之前没算进进度，现在按它补上了"))
+        else:
+            rows.append({"book": book, "skipped": f"这一次摸底比现在采用的那次（练习编号 {newest['session']}）做得早，"
+                                                  "是晚到的旧记录：只留作历史，没有改进度"})
+    if mine is None and incoming is not None:
+        rows.append({"skipped": "这份摸底对不上原题或者说不清是不是这个档案的：只存了记录，没有改进度"})
+    if migrate:
+        lr.progress["diagnosisMigrationVersion"] = L.DIAG_MIGRATION
+        if doubtful:
+            lr.progress["diagnosisDoubtful"] = sorted(set(doubtful))   # 说不清的旧记录单列，不拿来算进度
+        lr.save()
+    return rows, others
 
 
 def cmd_review(a, lr):
@@ -1464,8 +1558,17 @@ def main():
     for sp in (b, c, k, r, v):
         sp.add_argument("--home")
     a = p.parse_args()
-    lr = X.Learner(a.home)
-    {"build": cmd_build, "collect": cmd_collect, "code": cmd_code, "result": cmd_result, "review": cmd_review}[a.cmd](a, lr)
+    run = {"build": cmd_build, "collect": cmd_collect, "code": cmd_code, "result": cmd_result, "review": cmd_review}[a.cmd]
+    if a.cmd in ("build", "code"):
+        # 出题、记结果码改档案：在工作区锁里做。存学习记录（result、collect）在 save_trace 里拿锁；
+        # review 会等学习台存档，不能拿着锁等
+        try:
+            with X.workspace_guard(a.home):
+                run(a, X.Learner(a.home))
+        except X.LockBusy as e:
+            X.fail(str(e))
+        return
+    run(a, X.Learner(a.home))
 
 
 if __name__ == "__main__":

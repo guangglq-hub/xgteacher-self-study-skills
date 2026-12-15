@@ -81,9 +81,12 @@ class Server(Base):
                                for k, n in enumerate(NODES * 2)]})
         with contextlib.redirect_stdout(io.StringIO()):
             P.save_trace(lr, diag_trace(f"{base}-2", [True] * 4, "2026-12-15T12:20:00.000Z"))
-        # 当成 1.7.0 存的：那时没有存档步骤记录，也没有「现在生效的摸底」
-        for f in (f"{base}-2.json", "摸底生效.json"):
-            os.remove(os.path.join(lr.dir, ".xg-saves", f))
+        # 当成 1.7.0 存的：那时没有存档步骤记录，progress.json 里也没有「每册现在采用哪一份摸底」
+        os.remove(os.path.join(lr.dir, ".xg-saves", f"{base}-2.json"))
+        lr = X.Learner(self.home)
+        for k in ("diagnosisByBook", "diagnosisMigrationVersion"):
+            lr.progress.pop(k, None)
+        lr.save()
         before = json.dumps(X.Learner(self.home).progress["items"], sort_keys=True)
         older = self.call("xg_save_practice", workspace=self.home, record=diag_trace(base, [True, True, False, False], "2026-12-15T12:00:00.000Z"))
         self.assertTrue(older["saved"])

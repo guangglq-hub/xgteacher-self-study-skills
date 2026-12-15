@@ -10,6 +10,7 @@
 {
   "schema": "xg-trace/2",
   "session": "p202611291432a1b2",
+  "archiveId": "3f9c0a1b2c3d4e5f",
   "node": "math_3a_rjb_cpt26",
   "step": "practice",
   "startedAt": "2026-11-29T06:32:05.000Z",
