@@ -60,6 +60,14 @@ const WAIT_MAX = 3 * 60 * 1000, AFTER_PASS = 60 * 1000;
 const waitObj = () => props.boot.desk && props.boot.desk.state.waiting;
 const waitingId = computed(() => { const w = waitObj(); return w && core.value.findStage(w.id) ? w.id : null; });
 const waitPhase = ref("grading");   // grading 批改中 / failed 这次没过 / checked 已批改
+// 学习记录没存进档案：复制出来，孩子回到对话里粘贴发送（practice.py result 能解）
+const copiedNote = ref("");
+function copyUnsaved() {
+  props.boot.desk.copyUnsaved().then((ok) => {
+    copiedNote.value = ok ? "已复制，回到对话里粘贴发送" : "复制没成功，请家长帮忙";
+    setTimeout(() => { copiedNote.value = ""; }, 4000);
+  });
+}
 function stopWaiting() { if (props.boot.desk) props.boot.desk.state.waiting = null; waitPhase.value = "grading"; }
 watch(() => { const w = waitObj(); return w ? w.at + ":" + w.passed : ""; }, () => {
   const w = waitObj();
@@ -218,6 +226,10 @@ function onKey(e) {
       <div v-if="boot.desk && !sheetOpen" class="desk-actions">
         <button v-if="demo" class="desk-chip" type="button" @click="demo.open = true">再看演示 · {{ demo.title }}</button>
         <button v-if="boot.desk.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">{{ boot.desk.state.chip }}</button>
+        <template v-if="boot.desk.state.unsaved">
+          <button class="desk-chip" type="button" :title="boot.desk.state.unsaved" @click="boot.desk.saveNow()">{{ boot.desk.state.unsaved }} · 再存一次</button>
+          <button class="desk-chip" type="button" @click="copyUnsaved">{{ copiedNote || "复制学习记录" }}</button>
+        </template>
       </div>
       <div v-if="toast" class="map-toast">{{ toast }}</div>
       <MistakeBook v-if="mistakesOpen" :core="core" :act="boot.mistake" :save-photo="boot.savePhoto" @close="mistakesOpen = false" />
@@ -230,6 +242,7 @@ function onKey(e) {
   <NarrowGuard v-if="!sheetOpen" :in-panel="!!boot.inPanel">
     <button v-if="demo" class="desk-chip" type="button" @click="demo.open = true">再看演示</button>
     <button v-if="boot.desk?.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">接着做练习</button>
+    <button v-if="boot.desk?.state.unsaved" class="desk-chip" type="button" @click="boot.desk.saveNow()">记录没存好 · 再存一次</button>
   </NarrowGuard>
 
   <DeskSheet v-if="boot.desk" :open="boot.desk.state.open" :inert="demo?.open"

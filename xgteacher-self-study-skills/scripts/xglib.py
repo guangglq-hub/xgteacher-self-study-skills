@@ -2,11 +2,14 @@
 
 只用 Python 标准库。图谱在技能包的 data/kgraph/ 下；孩子的学习档案在当前工作空间的「学习档案/」下。
 """
+import contextlib
 import json
 import glob
 import os
 import re
 import sys
+import tempfile
+import time
 from collections import defaultdict
 from datetime import date, datetime
 
@@ -434,6 +437,12 @@ class Learner:
     def done(self, i):
         return self.state(i) in DONE
 
+    def reload(self):
+        """重新从磁盘读档案和进度：长时间运行的服务、别的进程可能刚改过（改共享文件前在 archive_lock 里调）。"""
+        self.profile = load_json(self.profile_path)
+        self.progress = load_json(self.progress_path) or self.progress
+        return self
+
     def save(self):
         os.makedirs(self.records_dir, exist_ok=True)
         save_json(self.progress_path, self.progress)
@@ -460,11 +469,57 @@ def load_json(p):
 
 
 def save_json(p, obj):
+    """先写到同一文件夹里独有的临时文件再换上去：几个进程同时写同一个文件也不会互相删掉对方的临时文件。"""
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, p)
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(p) + ".", suffix=".tmp", dir=os.path.dirname(p))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, p)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+class LockBusy(Exception):
+    """锁被别的进程拿着、等到时间还没放。"""
+
+
+@contextlib.contextmanager
+def file_lock(path, wait=20.0, stale=120.0, busy="正在忙，请稍后再试"):
+    """用锁文件让几个进程（学习台的服务、AI 跑的脚本）排队，Windows 也能用。上一个持有者崩了没放的锁 stale 秒后作废。"""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    end = time.time() + wait
+    while True:
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(fd)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - os.path.getmtime(path) > stale:
+                    os.remove(path)
+                    continue
+            except OSError:
+                continue
+            if time.time() >= end:
+                raise LockBusy(busy)
+            time.sleep(0.05)
+    try:
+        yield
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
+def archive_lock(lr, wait=20.0):
+    """同一个学习档案的共享文件（progress.json、错题本、.xg-desk.json）一次只让一个进程改：进锁以后重新读，改完再放。"""
+    return file_lock(os.path.join(lr.dir, ".xg-saves", "档案.lock"), wait, busy="学习档案正在被另一处更新，请稍后再试")
 
 
 def book_for_grade(graph, grade, term):

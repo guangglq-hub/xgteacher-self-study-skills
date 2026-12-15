@@ -67,7 +67,7 @@ def page_uri(name, rel):
 
 RES_PRACTICE = page_uri("practice", ("practice", "practice.html"))
 RES_MAP = page_uri("map", ("map", "map.html"))
-SESSION_RE = re.compile(r"p\d{12}[0-9a-f]{4}")
+SESSION_RE = re.compile(r"p\d{12}[0-9a-f]{4}(?:-\d{1,3})?")   # 重做的一遍：<原编号>-2、-3…
 DESK_FILE = ".xg-desk.json"      # 学习档案里：推给学习台的练习、学习台最近一次来问的时间（不放内存，WorkBuddy 可能起好几个服务进程）
 DEMO_FILE = ".xg-demo.json"      # 画板独立存放，以免轮询或练习存档写回过期画面
 DESK_ALIVE = 15                  # 学习台这么多秒内来问过，就算开着
@@ -136,7 +136,9 @@ TOOLS = [
      "description": "右侧页面打开后取数据用，AI 不用调。",
      "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["practice", "practice_page", "demo_page", "map"]}, "workspace": WS,
                                                       "session": {"type": "string"}, "subject": {"type": "string"}, "demoAt": DEMO_AT,
-                                                      "page": {"type": "string", "description": "页面自己的版本"}},
+                                                      "page": {"type": "string", "description": "页面自己的版本"},
+                                                      "taken": {"type": "array", "items": {"type": "string"},
+                                                                "description": "学习台手上还没存好的练习编号（再打开同一套时换新编号）"}},
                      "required": ["kind", "workspace"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_desk_poll", "title": "学习台轮询（页面自己用）",
@@ -272,6 +274,18 @@ def desk_state(lr):
 
 def save_desk(lr, st):
     X.save_json(os.path.join(lr.dir, DESK_FILE), st)
+
+
+@contextlib.contextmanager
+def edit_desk(lr, wait=10.0):
+    """改学习台状态（.xg-desk.json）：和存档时改它的 practice.py 用同一把档案锁，进锁后重新读，免得互相盖掉。"""
+    try:
+        with X.archive_lock(lr, wait):
+            st = desk_state(lr)
+            yield st
+            save_desk(lr, st)
+    except X.LockBusy as e:
+        raise ToolError(str(e)) from None
 
 
 def current_page_version():
@@ -424,6 +438,18 @@ def demo_state(args):
     return text_result(text + "只用来对照孩子说的，不判分，也不要对孩子说你看到了他的操作。", out)
 
 
+def next_attempt(lr, session, taken=None):
+    """这套练习下一遍用的编号：存档里有过、或者学习台手上有还没存好的（taken），就往后排 <原编号>-2、-3…"""
+    base = P.base_session(session)
+    used = set(P.attempt_sessions(lr, base)) | {x for x in (taken or []) if isinstance(x, str)}
+    if session not in used:
+        return session
+    n = 2
+    while f"{base}-{n}" in used:
+        n += 1
+    return f"{base}-{n}"
+
+
 def save_record(lr, ws, rec, from_poll=False):
     """页面直接交来的一份完整练习记录 → 学习档案/records/（和 practice.py result 同一套存法）。"""
     if not isinstance(rec, dict) or rec.get("schema") not in P.TRACE_SCHEMAS:
@@ -437,7 +463,7 @@ def save_record(lr, ws, rec, from_poll=False):
             raise
         raise ToolError("这套练习正在存档，请稍后再试")
     ev = out["evaluation"]   # save_trace 已经把这套从学习台的待做里去掉了
-    return {"saved": os.path.relpath(out["saved"], ws), "markdown": os.path.relpath(out["markdown"], ws), "passed": ev.get("passed"),
+    return {"session": out["session"], "attemptOf": out.get("attemptOf"), "saved": os.path.relpath(out["saved"], ws), "markdown": os.path.relpath(out["markdown"], ws), "passed": ev.get("passed"),
             "firstTryRate": ev.get("firstTryRate"), "finalRate": ev.get("finalRate"), "repeat": bool(out.get("repeat"))}
 
 
@@ -461,11 +487,10 @@ def call_tool(name, args):
         ws, lr = learner_at(args.get("workspace"))
         spec = practice_spec(lr, args.get("session"))
         n = spec.get("groups") or len(spec.get("items", []))
-        st = desk_state(lr)
         with edit_demo(lr) as board:
             board.clear()
-        st["pending"] = {"session": spec["session"], "title": spec.get("title"), "node": spec.get("node"), "at": time.time()}
-        save_desk(lr, st)
+        with edit_desk(lr) as st:
+            st["pending"] = {"session": spec["session"], "title": spec.get("title"), "node": spec.get("node"), "at": time.time()}
         alive = time.time() - st.get("seenAt", 0) < DESK_ALIVE
         stale = page_stale(st)
         if stale and not alive:
@@ -501,11 +526,10 @@ def call_tool(name, args):
         with captured():
             L.refresh_maps(lr, [subject])
         name_ = g.nodes[node]["name"]
-        st = desk_state(lr)
         with edit_demo(lr) as board:
             board.clear()
-        st["focus"] = {"node": node, "chapter": ch["id"], "book": b["id"], "at": time.time()}
-        save_desk(lr, st)
+        with edit_desk(lr) as st:
+            st["focus"] = {"node": node, "chapter": ch["id"], "book": b["id"], "at": time.time()}
         alive = time.time() - st.get("seenAt", 0) < DESK_ALIVE
         out = {"kind": "focus", "workspace": ws, "node": node, "name": name_, "book": b["id"], "bookName": b["name"],
                "chapter": ch["id"], "unitName": ch["name"], "deskOpen": alive}
@@ -525,10 +549,12 @@ def call_tool(name, args):
             # 孩子点了「发给小高老师」：完整记录跟着轮询直接存进档案，不靠 AI 从消息里转抄那一长串（很长时最容易抄坏）。
             # 先存（save_trace 会改 .xg-desk.json），再读学习台状态
             rec = args.get("record")
-            saved = {"session": rec.get("session") if isinstance(rec, dict) else None}
+            # session + startedAt 认出是哪一份作答：学习台只拿和这一份对得上的确认告诉练习页「存好了」
+            saved = {"session": rec.get("session") if isinstance(rec, dict) else None,
+                     "startedAt": rec.get("startedAt") if isinstance(rec, dict) else None}
             try:
                 got = save_record(lr, ws, rec, from_poll=True)
-                saved.update(saved=got["saved"], markdown=got["markdown"])
+                saved.update(saved=got["saved"], markdown=got["markdown"], savedAs=got["session"])
             except ToolError as e:   # 记录本身有问题（不是这个档案的练习、对不上题目、和已存的冲突）：再送也没用
                 saved.update(error=str(e), retry=False)
             except P.SaveBusy as e:  # 同一套正在别处存：学习台过一会儿再送
@@ -537,11 +563,13 @@ def call_tool(name, args):
                 log("学习台带来的学习记录没存完：" + traceback.format_exc().replace("\n", " | ")[-400:])
                 saved.update(error=f"存档没做完：{e}", retry=True)
             log(f"学习台带来的学习记录：{saved}")
-        st = desk_state(lr)
-        st["seenAt"] = time.time()
-        if args.get("page"):
-            note_page(lr, st, args.get("page"))
-        save_desk(lr, st)
+        try:
+            with edit_desk(lr, wait=3) as st:
+                st["seenAt"] = time.time()
+                if args.get("page"):
+                    note_page(lr, st, args.get("page"))
+        except ToolError:   # 档案正被别处更新：这一轮只读，下一轮再记
+            st = desk_state(lr)
         if "demoState" in args:
             note_demo_state(lr, args.get("demoState"))
         pend = st.get("pending")
@@ -587,18 +615,23 @@ def call_tool(name, args):
         elif args.get("kind") == "practice_page":
             # 学习台里做题：整页练习（题目打包进页面），学习台放进遮罩里的 iframe
             data = P.page_data(practice_spec(lr, args.get("session")))
+            # 这套已经交过（存档里有、或者学习台说它手上有还没存好的）：这次是重做，用新编号 <原编号>-2…，
+            # 两遍的记录、讲评 MD、学习台确认各归各的，不会把第二遍当成第一遍的「重复」
+            data["session"] = next_attempt(lr, args.get("session"), args.get("taken"))
+            if data["session"] != args.get("session"):
+                data["attemptOf"] = P.base_session(args.get("session"))
+                data["fileName"] = data["fileName"].replace(args.get("session"), data["session"])
             boot = ("window.XG_DESK = true; window.XG_PRACTICE = " + json.dumps(data, ensure_ascii=False).replace("</", "<\\/") + ";")
             tpl = X.read_text(os.path.join(X.ASSETS_DIR, "practice", "practice.html"))
             return text_result("ok", {"html": X.fill_page(tpl, XG_PRACTICE=boot), "session": data["session"]})
         elif args.get("kind") == "map":
-            st = desk_state(lr)
-            subject = pick_subject(lr, args.get("subject"), st.get("subject"))
+            subject = pick_subject(lr, args.get("subject"), desk_state(lr).get("subject"))
             with captured():
                 data = L.map_data(lr, subject)
             data.pop("bg", None)   # 背景图随页面模板给（window.XG_BG），不重复传
-            st["subject"] = subject   # 记住孩子最后看的科目（切 tab 也会记）
-            note_page(lr, st, args.get("page"))
-            save_desk(lr, st)
+            with edit_desk(lr) as st:
+                st["subject"] = subject   # 记住孩子最后看的科目（切 tab 也会记）
+                note_page(lr, st, args.get("page"))
         else:
             raise ToolError("kind 只能是 practice、practice_page、demo_page 或 map")
         return text_result("ok", {"data": data})

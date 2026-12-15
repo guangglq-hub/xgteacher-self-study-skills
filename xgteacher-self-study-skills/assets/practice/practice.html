@@ -435,6 +435,19 @@ function XGPractice(D, PANEL) {
   };
   var trace = { schema: "xg-trace/2", session: D.session, node: D.node, step: D.step,
                 startedAt: null, finishedAt: null, items: [], summary: null };
+  if (D.attemptOf) { trace.attemptOf = D.attemptOf; trace.attempt = +(D.session.split("-").pop()) || 2; }   // 学习台再开同一套：服务给了新编号
+  // 网页文件版：这套在这个浏览器里已经做完过一遍，再做就是重做——换新编号 <原编号>-2、-3…，
+  // 两遍各有自己的记录文件，导入时不会被当成第一遍的「重复」或冲突，成绩也不会混在一起
+  function newAttempt() {
+    if (PANEL || D.attemptOf) return;
+    var done = function (s) { try { var t = JSON.parse(STORE.get("xg-trace-" + s) || "null"); return !!(t && t.finishedAt); } catch (e) { return false; } };
+    if (!done(D.session)) return;
+    var base = D.session, n = 2;
+    while (done(base + "-" + n)) n++;
+    D.session = base + "-" + n;
+    D.fileName = String(D.fileName || "").replace(base, D.session);
+    trace.session = D.session; trace.attemptOf = base; trace.attempt = n;
+  }
   var idx = -1, cur = null, shownAt = 0, streak = 0, sound = STORE.get("xg-sound") !== "off";
   var MAX_OPS = 300, SETTLE_MS = 900, AWAY_MIN_MS = 2000;
 
@@ -898,7 +911,7 @@ function XGPractice(D, PANEL) {
     var go = function () {
       idx = i;
       var it = D.items[i];
-      if (!trace.startedAt) trace.startedAt = new Date().toISOString();
+      if (!trace.startedAt) { newAttempt(); trace.startedAt = new Date().toISOString(); }
       stopReading();
       cur = { qid: it.qid, type: it.type, node: it.node || D.node, attempts: [], hints: 0, done: false, sel: null, pairs: {}, order: [],
               ops: [], keys: 0, dels: 0, prevLen: 0, lastDraft: "", lastWork: "", awayMs: 0 };
@@ -1183,7 +1196,9 @@ function XGPractice(D, PANEL) {
     if (!PANEL) return Promise.reject(new Error("不在右侧面板里"));
     var desk = PANEL.desk, p, n = ++saveTries;
     if (kept && desk && desk.flush) {
-      p = (n > 1 && desk.retry ? desk.retry(D.session) : desk.flush(D.session));
+      // 按「这一份作答」（编号 + 开始时间）等确认：同一套之前那一遍的「存好了」不算
+      var key = desk.keyOf ? desk.keyOf(trace) : D.session;
+      p = (n > 1 && desk.retry ? desk.retry(key) : desk.flush(key));
     } else if (HOST.callTool) {
       p = HOST.callTool("xg_save_practice", { workspace: PANEL.workspace || (desk && desk.workspace), record: trace }, ms)
         .then(function (r) { return (r && r.structuredContent) || {}; });

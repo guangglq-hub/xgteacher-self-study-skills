@@ -17,8 +17,8 @@ import json
 import os
 import random
 import re
-import shutil
 import sys
+import threading
 import time
 from datetime import datetime
 
@@ -497,9 +497,17 @@ def process_of(t):
     return out
 
 
+def base_session(session):
+    """重做的那一遍编号是 <原编号>-2、-3…：原题文件、学习台待做都按原编号找。"""
+    return re.sub(r"-\d{1,3}$", "", str(session or ""))
+
+
 def find_spec(lr, session):
-    hits = glob.glob(os.path.join(lr.dir, "练习", f"*{session}.spec.json"))
-    return X.read_json(hits[0]) if hits else None
+    for s in dict.fromkeys([session, base_session(session)]):
+        hits = glob.glob(os.path.join(lr.dir, "练习", f"*{s}.spec.json")) if s else []
+        if hits:
+            return X.read_json(hits[0])
+    return None
 
 
 def evaluate(trace, spec):
@@ -605,16 +613,14 @@ def cmd_collect(a, lr):
         trace = X.read_json(path)
     except json.JSONDecodeError:
         X.fail(f"记录文件损坏：{path}")
-    if trace.get("schema") not in TRACE_SCHEMAS or trace.get("session") != session:
+    if (not isinstance(trace, dict) or trace.get("schema") not in TRACE_SCHEMAS
+            or base_session(trace.get("session")) != base_session(session)):
         X.fail(f"这个文件不是本次练习的记录：{path}")
-    os.makedirs(lr.records_dir, exist_ok=True)
-    dest = os.path.join(lr.records_dir, os.path.basename(path).split(" (")[0].replace(".json", "") + ".json")
-    shutil.copy2(path, dest)
-    if trace.get("node") and trace["node"] in lr.progress["items"]:
-        lr.progress["items"][trace["node"]].setdefault("evidence", []).append("records/" + os.path.basename(dest))
-        lr.save()
-    spec = find_spec(lr, session)
-    X.emit(dict({"ok": True, "found": path, "saved": dest, "evaluation": evaluate(trace, spec)}, **mistake_notes(lr, trace, spec)))
+    # 和学习台、粘贴回来的记录走同一个存法：同一份再导入返回第一次的结果；重做的一遍另起编号；对不上的不覆盖原记录
+    try:
+        X.emit(dict(save_trace(lr, trace), found=path, source="下载的记录文件（逐题完整）"))
+    except SaveBusy as e:
+        X.fail(f"{e}：过几秒再导入一次")
 
 
 class RecordError(ValueError):
@@ -687,8 +693,7 @@ def find_saved(lr, session, wait=0.0):
         return None
     end = time.time() + max(0.0, wait)
     while True:
-        hits = [h for h in glob.glob(os.path.join(lr.records_dir, f"*{session}.json")) if not h.endswith(".tmp")]
-        path = max(hits, key=os.path.getmtime) if hits else None
+        path = _saved_json(lr, session)
         st = save_state(lr, session)
         if path and (st is None or st.get("done")):
             return path
@@ -784,6 +789,9 @@ def trace_markdown(trace, spec, ev, json_rel=None):
     qs = {q.get("qid"): q for q in spec.get("items", [])}
     L = [f"# 学习记录：{spec.get('title') or STEPS.get(step, '练习')}", ""]
     L.append(f"- 练习编号：{trace.get('session')}")
+    if trace.get("attemptOf"):
+        L.append(f"- 第几遍：这是练习 {trace['attemptOf']} 重做的第 {trace.get('attempt') or attempt_no(trace.get('session'))} 遍"
+                 f"（前面几遍各有自己的记录：学习档案/{MD_DIR}/{trace['attemptOf']}.md 等），成绩只看这一遍")
     L.append(f"- 阶段：{STEPS.get(step, step)}（{step}）　知识点 / 单元：{trace.get('node') or '—'}")
     if trace.get("startedAt") or trace.get("finishedAt"):
         L.append(f"- 时间：{trace.get('startedAt') or '?'} — {trace.get('finishedAt') or '?'}")
@@ -794,7 +802,10 @@ def trace_markdown(trace, spec, ev, json_rel=None):
         res += f"；{s['teacher']} 问等老师批改"
     L.append(f"- 结果：{res}")
     if ev.get("rule"):
-        L.append(f"- 判定：{'通过' if ev.get('passed') else ('待老师批改' if ev.get('passed') is None else '没通过')}（{ev['rule']}）")
+        verdict = "通过" if ev.get("passed") else ("待老师批改" if ev.get("passed") is None else "没通过")
+        if s.get("teacher") and ev.get("passed") is not None:
+            verdict = f"自动判分部分{verdict}，还有 {s['teacher']} 问待老师批改"
+        L.append(f"- 判定：{verdict}（{ev['rule']}）")
     if json_rel:
         L.append(f"- 完整原始记录（JSON，含全部操作流水）：{json_rel}")
     if not spec.get("items"):
@@ -826,8 +837,9 @@ def trace_markdown(trace, spec, ev, json_rel=None):
                 L += ["", "**情境**：（原题文件里这一题没有情境）"]
         for j, (t, q) in enumerate(members, 1):
             typ = t.get("type") or q.get("type")
+            n_try = len(t.get("attempts") or [])
             state = ("交给老师批改" if t.get("pending") else "一次就对" if t.get("firstTry")
-                     else "第二次改对" if t.get("finalCorrect") else "没答对")
+                     else (f"第 {n_try} 次改对" if n_try > 2 else "第二次改对") if t.get("finalCorrect") else "没答对")
             if multi:
                 part = q.get("part") or t.get("part") or j
                 L += ["", f"### 第 {no} 题第 {part} 问（{t.get('qid')}，{TYPE_NAME.get(typ, typ or '')}）：{state}", ""]
@@ -885,7 +897,7 @@ def write_markdown(lr, trace, spec, ev, json_path=None):
     path = os.path.join(lr.dir, MD_DIR, f"{session}.md")
     rel = os.path.relpath(json_path, os.path.dirname(lr.dir)) if json_path else None
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(trace_markdown(trace, spec, ev, rel))
     os.replace(tmp, path)
@@ -893,7 +905,7 @@ def write_markdown(lr, trace, spec, ev, json_path=None):
 
 
 SAVE_DIR = ".xg-saves"   # 学习档案/.xg-saves/<练习编号>.json：这套记录存档做到哪一步了（全做完才算存好）、第一次处理的结果
-SAVE_STEPS = ("json", "evidence", "markdown", "desk", "mistakes", "diagnosis")
+SAVE_STEPS = ("json", "markdown", "evidence", "desk", "mistakes", "diagnosis")   # 后四步改共享文件，在档案锁里做
 
 
 class SaveBusy(Exception):
@@ -906,32 +918,23 @@ def _save_path(lr, session, ext=".json"):
 
 @contextlib.contextmanager
 def save_lock(lr, session, wait=20.0):
-    """同一套练习同一时间只让一个进程存档（学习台的服务和 AI 跑的 practice.py 可能同时到）。用锁文件，Windows 也能用。"""
-    path = _save_path(lr, session, ".lock")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    end = time.time() + wait
-    while True:
-        try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.close(fd)
-            break
-        except FileExistsError:
-            try:
-                if time.time() - os.path.getmtime(path) > 120:   # 上一次存档中途崩了，锁没放
-                    os.remove(path)
-                    continue
-            except OSError:
-                continue
-            if time.time() >= end:
-                raise SaveBusy(f"练习 {session} 正在存档，请稍后再试")
-            time.sleep(0.2)
+    """同一套练习（连同重做的各遍）同一时间只让一个进程存档：学习台的服务和 AI 跑的 practice.py 可能同时到。"""
     try:
-        yield
-    finally:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+        with X.file_lock(_save_path(lr, base_session(session), ".lock"), wait, busy=f"练习 {session} 正在存档，请稍后再试"):
+            yield
+    except X.LockBusy as e:
+        raise SaveBusy(str(e)) from None
+
+
+@contextlib.contextmanager
+def shared_lock(lr, wait=20.0):
+    """几套练习同时存档时，改共享文件（进度、学习台状态、错题本、摸底）排队做，进锁以后重新读最新的。"""
+    try:
+        with X.archive_lock(lr, wait):
+            lr.reload()
+            yield
+    except X.LockBusy as e:
+        raise SaveBusy(str(e)) from None
 
 
 def save_state(lr, session):
@@ -943,8 +946,60 @@ def _fingerprint(trace):
     return hashlib.sha256(json.dumps(trace, sort_keys=True, ensure_ascii=False).encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def _fps(st):
+    """这一遍认哪些指纹：存下来的那份，和交来时的那份（重做的一遍存的时候改了编号，两者不同）。"""
+    return set(st.get("fingerprints") or []) | ({st["fingerprint"]} if st.get("fingerprint") else set())
+
+
+def _record_path(lr, trace, session):
+    short = re.sub(r"[^A-Za-z0-9_]", "", re.sub(r"^[a-z]+_", "", trace.get("node") or "diagnose"))[:60] or "diagnose"
+    step = trace.get("step") if trace.get("step") in STEPS else "practice"
+    return os.path.join(lr.records_dir, f"xg-{short}-{step}-{session}.json")
+
+
+def _saved_json(lr, session):
+    hits = [h for h in glob.glob(os.path.join(lr.records_dir, f"*{session}.json")) if h.endswith(f"-{session}.json")]
+    return max(hits, key=os.path.getmtime) if hits else None
+
+
+def attempt_sessions(lr, base):
+    """这套练习存过的各遍：原编号、<原编号>-2、-3…（按遍数排）。"""
+    found = set()
+    if save_state(lr, base) or _saved_json(lr, base):
+        found.add(base)
+    pat = re.compile(re.escape(base) + r"-(\d{1,3})")
+    for h in glob.glob(os.path.join(lr.dir, SAVE_DIR, f"{base}-*.json")) + glob.glob(os.path.join(lr.records_dir, f"*-{base}-*.json")):
+        m = pat.search(os.path.basename(h)[:-5])
+        if m and os.path.basename(h)[:-5].endswith(m.group(0)):
+            found.add(m.group(0))
+    return sorted(found, key=lambda x: 1 if x == base else int(x.rsplit("-", 1)[1]))
+
+
+def attempt_no(session):
+    m = re.search(r"-(\d{1,3})$", str(session or ""))
+    return int(m.group(1)) if m else 1
+
+
+def attempts_brief(lr, base, skip=None):
+    """各遍的简况（给小高老师对照孩子消息里的成绩）。"""
+    out = []
+    for s in attempt_sessions(lr, base):
+        path = _saved_json(lr, s)
+        if s == skip or not path:
+            continue
+        try:
+            sm = X.read_json(path).get("summary") or {}
+        except (json.JSONDecodeError, OSError):
+            continue
+        n = sm.get("total", 0)
+        out.append({"session": s, "attempt": attempt_no(s), "saved": path, "markdown": os.path.join(lr.dir, MD_DIR, f"{s}.md"),
+                    "result": f"一次就对 {sm.get('firstTryCorrect', 0)}/{n}，最后答对 {sm.get('finalCorrect', 0)}/{n}" if n else "没有自动判分的题",
+                    "done": bool((save_state(lr, s) or {"done": True}).get("done"))})
+    return out
+
+
 def check_trace(trace, spec):
-    """一份记录能不能存：有题、题号对得上原题、题量对、统计和逐题一致。返回问题列表（空 = 没问题）。"""
+    """一份记录能不能存：有题、题号对得上原题、阶段和知识点对得上、题量对、统计和逐题一致。返回问题列表（空 = 没问题）。"""
     items = trace.get("items")
     if not isinstance(items, list) or not [t for t in items if t]:
         return ["里面一道题也没有"]
@@ -962,6 +1017,9 @@ def check_trace(trace, spec):
             probs.append(f"题号 {'、'.join(extra[:5])} 不在这套练习里")
         if len(got) != len(want):
             probs.append(f"题量不对：这套练习有 {len(want)} 问，记录里只有 {len(got)} 问")
+        for k, name in (("step", "阶段"), ("node", "知识点 / 单元")):
+            if spec.get(k) and trace.get(k) != spec.get(k):
+                probs.append(f"{name}对不上（记录写的 {trace.get(k)}，这套练习是 {spec.get(k)}）")
     sm = trace.get("summary")
     if isinstance(sm, dict):
         scored = [t for t in got if not t.get("pending")]
@@ -969,7 +1027,24 @@ def check_trace(trace, spec):
                        ("finalCorrect", sum(1 for t in scored if t.get("finalCorrect")))):
             if key in sm and sm[key] != n:
                 probs.append(f"统计对不上逐题（{key} 写的 {sm[key]}，逐题算出来 {n}）")
+        if "byNode" in sm and sm["byNode"] != by_node(got):
+            probs.append("分知识点的统计对不上逐题")
+    elif trace.get("step") == "diagnose":
+        probs.append("摸底记录没有统计")
     return probs
+
+
+def by_node(items):
+    """按逐题重算分知识点统计（和页面 summarize 同一个算法）。"""
+    out = {}
+    for t in items:
+        if not t or t.get("pending"):
+            continue
+        b = out.setdefault(t.get("node"), {"total": 0, "firstTry": 0, "final": 0})
+        b["total"] += 1
+        b["firstTry"] += 1 if t.get("firstTry") else 0
+        b["final"] += 1 if t.get("finalCorrect") else 0
+    return out
 
 
 def stash_conflict(lr, session, trace):
@@ -979,116 +1054,167 @@ def stash_conflict(lr, session, trace):
     return os.path.relpath(path, os.path.dirname(lr.dir))
 
 
-def save_trace(lr, trace, lock_wait=20.0):
-    """把一份逐题记录存进 records/ 并评价。学习台交来的（mcp_server.py）、粘贴回来的（result）、review 补齐都走这里。
+def _is_retake(trace, old):
+    """同一编号、不同内容：开始时间不一样，是孩子把这套重做了一遍（不是同一遍的记录被改坏）。"""
+    a, b = trace.get("startedAt"), (old or {}).get("startedAt")
+    return bool(a and b and a != b)
 
-    存档分几步：原始 JSON → 关卡证据 → 讲评 MD → 学习台收尾 → 错题本 → 摸底写进档案。每做完一步记在 .xg-saves/<编号>.json，
+
+def save_trace(lr, trace, lock_wait=20.0):
+    """把一份逐题记录存进 records/ 并评价。学习台交来的（mcp_server.py）、粘贴回来的（result）、下载文件导入的（collect）、
+    review 补齐都走这里。
+
+    存档分几步：原始 JSON → 讲评 MD → 关卡证据 → 学习台收尾 → 错题本 → 摸底写进档案。每做完一步记在 .xg-saves/<编号>.json，
     全做完才标 done（review 等的就是它）。中途失败，同一份记录再来时接着做没做完的步骤；已经做完的同一份记录再来，
-    返回第一次处理的结果（错题本收了哪几道、摸底写了什么）；同一编号、内容不一样的记录不覆盖原记录。"""
+    返回第一次处理的结果（错题本收了哪几道、摸底写了什么）。
+    同一编号、内容不一样：开始时间不一样的是重做的一遍，另起编号 <原编号>-2、-3… 存（第一遍不动）；
+    开始时间一样（同一遍被改坏了）或者对不上题的，不覆盖原记录，另存到 .xg-saves/冲突/ 并报错。
+    进度、学习台状态、错题本、摸底几套练习共用：在档案锁里重新读、再改，几套同时存也不会互相盖掉。"""
     trace = clean_text(trace)
     session = str(trace.get("session") or "unknown")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", session):
         X.fail("学习记录里的练习编号不对")
-    short = re.sub(r"[^A-Za-z0-9_]", "", re.sub(r"^[a-z]+_", "", trace.get("node") or "diagnose"))[:60] or "diagnose"
-    step = trace.get("step") if trace.get("step") in STEPS else "practice"
-    dest = os.path.join(lr.records_dir, f"xg-{short}-{step}-{session}.json")
+    base = base_session(session)
     spec = find_spec(lr, session)
     fp = _fingerprint(trace)
-    with save_lock(lr, session, lock_wait):
-        st = save_state(lr, session)
+    with save_lock(lr, base, lock_wait):
+        return _save_locked(lr, trace, session, base, spec, fp, lock_wait)
+
+
+def _save_locked(lr, trace, session, base, spec, fp, lock_wait):
+    target, st = None, None
+    for s in dict.fromkeys(attempt_sessions(lr, base) + [session]):
+        cand = save_state(lr, s)
+        if cand and fp in _fps(cand):
+            target, st = s, cand   # 同一份记录（哪一遍都算）：接着做没做完的步骤，或者返回第一次的结果
+            break
+    if target is None:
+        old_path = _saved_json(lr, session)
         try:
-            old = X.load_json(dest)
+            old = X.read_json(old_path) if old_path else None
         except (json.JSONDecodeError, OSError):
             old = None   # 上次写到一半坏了：当作没存过
-        repeat = False
-        if old is not None and _fingerprint(clean_text(old)) != fp:
-            probs = check_trace(trace, spec) or ["和已经存好的那份内容不一样"]
-            keep = stash_conflict(lr, session, trace)
-            X.fail(f"练习 {session} 已经有一份存好的记录；这一份{'；'.join(probs)}，没有覆盖原记录（这一份另存在 {keep}）")
-        if old is not None and st is None:
-            # 以前的版本存的：当时已经全部处理过
-            st = {"session": session, "fingerprint": fp, "steps": list(SAVE_STEPS), "done": True, "out": {}, "legacy": True}
-        if st is None or st.get("fingerprint") != fp:
+        cand = save_state(lr, session)
+        if old is not None and cand is None and _fingerprint(clean_text(old)) == fp:
+            # 以前的版本存的同一份：当时已经全部处理过
+            target, st = session, {"session": session, "fingerprint": fp, "steps": list(SAVE_STEPS), "done": True, "out": {}, "legacy": True}
+        elif old is None:
+            target = session
+        else:
+            probs = check_trace(trace, spec)
+            if probs or not _is_retake(trace, old):
+                keep = stash_conflict(lr, session, trace)
+                why = probs or ["和已经存好的那份内容不一样，开始时间却一样（不是重做的一遍）"]
+                X.fail(f"练习 {session} 已经有一份存好的记录；这一份{'；'.join(why)}，没有覆盖原记录（这一份另存在 {keep}）")
+            used = set(attempt_sessions(lr, base)) | {session}
+            n = 2
+            while f"{base}-{n}" in used or save_state(lr, f"{base}-{n}"):
+                n += 1
+            target = f"{base}-{n}"
+        if st is None:
+            if target != session:
+                trace = dict(trace, session=target, attemptOf=base, attempt=attempt_no(target))
             probs = check_trace(trace, spec)
             if probs:
                 X.fail("这份学习记录对不上这套练习：" + "；".join(probs) + "。没有存档")
-            st = {"session": session, "fingerprint": fp, "steps": [], "done": False, "out": {}, "startedAt": time.time()}
-        else:
-            repeat = bool(st.get("done"))
-        os.makedirs(lr.records_dir, exist_ok=True)
+            st = {"session": target, "fingerprint": _fingerprint(trace), "fingerprints": sorted({fp, _fingerprint(trace)}),
+                  "steps": [], "done": False, "out": {}, "startedAt": time.time()}
+            if target != base:
+                st["out"].update(attemptOf=base, attempt=attempt_no(target))
+    elif trace.get("session") != target:
+        trace = dict(trace, session=target, attemptOf=base, attempt=attempt_no(target))
+    repeat = bool(st.get("done"))
+    dest = _record_path(lr, trace, target)
+    os.makedirs(lr.records_dir, exist_ok=True)
 
-        def mark(name):
-            st["steps"] = [x for x in st.get("steps", []) if x != name] + [name]
-            X.save_json(_save_path(lr, session), st)
+    def mark(name):
+        st["steps"] = [x for x in st.get("steps", []) if x != name] + [name]
+        X.save_json(_save_path(lr, target), st)
 
-        X.save_json(_save_path(lr, session), st)   # 先记下「开始存了」：review 看到 JSON 也会等到 done
-        done = set(st.get("steps") or [])
-        ev = evaluate(trace, spec)
-        md = os.path.join(lr.dir, MD_DIR, f"{session}.md")
-        if "json" not in done or old is None:
-            X.save_json(dest, trace)
-            mark("json")
-        if "evidence" not in done:
-            rel = "records/" + os.path.basename(dest)
-            if trace.get("node") and lr.exists and trace["node"] in lr.progress["items"]:
-                evs = lr.progress["items"][trace["node"]].setdefault("evidence", [])
-                if rel not in evs:
-                    evs.append(rel)
-                    lr.save()
-            mark("evidence")
-        if "markdown" not in done or not os.path.exists(md):
-            md = write_markdown(lr, trace, spec, ev, dest)
-            mark("markdown")
-        if "desk" not in done:
-            note_desk_result(lr, session, trace.get("node"), ev.get("passed"))
-            mark("desk")
-        if "mistakes" not in done:
-            st["out"].update(mistake_notes(lr, trace, spec))
-            mark("mistakes")
-        if "diagnosis" not in done:
-            if step == "diagnose" and lr.exists:
-                st["out"]["diagnosisApplied"] = apply_diagnosis_from(lr, ev)
-            mark("diagnosis")
-        if not st.get("done"):
-            st["done"], st["doneAt"] = True, time.time()
-            X.save_json(_save_path(lr, session), st)
-    out = dict({"ok": True, "saved": dest, "markdown": md, "evaluation": ev}, **(st.get("out") or {}))
+    X.save_json(_save_path(lr, target), st)   # 先记下「开始存了」：review 看到 JSON 也会等到 done
+    done = set(st.get("steps") or [])
+    step = trace.get("step") if trace.get("step") in STEPS else "practice"
+    ev = evaluate(trace, spec)
+    md = os.path.join(lr.dir, MD_DIR, f"{target}.md")
+    if "json" not in done or not os.path.exists(dest):
+        X.save_json(dest, trace)
+        mark("json")
+    if "markdown" not in done or not os.path.exists(md):
+        md = write_markdown(lr, trace, spec, ev, dest)
+        mark("markdown")
+    shared = [x for x in ("evidence", "desk", "mistakes", "diagnosis") if x not in done]
+    refresh = False
+    if shared:
+        with shared_lock(lr, lock_wait):
+            if "evidence" in shared:
+                rel = "records/" + os.path.basename(dest)
+                if trace.get("node") and lr.exists and trace["node"] in lr.progress["items"]:
+                    evs = lr.progress["items"][trace["node"]].setdefault("evidence", [])
+                    if rel not in evs:
+                        evs.append(rel)
+                        lr.save()
+                mark("evidence")
+            if "desk" in shared:
+                note_desk_result(lr, target, trace.get("node"), ev.get("passed"), also=[session, base])
+                mark("desk")
+            if "mistakes" in shared:
+                notes = mistake_notes(lr, trace, spec, refresh=False)
+                refresh = bool(notes)
+                st["out"].update(notes)
+                mark("mistakes")
+            if "diagnosis" in shared:
+                if step == "diagnose" and lr.exists:
+                    st["out"]["diagnosisApplied"] = apply_diagnosis_from(lr, ev)
+                mark("diagnosis")
+    if refresh:
+        M.refresh(lr)   # 重建网页版地图里的错题本：慢，放在档案锁外面
+    if not st.get("done"):
+        st["done"], st["doneAt"] = True, time.time()
+        X.save_json(_save_path(lr, target), st)
+    out = dict({"ok": True, "session": target, "saved": dest, "markdown": md, "evaluation": ev}, **(st.get("out") or {}))
+    if target != base:
+        out["note"] = (f"这是练习 {base} 重做的第 {attempt_no(target)} 遍，另存为练习编号 {target}（前面几遍的记录没动）。"
+                       f"讲评读这一遍的 markdown")
+        out["otherAttempts"] = attempts_brief(lr, base, skip=target)
     if repeat:
         out["repeat"] = "这份记录之前已经存过，下面是第一次处理的结果（错题本、摸底没有重复记）"
     return out
 
 
-def mistake_notes(lr, trace, spec):
+def mistake_notes(lr, trace, spec, refresh=True):
     """错题本：第一次答错的题收进来；消错题的练习按错题判能不能消。重复保存同一份记录不会重复收。"""
     if not lr.exists:
         return {}
     if trace.get("step") == "redo":
         r = M.apply_redo(lr, trace, spec)
-        if r:
+        if r and refresh:
             M.refresh(lr)
         return {"mistakes": {"redo": r, "next": "告诉孩子哪几道错题可以消了（他自己在错题本里点「消掉」，也可以再练一组）；"
                                                 "没过的讲一讲错在哪，错因要改就用 mistakes.py cause"}} if r else {}
     added = M.collect_from_trace(lr, trace, spec)
     if not added:
         return {}
-    M.refresh(lr)
+    if refresh:
+        M.refresh(lr)
     return {"mistakes": {"added": added,
                          "next": "这些题收进了错题本。讲评时先问孩子当时怎么想的，再用 mistakes.py cause 写错因和一句依据"
                                  "（审题不清 / 概念误解 / 思路错误 / 方法不对 / 计算粗心 / 未思考）。已经初判过的看一眼对不对"}}
 
 
-def note_desk_result(lr, session, node, passed):
+def note_desk_result(lr, session, node, passed, also=()):
     """这套练习批改完了：学习台不再弹它，并且记下过没过——学习台上那一关的「批改中」据此收尾
     （没过：停转、提示「这次没过」；过了：等小高老师记新状态、星星落下）。学习台的状态在 学习档案/.xg-desk.json（mcp_server.py 也写）。"""
     path = os.path.join(lr.dir, ".xg-desk.json")
     if not os.path.isdir(lr.dir):
         return
     st = X.load_json(path) or {}
-    if (st.get("pending") or {}).get("session") == session:
+    names = list(dict.fromkeys([session, *[x for x in also if x]]))   # 重做的一遍：学习台按它打开时的编号等结果
+    if (st.get("pending") or {}).get("session") in names:
         st["pending"] = None
-    st["done"] = [s for s in (st.get("done") or []) if s != session][-49:] + [session]
+    st["done"] = [s for s in (st.get("done") or []) if s not in names][-49:] + names
     res = st.get("results") or {}
-    res[session] = {"node": node, "passed": passed, "at": time.time()}
+    for n in names:
+        res[n] = {"node": node, "passed": passed, "at": time.time(), "savedAs": session}
     st["results"] = dict(sorted(res.items(), key=lambda kv: kv[1].get("at", 0))[-20:])   # 只留最近 20 套
     X.save_json(path, st)
 
@@ -1129,9 +1255,20 @@ def cmd_review(a, lr):
     if not os.path.exists(md):
         md = write_markdown(lr, trace, spec, ev, path)
     notes = (save_state(lr, a.session) or {}).get("out") or {}
-    X.emit(dict({"ok": True, "source": "学习台直接存进档案的记录（逐题完整）", "saved": path, "markdown": md,
-                 "read": "讲评时读 markdown 这份学习记录：每问的题目、标准答案、每次作答、提示、用时、过程和操作时间线都在里面",
-                 "evaluation": ev}, **notes))
+    out = dict({"ok": True, "source": "学习台直接存进档案的记录（逐题完整）", "session": a.session, "saved": path, "markdown": md,
+                "read": "讲评时读 markdown 这份学习记录：每问的题目、标准答案、每次作答、提示、用时、过程和操作时间线都在里面",
+                "evaluation": ev}, **notes)
+    base = base_session(a.session)
+    others = attempts_brief(lr, base, skip=a.session)
+    if others:
+        # 孩子把这套练习做了不止一遍：每一遍有自己的编号、原始记录和 MD，成绩互不覆盖
+        out["otherAttempts"] = others
+        later = [o for o in others if o["attempt"] > attempt_no(a.session)]
+        out["attemptNote"] = (f"这是第 {attempt_no(a.session)} 遍。" +
+                              (f"后来又做了第 {'、'.join(str(o['attempt']) for o in later)} 遍（{'、'.join(o['session'] for o in later)}）："
+                               "孩子刚发来的成绩对得上哪一遍，就用 practice.py review <那一遍的编号> 读那一遍" if later else
+                               "前面几遍的结果在 otherAttempts 里，不要把几遍的成绩混在一起讲"))
+    X.emit(out)
 
 
 def cmd_code(a, lr):

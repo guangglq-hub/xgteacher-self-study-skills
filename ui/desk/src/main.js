@@ -43,7 +43,7 @@ if (!window.XG) {
         };
         if (H.flushLog) H.flushLog();
         const d = useDesk(H, a, window.XGMapUpdate);
-        boot.desk = { state: d.desk, hide: d.hide, resume: d.resume };
+        boot.desk = { state: d.desk, hide: d.hide, resume: d.resume, saveNow: d.saveNow, copyUnsaved: d.copyUnsaved };
         // 错题本：孩子改错因、消掉（做对过同类题的）错题，直接写进学习档案，写完刷新地图数据
         boot.mistake = (action, id, cause) => H.callTool("xg_mistake", { workspace: a.workspace, action, id, cause })
           .then((r) => { d.refreshMap(); return r.structuredContent; });

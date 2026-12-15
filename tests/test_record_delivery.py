@@ -340,6 +340,8 @@ class SaveSteps(Base):
         tr["items"][2]["firstTry"] = False                       # q2 也错过一次：一共 2 问第一次错
         tr["items"][2]["attempts"].insert(0, {"t": 100, "answer": "9", "correct": False})
         tr["summary"]["firstTryCorrect"] = 2
+        for b in (tr["summary"].get("byNode") or {}).values():
+            b["firstTry"] = 2
         first = self.save(tr)
         self.assertEqual(len(first["mistakes"]["added"]), 2)
         again = self.save(json.loads(json.dumps(tr)))
@@ -401,7 +403,7 @@ class SaveSteps(Base):
             P.write_markdown = real
         st = P.save_state(lr, session)
         self.assertFalse(st["done"])
-        self.assertEqual(st["steps"], ["json", "evidence"])
+        self.assertEqual(st["steps"], ["json"])                     # 讲评 MD 在改共享文件之前写
         self.assertTrue(glob.glob(os.path.join(lr.records_dir, f"*{session}.json")))   # JSON 已经在了，但还没存好
         out = run("practice.py", "review", session, "--wait", "1", home=self.home)[1]   # 等不到 done：用已存的 JSON 补齐
         self.assertTrue(os.path.exists(out["markdown"]))
@@ -462,7 +464,7 @@ const T = (s) => ({ schema: "xg-trace/2", session: s, items: [{ qid: "q1", work:
     again: await A.flush("p1") }));
 """)
         self.assertEqual(r["early"], 0)
-        self.assertEqual(r["got"], {"saved": "学习档案/records/x.json", "markdown": "学习档案/练习记录/p1.md"})
+        self.assertEqual(r["got"], {"session": "p1", "saved": "学习档案/records/x.json", "markdown": "学习档案/练习记录/p1.md"})
         self.assertEqual(r["withRec"], 1)          # 送一次，存好就不再带
         self.assertEqual(r["stored"], {})          # 本地备份也清掉了
         self.assertEqual(r["again"], r["got"])     # 练习页再问：直接回
@@ -495,13 +497,13 @@ const T = (s) => ({ schema: "xg-trace/2", session: s, items: [{ qid: "q1", work:
   await sleep(800);
   const box = JSON.parse(saved["xg-desk-outbox:/ws/A"] || "{}"), rej = JSON.parse(saved["xg-desk-rejected:/ws/A"] || "{}");
   console.log(JSON.stringify({ bCarried, aBox, rejectedMsg, outbox: Object.keys(box), rejected: Object.keys(rej),
-    rejectedKeepsTrace: !!(rej.pa1 && rej.pa1.trace && rej.pa1.trace.items.length) }));
+    rejectedKeepsTrace: !!(rej["pa1@"] && rej["pa1@"].trace && rej["pa1@"].trace.items.length) }));
 """)
         self.assertEqual(r["bCarried"], ["pb1"])               # B 只送了自己的
-        self.assertEqual(r["aBox"], ["pa1", "pa2"])            # 切回 A：两条都还在
+        self.assertEqual(r["aBox"], ["pa1@", "pa2@"])          # 切回 A：两条都还在（按「编号@开始时间」存）
         self.assertEqual(r["rejectedMsg"], "对不上这套练习")
-        self.assertEqual(r["outbox"], ["pa2"])                 # 一时存不上的：接着送
-        self.assertEqual(r["rejected"], ["pa1"])               # 拒收的：留着，可以恢复
+        self.assertEqual(r["outbox"], ["pa2@"])                # 一时存不上的：接着送
+        self.assertEqual(r["rejected"], ["pa1@"])              # 拒收的：留着，可以恢复
         self.assertTrue(r["rejectedKeepsTrace"])
 
     def page_save(self, setup):
