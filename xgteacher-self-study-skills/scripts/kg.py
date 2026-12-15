@@ -83,14 +83,14 @@ def main():
         if a.cmd == "node":
             d = g.detail(a.arg, lr if lr.exists else None)
             d["demo"] = D.suggest(g, a.arg)
-            first = next((t for t in d["demo"] if t["spec"]), None)
-            if first and first["type"] != "concept" and first["match"] == "name":
-                d["demoHint"] = ("这一关有专门的画板（按知识点名字配的）：新授讲第一个点时就用 xg_open_demo 推到右侧，不用等孩子要。"
+            d["demoPlan"], name = D.plan(d["demo"])
+            if d["demoPlan"] == "open":
+                d["demoHint"] = (f"这一关有专门的「{name}」画板（按知识点名字配的）：新授讲第一个点时就用 xg_open_demo 推到右侧，不用等孩子要。"
                                  "demo[].spec 可以直接用（数值按要讲的内容改；spec 为 null 的按 build/demo.md 写）。")
-            elif first and first["type"] != "concept":
-                d["demoHint"] = ("这张画板是按小节或单元的名字配的（match 不是 name），不一定贴合这一关：先对照 demo[].use 想想它能不能帮孩子看懂这个点，"
+            elif d["demoPlan"] == "judge":
+                d["demoHint"] = ("这张画板不一定贴合这一关（按小节、单元的名字配的，或者只是沾边，match 不是 name）：先对照 demo[].use 想想它能不能帮孩子看懂这个点，"
                                  "合适再用 xg_open_demo 打开，不合适就不开，继续在对话里一问一答。")
-            elif d["demo"]:
+            else:
                 d["demoHint"] = ("这一关只有知识关系图（concept），没有专门的演示：主要在对话里一问一答。讲到它属于什么、和谁容易混，"
                                  "觉得图能帮上忙时再打开，请孩子点对应的卡片；想对比别的知识点，可在 spec 里加 with（最多 4 个编号）。")
             X.emit(d)

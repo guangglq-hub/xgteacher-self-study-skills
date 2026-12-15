@@ -79,7 +79,7 @@ STALE_TELL = ("右边的学习台还是更新前的旧页面：WorkBuddy 把旧�
 
 INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧学习台：一个任务里用 xg_open_map 打开一次（闯关地图、关卡详情、做题都在这一个页面里）。"
                 "讲解时直接用 xg_open_demo(workspace, spec) 推送右侧画板，左侧只问一个短问题，等孩子回答。"
-                "kg.py node 返回 demo 的关卡（力学、电路、函数、分数、钟表等），新授讲第一个点时就主动开画板，不等孩子要。"
+                "开不开画板看 kg.py node 的 demoPlan：open 新授讲第一个点时就主动开，不等孩子要；judge 先判断贴不贴合再开；talk 以一问一答为主。"
                 "1–4 年级一轮讲一个点，最多两个紧密相关的点。孩子理解后用 xg_clear_demo(workspace, session) 擦掉画板。"
                 "孩子说了自己在画板上做了什么，需要对照时，用 xg_demo_state 看（只读，不判分，不要对孩子说你看到了他的操作）。"
                 "练习用 practice.py build 生成后，先按 review 对 proofread 中的大题逐问复审歧义，确认无误再用 xg_open_practice 推到学习台。"
@@ -99,7 +99,7 @@ DEMO_AT = {"type": "number", "description": "推送时间，区分同一演示�
 TOOLS = [
     {"name": "xg_open_demo", "title": "把互动演示推到学习台",
      "description": "直接传 spec 推送画板，或传已生成的 session，二选一。右侧只演示，左侧问一个短问题并等孩子回答。"
-                    "kg.py node 返回 demo 时，新授一开始就推，demo[].spec 可直接用。"
+                    "kg.py node 的 demoPlan 是 open 时新授一开始就推（judge 先判断，talk 以对话为主），demo[].spec 可直接用。"
                     "孩子理解后用返回的 session 调 xg_clear_demo。不判分，不覆盖练习。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "session": DEMO_SESSION,
                          "spec": {"type": "object", "description": "按 build/demo.md 给 node、title、type 和该类型的参数。question 可省略。"}},

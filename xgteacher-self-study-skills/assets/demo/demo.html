@@ -1624,6 +1624,27 @@
       ANIM=null;
       return null;
     }
+    // 纵波：一排排质点在原地左右振动，振动方向和传播方向在同一直线上，形成密部和疏部
+    if (mode==="longitudinal") {
+      const A=state.A, lam=state.lam, f=state.f/10, L=20, R=w-20, k=(R-L)/40;   // 横轴 40 cm，质点间隔 1 cm
+      const rows=5, top=h/2-60, gapY=30, cols=41, dots=[];
+      for (let r=0;r<rows;r++) for (let i=0;i<cols;i++) {
+        const mark=r===2&&i===8;
+        dots.push([i,dot(0,top+r*gapY,mark?5.5:3,mark?red:"#3a5b7a")]);
+      }
+      arrow(R-90,22,R-30,22,teal,2.5); label(R-60,14,"传播方向",12,"middle",teal);
+      const tags=[label(0,top+rows*gapY+14,"密部",12,"middle","#a53b32"),label(0,top+rows*gapY+14,"疏部",12,"middle","#3256a3")];
+      result(["A = "+A+" cm","λ = "+lam+" cm","f = "+fmt(f)+" Hz","v = λf "+eq(lam*f)+" cm/s"],
+        "纵波：红点在原地左右振动，振动方向和传播方向在同一直线上。质点挤在一起的地方是密部，散开的地方是疏部；相邻两个密部之间是一个波长。声波就是纵波");
+      animate(t=>{
+        const ph=x=>2*Math.PI*(f*t-x/lam);
+        for (const [x,d] of dots) d.setAttribute("cx",L+(x+A*Math.sin(ph(x)))*k);
+        // 密部在位移从正到负过零的地方（左边的点往右挤、右边的点往左挤）
+        const xd=((f*t*lam)%lam+lam)%lam, xs=(xd+lam/2)%lam;
+        tags[0].setAttribute("x",L+xd*k); tags[1].setAttribute("x",L+xs*k);
+      });
+      return null;
+    }
     if (mode==="rope") {
       const A=state.A, lam=state.lam, f=state.f/10, L=20, R=w-20, cy=h/2, k=(R-L)/40, amp=A*k*.9;   // 横轴 40 cm
       line(L,cy,R,cy,faint,1,"4 4");
@@ -1673,7 +1694,7 @@
     const mode=spec.mode||"bar", cx=w/2, cy=h/2, half=Math.min(w*.2,90), thick=Math.max(18,Math.min(30,h*.09));
     const flip=state.dir===1;   // 螺线管、直导线：电流方向；条形磁体：调转磁体
     let poles=[];   // 磁极当作「磁荷」算磁场：N 正 S 负
-    if (mode==="bar" || mode==="solenoid") poles=flip ? [[cx+half,cy,1],[cx-half,cy,-1]] : [[cx-half,cy,-1],[cx+half,cy,1]];
+    if (mode==="bar" || mode==="solenoid") poles=flip ? [[cx-half,cy,1],[cx+half,cy,-1]] : [[cx-half,cy,-1],[cx+half,cy,1]];   // 调转后 N 极在左
     if (mode==="induction") poles=[];
     const B=(x,y)=>{
       if (mode==="wire") { const dx=x-cx, dy=y-cy, r2=dx*dx+dy*dy+400, s=flip?-1:1; return [-dy*s/r2*900,dx*s/r2*900]; }
@@ -1868,8 +1889,15 @@
     const tight=r=>r.replace(/ : /g,":");
     const vals=[p1+" × "+p2,phs.join(":")+" = "+tight(ratio(phs.map(p=>phc[p])))];
     if (gk.length<=4 && mode!=="sex") vals.splice(1,0,gk.join(":")+" = "+tight(ratio(gk.map(k=>gts[k]))));
-    const note={one:"每个亲本产生两种配子（各占 1/2），雌雄配子随机结合。只要有一个显性基因 "+t[0]+" 就表现显性性状「"+t[1]+"」，"+t[0].toLowerCase()+t[0].toLowerCase()+" 才表现隐性性状「"+t[2]+"」",
-      two:"两对基因自由组合：YyRr 产生 YR、Yr、yR、yr 四种配子，各占 1/4。YyRr × YyRr 的子代有 9 种基因型，表型比为 9 : 3 : 3 : 1",
+    // 配子按亲本的实际基因型说：纯合子只产生一种配子，Dd × dd 不能说成两个亲本都产生两种
+    const NUM=["","一","两","三","四"];
+    const gameteText=(p,g)=>{ const kinds=[...new Set(g)];
+      return kinds.length===1 ? p+" 只产生 "+kinds[0]+" 一种配子" : p+" 产生 "+kinds.join("、")+" "+NUM[kinds.length]+"种配子，各占 1/"+kinds.length; };
+    const gametes=p1===p2 ? "两个亲本都"+gameteText(p1,g1).replace(p1+" ","") : gameteText(p1,g1)+"，"+gameteText(p2,g2);
+    const recessive=p=>p===p.toLowerCase();
+    const testcross=mode!=="sex" && p1!==p2 && (recessive(p1)||recessive(p2)) && !(recessive(p1)&&recessive(p2)) ? "这是测交：隐性纯合子只产生一种配子，子代的表型比就反映了另一个亲本产生的配子种类和比例。" : "";
+    const note={one:gametes+"，雌雄配子随机结合。"+testcross+"只要有一个显性基因 "+t[0]+" 就表现显性性状「"+t[1]+"」，"+t[0].toLowerCase()+t[0].toLowerCase()+" 才表现隐性性状「"+t[2]+"」",
+      two:"两对基因自由组合："+gametes+"，雌雄配子随机结合。"+testcross,
       sex:"红绿色盲基因 b 在 X 染色体上，Y 上没有它的等位基因。男孩的 X 一定来自母亲，所以母亲是携带者时，儿子有一半可能色盲"}[mode];
     result(vals,(gk.length>4?"子代共 "+gk.length+" 种基因型。":"")+note);
     return null;
@@ -2227,8 +2255,11 @@
       F.push(onX?[-c,0]:[0,-c],onX?[c,0]:[0,c]);
       const t=toRad(state.t); P=[A*Math.cos(t),B*Math.sin(t)];
       const d1=Math.hypot(P[0]-F[0][0],P[1]-F[0][1]), d2=Math.hypot(P[0]-F[1][0],P[1]-F[1][1]);
-      vals=["x²/"+fmt(A*A)+" + y²/"+fmt(B*B)+" = 1","|PF₁| + |PF₂| "+eq(Math.round((d1+d2)*100)/100)+" = 2a","e = c/a "+eq(Math.round(c/big*100)/100)];
-      note="椭圆：到两个焦点的距离之和等于常数 2a（大于 |F₁F₂|）的点的轨迹。a² = b² + c²，离心率 e = c/a 越接近 1 越扁。焦点在"+(onX?"x":"y")+" 轴上";
+      // 滑块是横半轴、纵半轴；课本里 a 永远是长半轴、b 是短半轴，焦点在 y 轴上时方程写成 y²/a² + x²/b² = 1
+      const std=onX ? "x²/"+fmt(big*big)+" + y²/"+fmt(small*small)+" = 1" : "y²/"+fmt(big*big)+" + x²/"+fmt(small*small)+" = 1";
+      vals=[A===B?"x² + y² = "+fmt(A*A)+"（圆）":std,"|PF₁| + |PF₂| "+eq(Math.round((d1+d2)*100)/100)+" = 2a（a = "+fmt(big)+"）","e = c/a "+eq(Math.round(c/big*100)/100)];
+      note=A===B?"横、纵半轴相等时，两个焦点重合在圆心，c = 0，椭圆变成圆":
+        "椭圆：到两个焦点的距离之和等于常数 2a（大于 |F₁F₂|）的点的轨迹。a 是长半轴 "+fmt(big)+"，b 是短半轴 "+fmt(small)+"，a² = b² + c²，焦点在"+(onX?"x":"y")+" 轴上";
     } else if (mode==="hyperbola") {
       const A=state.a, B=state.b, c=Math.sqrt(A*A+B*B);
       for (const sgn of [1,-1]) { const seg=[]; for (let i=-60;i<=60;i++) { const u=i/60*2.6; seg.push(X(sgn*A*Math.cosh(u))+","+Y(B*Math.sinh(u))); }
@@ -2452,8 +2483,9 @@
     const op=spec.op||"add", decOf=x=>{ const s=String(x); return s.includes(".")?s.split(".")[1].length:0; };
     const dec=op==="mul"?0:Math.max(decOf(spec.a),decOf(spec.b)), A=Math.round(spec.a*10**dec), B=Math.round(spec.b*10**dec);
     if (op==="mul") { const n=String(B).length; return n+(n>1?1:0); }
-    const m=Math.max(String(A).length,String(B).length);
-    return m+(op==="add"&&String(A+B).length>m?1:0);
+    const pad=n=>String(n).padStart(dec+1,"0");   // 0.07 要写出个位和十分位的 0
+    const m=Math.max(pad(A).length,pad(B).length);
+    return m+(op==="add"&&pad(A+B).length>m?1:0);
   }
   function column(w,h) {
     const op=spec.op||"add", a=spec.a, b=spec.b;
@@ -2462,9 +2494,12 @@
     const sym={add:"+",sub:"−",mul:"×"}[op], step=state.step;
     const digitsOf=(n,len)=>String(n).padStart(len," ").split("");
     let rows=[], marks={}, total, steps, resultRows=[];
+    // 小数：整数部分不够就补 0（0.07 写成 0.07，不是孤零零一个 7）；小数位数不够的末尾添 0，用灰色画
+    const pad=n=>String(n).padStart(dec+1,"0");
+    const added=[dec-decOf(a),dec-decOf(b)];
     if (op!=="mul") {
-      const len=Math.max(String(A).length,String(B).length,dec+1)+1;
-      const da=digitsOf(A,len), db=digitsOf(B,len), res=Array(len).fill(" ");
+      const len=Math.max(pad(A).length,pad(B).length)+1;
+      const da=pad(A).padStart(len," ").split(""), db=pad(B).padStart(len," ").split(""), res=Array(len).fill(" ");
       let carry=0, k=0;
       for (let i=len-1;i>=0;i--) {
         const x=+(da[i].trim()||0), y=+(db[i].trim()||0);
@@ -2475,7 +2510,7 @@
       }
       total=op==="add"?A+B:A-B;
       const tl=String(total).length, colsUsed=Math.max(String(A).length,String(B).length,tl,dec+1);
-      steps=Math.max(String(A).length,String(B).length)+(op==="add"&&String(total).length>Math.max(String(A).length,String(B).length)?1:0);
+      steps=Math.max(pad(A).length,pad(B).length)+(op==="add"&&pad(total).length>Math.max(pad(A).length,pad(B).length)?1:0);
       // 去掉前面多余的 0
       let firstNon=res.findIndex(c=>c.trim() && c!=="0"); if (step>=steps) for (let i=0;i<len-1;i++) { if (i<firstNon && res[i]==="0" && i<len-1-dec) res[i]=" "; }
       rows=[da,db.map((c,i)=>c),res]; resultRows=[2];
@@ -2495,7 +2530,9 @@
     const cw=Math.min(44,(w-60)/(width+1)), fs=Math.min(30,cw*.8), rh=fs*1.55, L=(w-cw*width)/2+cw*.3, T=Math.max(30,(h-rh*(rows.length+1))/2);
     rows.forEach((r,k)=>{
       const y=T+k*rh+rh*.75+(k>=2?10:0)+(op==="mul"&&k===rows.length-1&&rows.length>3?10:0);
-      r.forEach((c,i)=>{ if (c.trim()) label(L+i*cw+cw/2,y,c,fs,"middle",resultRows.includes(k)&&k>=2?"#1f7a6d":ink); });
+      r.forEach((c,i)=>{ if (!c.trim()) return;
+        const filler=op!=="mul" && k<2 && i>=width-added[k];   // 末尾添上的 0
+        label(L+i*cw+cw/2,y,c,fs,"middle",filler?"#9aa8b4":resultRows.includes(k)&&k>=2?"#1f7a6d":ink); });
       if (dec && k!==opRow+99) { const x=L+(width-dec)*cw; if (r.some(c=>c.trim())) label(x,y,".",fs,"middle",resultRows.includes(k)&&k>=2?"#1f7a6d":ink); }
       if (k===opRow) { label(L-cw*.2,y,sym,fs,"middle",ink); line(L-cw*.6,T+(k+1)*rh+4,L+width*cw,T+(k+1)*rh+4,ink,2.5); }
       if (op==="mul" && rows.length>3 && k===rows.length-2) line(L-cw*.6,T+(k+1)*rh+12,L+width*cw,T+(k+1)*rh+12,ink,2);
@@ -2505,9 +2542,9 @@
       if (m==="1") label(x,T+2*rh+1,"1",fs*.42,"middle","#a53b32"); else dot(x,T+rh*.05,3.5,"#a53b32"); });
     const fmtNum=n=>dec?(n/10**dec).toFixed(dec):String(n);
     const done=step>=steps;
-    result([fmtNum(A)+" "+sym+" "+fmtNum(op==="mul"?B:B)+" = "+(done?fmtNum(total):"？"),"第 "+Math.min(step,steps)+" / "+steps+" 步"],
+    result([String(a)+" "+sym+" "+String(b)+" = "+(done?fmtNum(total):"？"),"第 "+Math.min(step,steps)+" / "+steps+" 步"],
       {add:"相同数位对齐，从个位加起；哪一位相加满十，就向前一位进 1（红色小 1）"+(dec?"。小数加减法先把小数点对齐":""),
-       sub:"相同数位对齐，从个位减起；哪一位不够减，就从前一位退 1 当 10 再减（被减数上的红点表示退过位）"+(dec?"。小数加减法先把小数点对齐":""),
+       sub:"相同数位对齐，从个位减起；哪一位不够减，就从前一位退 1 当 10 再减（被减数上的红点表示退过位）"+(dec?"。小数加减法先把小数点对齐"+(added[0]>0?"，被减数小数位数不够的，在末尾添 0（灰色）再减":""):""),
        mul:"用第二个因数每一位上的数分别去乘第一个因数，乘到哪一位，积的末位就和那一位对齐，最后把几次乘得的积加起来"}[op]);
     return null;
   }
@@ -2888,10 +2925,12 @@
     line(...ends[0],...ends[1],ink,5); dot(cx,py,6,gold,ink,2);
     const pans=ends.map(([x,y])=>{ const pyy=y+46; line(x,y,x-pw/2+8,pyy,"#8a9aa8",1.2); line(x,y,x+pw/2-8,pyy,"#8a9aa8",1.2);
       svg("path",{d:`M${x-pw/2},${pyy} Q${x},${pyy+16} ${x+pw/2},${pyy} Z`,fill:"#d7e3e8",stroke:ink,"stroke-width":2}); return [x,pyy]; });
+    const hits=[];   // 画出来的每个砝码、x 盒子，点的时候按它判断点中了什么
     const pile=([x,y],items)=>{   // 物品从盘子往上一排排放
       const sz=Math.max(12,Math.min(22,pw/8)), per=Math.max(1,Math.floor((pw-10)/(sz+3)));
       items.forEach((k,i)=>{ const row=Math.floor(i/per), inRow=Math.min(per,items.length-row*per), col=i%per;
         const ix=x+(col-(inRow-1)/2)*(sz+3), iy=y-4-row*(sz+3)-sz/2;
+        hits.push({kind:k,x:ix,y:iy,r:sz/2+4});
         if (k==="x") { grab(svg("rect",{x:ix-sz/2-2,y:iy-sz/2-2,width:sz+4,height:sz+4,rx:3,fill:"#9fd3c7",stroke:ink,"stroke-width":1.5})); label(ix,iy+sz*.3,"x",sz*.8,"middle",ink); }
         else { grab(dot(ix,iy,sz/2,gold,ink,1.2)); label(ix,iy+sz*.25,"1",sz*.6,"middle",ink); } });
     };
@@ -2903,7 +2942,13 @@
     else if (divOn&&both) vals.push("检验："+(A===1?"":A)+"×"+fmt(X)+(B?" + "+B:"")+" = "+C);
     else if (sub) vals.push("两边同时去掉 "+sub+" 个，天平还平衡");
     result(vals,k<B?"点一个砝码，两边各拿走一个":k<last?"砝码拿完了，点 x 盒子，把两边平均分成 "+A+" 份":"等式两边同时减去同一个数、同时除以同一个不为 0 的数，等式仍然成立");
-    return (px,py,first)=>first && k<last ? {k:k+1} : {};
+    // 点对了才往下走：先点砝码（两边各拿走一个），砝码拿完再点 x 盒子（两边平均分）。点错的东西不动
+    return (px,py,first)=>{
+      if (!first || k>=last) return {};
+      const hit=hits.find(o=>Math.hypot(px-o.x,py-o.y)<=o.r);
+      if (!hit) return {};
+      return (k<B ? hit.kind===1 : hit.kind==="x") ? {k:k+1} : {};
+    };
   }
 
   // ---------- 测量和单位：用刻度尺量长度；单位换算的阶梯 ----------
@@ -3798,8 +3843,9 @@
     case "conic": {
       const mode=spec.mode||"ellipse";
       if (mode==="parabola") { control("p","p",.5,6,spec.p ?? 2,fmt,.5); param("t",-90,90,40); break; }
-      control("a","a",1,6,spec.a ?? (mode==="ellipse"?5:2),fmt,.5);
-      control("b","b",1,6,spec.b ?? (mode==="ellipse"?3:1.5),fmt,.5);
+      // 椭圆的两个滑块叫横半轴、纵半轴：哪个长，哪个才是课本里的 a
+      control("a",mode==="ellipse"?"横半轴（x 轴方向）":"a",1,6,spec.a ?? (mode==="ellipse"?5:2),fmt,.5);
+      control("b",mode==="ellipse"?"纵半轴（y 轴方向）":"b",1,6,spec.b ?? (mode==="ellipse"?3:1.5),fmt,.5);
       if (mode==="ellipse") param("t",0,359,60); else param("t",-100,100,30);
       break;
     }
@@ -3918,6 +3964,9 @@
       if (mode==="sound") { control("A","振幅（响度）",1,5,spec.amplitude||3,n=>n+" 格"); control("f","频率（音调）",100,1000,spec.frequency||400,n=>n+" Hz",100); }
       else if (mode==="rope") { control("A","振幅",1,4,spec.amplitude||2,n=>n+" cm"); control("lam","波长",5,40,spec.wavelength||20,n=>n+" cm",5);
         control("f","频率",5,20,10,n=>fmt(n/10)+" Hz",1); }
+      // 纵波的振幅不能超过 λ/2π，不然相邻质点会互相穿过去：振幅 1–2 cm，波长至少 15 cm
+      else if (mode==="longitudinal") { control("A","振幅",1,2,spec.amplitude||2,n=>n+" cm"); control("lam","波长",15,40,spec.wavelength||20,n=>n+" cm",5);
+        control("f","频率",5,20,5,n=>fmt(n/10)+" Hz",1); }
       else { control("A","振幅",1,5,spec.amplitude||3,n=>n+" cm"); control("T","周期",10,40,20,n=>fmt(n/10)+" s",5); }
       break;
     }

@@ -501,7 +501,17 @@ class Demo(unittest.TestCase):
         out = self.run_cli("kg.py", "node", "physics_8b_rjb_cpt59")
         self.assertEqual(out["demo"][0]["type"], "buoyancy")
         self.assertIn("不用等孩子要", out["demoHint"])
-        self.assertIn("demo", panel.INSTRUCTIONS)
+        self.assertEqual(out["demoPlan"], "open")
+        self.assertIn("demoPlan", panel.INSTRUCTIONS)
+        # 每一关都返回 demo，所以任何给 AI 的说明都不能写成「返回 demo 就开图」，只能看 demoPlan
+        for path in [SKILL / "SKILL.md", SKILL / "learn/explain.md", SKILL / "build/demo.md", SCRIPTS / "mcp_server.py"]:
+            text = path.read_text()
+            self.assertNotRegex(text, r"返回 ?`?demo`? ?(的关卡|时)", path.name)
+            self.assertIn("demoPlan", text, path.name)
+        # 地图上的画板名字跟着参数走：凹透镜叫凹透镜，不叫凸透镜
+        concave = demo.suggest(X.Graph("physics"), "physics_8a_rjb_cpt96")
+        self.assertEqual(demo.plan(concave), ("open", "凹透镜成像"))
+        self.assertEqual(demo.plan(demo.suggest(X.Graph("math"), "math_1b_rjb_cpt49"))[0], "talk")
 
     def test_teacher_can_read_board_state_without_grading(self):
         self.run_cli("learner.py", "init", "--nickname", "小禾", "--birth", "2018-03", "--grade", "3",
@@ -604,6 +614,21 @@ class BoardChoice(unittest.TestCase):
         ("chemistry", "溴乙烷", "organic", {"molecule": "bromoethane"}, ""),
         ("chemistry", "复分解反应", "concept", {}, ""),
         ("chemistry", "相对分子质量", "concept", {}, ""),
+        # 第二轮复查
+        ("physics", "纵波", "wave", {"mode": "longitudinal"}, "纵波"),
+        ("physics", "加速度", "series", {}, "速度每秒增加"),
+        ("physics", "速度", "series", {}, "每秒前进"),
+        ("chemistry", "化学反应速率", "series", {}, "浓度"),
+        ("math", "不等式", "concept", {}, ""),
+        ("math", "不等式的性质3", "concept", {}, ""),
+        ("math", "二元一次方程组", "concept", {}, ""),
+        ("math", "解一元一次方程", "balance", {}, ""),
+        ("math", "列竖式计算小数乘法", "concept", {}, ""),
+        ("math", "列竖式计算小数加减法", "column", {"a": 8.5, "b": 2.76}, "小数"),
+        ("math", "导数绝对值与函数图象陡峭程度", "concept", {}, ""),
+        ("math", "二项式展开式的通项", "concept", {}, ""),
+        ("chemistry", "元素质量分数", "concept", {}, ""),
+        ("chemistry", "根据质量分数计算分子中原子个数", "concept", {}, ""),
     ]
 
     def test_golden_table(self):
@@ -620,6 +645,18 @@ class BoardChoice(unittest.TestCase):
         self.assertEqual(len(aerobic["items"]), 3)
         self.assertFalse(any("无氧" in s["label"] + s["note"] for s in aerobic["items"]))
 
+    def test_unsure_matches_are_left_to_the_agent(self):
+        """名字只是沾边的（电磁波拿绳上的横波、函数建模拿一次函数）不自动开，交给 AI 判断；字面撞上的直接不配。"""
+        for subject, name in [("physics", "电磁波通信"), ("math", "函数建模"), ("physics", "密度随温度变化"),
+                              ("biology", "发酵工程"), ("biology", "融合遗传"), ("biology", "兴奋剂/毒品对神经系统的作用位点（突触）")]:
+            with self.subTest(name=name):
+                g = demo.graph(subject)
+                i = next(i for i, n in g.nodes.items() if n["name"] == name)
+                self.assertEqual(demo.plan(demo.suggest(g, i))[0], "judge")
+        # 「判断路径」里的「断路」、「对称成像规律」里的「成像规律」不能当成电路、凸透镜
+        self.assertNotEqual(first_board("physics", "分解位移并用功的叠加判断路径无关")["type"], "circuit")
+        self.assertNotEqual(first_board("physics", "对称成像规律")["type"], "lens")
+
     def test_only_name_matches_open_by_themselves(self):
         """按知识点名字配上的专门画板才让 AI 主动开；按小节、单元配的让 AI 判断；只有知识关系图的以对话为主。"""
         self.assertEqual(first_board("math", "加法的含义")["match"], "name")
@@ -627,7 +664,7 @@ class BoardChoice(unittest.TestCase):
             g = demo.graph(subject)
             levels = {t["match"] for i, n in list(g.nodes.items())[:400] if n["kind"] in ("concept", "skill")
                       for t in demo.suggest(g, i)[:1]}
-            self.assertLessEqual(levels, {"name", "section", "unit", "fallback"})
+            self.assertLessEqual(levels, {"name", "weak", "section", "unit", "fallback"})
 
 
 @unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0 if
@@ -702,6 +739,88 @@ class BoardMath(unittest.TestCase):
         self.assertIn("6/36 = 1/6", dice[0]["value"])
         self.assertIn("1/36", dice[1]["value"])
         self.assertIn("1/36", dice[2]["value"])
+
+    def test_balance_only_moves_on_the_right_object(self):
+        """先点砝码（两边各拿走一个），砝码拿完点 x 盒子（两边平均分）；点错了不动，不能连点同一个盒子得到答案。"""
+        box = {"click": {"tag": "rect", "attr": {"fill": "#9fd3c7"}}}
+        weight = lambda nth=0: {"click": {"tag": "circle", "attr": {"fill": "#ffd447", "stroke-width": "1.2"}, "nth": nth}}
+        r = self._clicks(dict(type="balance", a=2, b=3, c=11, node="math_7b_rjb_cpt66"),
+                         box, box, box, box, weight(), weight(), weight(), weight(), weight(5), box, box)
+        ks = [x["values"]["k"] for x in r]
+        self.assertEqual(ks, [0, 0, 0, 0, 0, 1, 2, 3, 3, 3, 4, 4])
+        self.assertIn("x = 4", r[-1]["value"])
+
+    def _clicks(self, spec, *steps):
+        spec = dict(dict(title="试一试"), **spec)
+        demo.validate(spec)
+        with tempfile.TemporaryDirectory() as d:
+            page = Path(d) / "board.html"
+            page.write_text(demo.render(spec))
+            r = subprocess.run(["node", str(Path(__file__).with_name("demo_dom.js")), str(page)],
+                               input=json.dumps(list(steps)), text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
+        return json.loads(r.stdout)
+
+    def test_magnet_needle_follows_the_poles(self):
+        opposite = {"向右": "向左", "向左": "向右", "向上": "向下", "向下": "向上",
+                    "右上": "左下", "左下": "右上", "左上": "右下", "右下": "左上"}
+        for x, y in [(130, 120), (500, 160), (310, 520), (60, 300), (560, 420)]:   # 画板 620 × 600 上的几个位置
+            r = self._clicks(dict(type="magnet", mode="bar", node="physics_9_rjb_cpt129"),
+                             {"drag": {"knob": "px", "to": [x, y]}}, {"set": {"dir": 1}})
+            before, after = (x["value"].split("：")[1] for x in r[1:])
+            self.assertEqual(after, opposite[before], (x, y))
+
+    def test_genetics_gametes_follow_the_parents(self):
+        node = dict(node="biology_bx2_rjb_cpt19")
+        cross = self.board(dict(type="genetics", p1="Dd", p2="dd", **node))[0]
+        self.assertIn("Dd 产生 D、d 两种配子", cross["note"])
+        self.assertIn("dd 只产生 d 一种配子", cross["note"])
+        self.assertIn("测交", cross["note"])
+        self.assertIn("1:1", cross["value"])
+        self.assertIn("两个亲本都产生 D、d 两种配子", self.board(dict(type="genetics", p1="Dd", p2="Dd", **node))[0]["note"])
+        two = self.board(dict(type="genetics", mode="two", p1="YyRr", p2="yyrr", **node))[0]
+        self.assertIn("yyrr 只产生 yr 一种配子", two["note"])
+        self.assertIn("1:1:1:1", two["value"])
+        self.assertNotIn("9 : 3 : 3 : 1", two["note"])
+
+    def test_ellipse_a_is_the_long_semi_axis(self):
+        tall = self.board(dict(type="conic", mode="ellipse", a=5, b=6, node="math_xzxbx1_rjb_cpt1"))[0]["value"]
+        self.assertIn("y²/36 + x²/25 = 1", tall)
+        self.assertIn("= 2a（a = 6）", tall)
+        self.assertIn("|PF₁| + |PF₂| = 12", tall)
+        wide = self.board(dict(type="conic", mode="ellipse", a=5, b=3, node="math_xzxbx1_rjb_cpt1"))[0]["value"]
+        self.assertIn("x²/25 + y²/9 = 1", wide)
+        self.assertIn("e = c/a = 0.8", wide)
+
+    def test_decimal_column_writes_every_place(self):
+        """0.07 + 0.02 的竖式要写出个位和十分位的 0，7 才在百分位。"""
+        def rows(out):
+            got = {}
+            for x, y, t in out["texts"]:
+                got.setdefault(y, []).append((x, t))
+            return ["".join(t for _, t in sorted(v)) for _, v in sorted(got.items())]
+        r = self.board(dict(type="column", op="add", a=0.07, b=0.02, node="math_4b_rjb_cpt1"), {"step": 3})
+        self.assertIn("0.07 + 0.02 = 0.09", r[1]["value"])
+        lines = rows(r[1])
+        for want in ("0.07", "+0.02", "0.09"):
+            self.assertTrue(any(want in line for line in lines), lines)
+        sub = self.board(dict(type="column", op="sub", a=8.5, b=2.76, node="math_5a_rjb_cpt1"), {"step": 3})
+        self.assertIn("8.5 − 2.76 = 5.74", sub[1]["value"])
+        self.assertTrue(any("8.50" in line for line in rows(sub[1])))
+        self.assertIn("末尾添 0", sub[1]["note"])
+
+    def test_new_presets_are_physically_right(self):
+        accel = first_board("physics", "加速度")["spec"]
+        vs = [p["y"] for p in accel["points"]]
+        self.assertEqual({b - a for a, b in zip(vs, vs[1:])}, {2})          # 每秒增加 2 m/s
+        rate = first_board("chemistry", "化学反应速率")["spec"]
+        cs = [p["y"] for p in rate["points"]]
+        drops = [a - b for a, b in zip(cs, cs[1:])]
+        self.assertTrue(all(d > 0 for d in drops) and drops == sorted(drops, reverse=True))   # 浓度减小，越来越慢
+        self.assertIn("0.6 mol/(L·min)", rate["points"][1]["note"])
+        wave = self.board(first_board("physics", "纵波")["spec"])[0]
+        self.assertIn("密部", wave["note"])
+        self.assertIn("同一直线", wave["note"])
 
     def test_low_grade_boards_keep_explanations_short(self):
         """一到四年级的画板只留短的操作提示，规律和公式交给左边的老师一步步讲。"""

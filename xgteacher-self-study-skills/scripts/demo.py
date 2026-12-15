@@ -121,7 +121,7 @@ MOLECULE_WORDS = [("溴乙烷|卤代|卤素原子|消去", "bromoethane"), ("苯
 REACTIONS = ("h2o", "co2", "co", "p2o5", "mgo", "fe3o4", "ch4", "c2h5oh", "h2o2", "kclo3", "kmno4", "electrolysis",
              "caco3", "fe2o3", "fecuso4", "neutral", "nah2o", "cl2naoh", "nh3")
 # 知识点名字里的关键词 → 用哪个反应来配平（先对上的先用）
-REACTION_WORDS = [("氢气在氯气|氯化氢|卤素|不支持燃烧|对燃烧的影响", None), ("乙醇", "c2h5oh"), ("甲烷|天然气", "ch4"), ("过氧化氢", "h2o2"), ("氯酸钾", "kclo3"), ("高锰酸钾", "kmno4"),
+REACTION_WORDS = [("氢气在氯气|氯化氢|卤素|不支持燃烧|对燃烧的影响|速率|平衡|限度|反应热|焓", None), ("乙醇", "c2h5oh"), ("甲烷|天然气", "ch4"), ("过氧化氢", "h2o2"), ("氯酸钾", "kclo3"), ("高锰酸钾", "kmno4"),
                   ("电解水|水的组成|水的电解", "electrolysis"), ("大理石|石灰石|碳酸钙|二氧化碳的制取|制取二氧化碳", "caco3"),
                   ("炼铁|一氧化碳还原|氧化铁", "fe2o3"), ("硫酸铜|置换|金属活动性", "fecuso4"), ("中和|酸和碱|酸碱", "neutral"),
                   ("钠", "nah2o"), ("氯气", "cl2naoh"), ("合成氨|氨", "nh3"), ("红磷|磷", "p2o5"), ("镁", "mgo"),
@@ -419,17 +419,18 @@ def validate(spec):
         if "balanced" in spec and type(spec["balanced"]) is not bool:
             raise ValueError("balanced 写 true（一开始就是配平好的）或 false（系数都从 1 开始）")
     elif kind == "wave":
-        option("mode", ("sound", "rope", "spring"))
+        option("mode", ("sound", "rope", "longitudinal", "spring"))
         mode = spec.get("mode", "sound")
-        top = {"sound": 5, "rope": 4, "spring": 5}[mode]
+        top = {"sound": 5, "rope": 4, "longitudinal": 2, "spring": 5}[mode]
         if "amplitude" in spec:
             integer("amplitude", 1, top)
         if "frequency" in spec:
             if mode != "sound" or type(spec["frequency"]) is not int or spec["frequency"] % 100 or not 100 <= spec["frequency"] <= 1000:
                 raise ValueError("frequency 只用在 mode: sound，写 100 到 1000，每格 100（Hz）")
         if "wavelength" in spec:
-            if mode != "rope" or type(spec["wavelength"]) is not int or spec["wavelength"] % 5 or not 5 <= spec["wavelength"] <= 40:
-                raise ValueError("wavelength 只用在 mode: rope，写 5 到 40，每格 5（cm）")
+            low = 15 if mode == "longitudinal" else 5
+            if mode not in ("rope", "longitudinal") or type(spec["wavelength"]) is not int or spec["wavelength"] % 5 or not low <= spec["wavelength"] <= 40:
+                raise ValueError("wavelength 只用在 mode: rope（5 到 40）或 longitudinal（15 到 40），每格 5（cm）")
         if "compare" in spec:
             c = spec["compare"]
             if (mode != "sound" or not isinstance(c, dict) or set(c) != {"amplitude", "frequency"}
@@ -811,16 +812,18 @@ SUGGEST = [
      "改振幅和频率，看声音的波形怎么变"),
     ("physics", (), r"简谐|机械振动|振子|回复力|单摆|受迫振动|共振|阻尼", "wave", "看振子来回振动和它的位移—时间图像",
      {"mode": "spring", "title": "弹簧振子"}),
-    ("physics", (), r"^(?!.*(辐射)).*(机械波|横波|纵波|波长|波速|波峰|波谷|波的|简谐波|电磁波|干涉|衍射|多普勒)", "wave", "改波长和频率，看绳上的波怎么传、质点怎么振动",
+    ("physics", (), r"纵波|疏部|密部", "wave", "看一排质点左右振动，找密部和疏部",
+     {"mode": "longitudinal", "title": "纵波：密部和疏部"}),
+    ("physics", (), r"^(?!.*(辐射|纵波|疏部|密部)).*(机械波|横波|波长|波速|波峰|波谷|波的|简谐波|电磁波|干涉|衍射|多普勒)", "wave", "改波长和频率，看绳上的波怎么传、质点怎么振动",
      {"mode": "rope", "title": "绳上的横波"}),
     ("physics", (), r"欧姆|电阻|电压|变阻器|伏安|电功率|额定|实际功率", "ohm", "改电压、换电阻、拖变阻器，看电流表、电压表怎么变"),
     ("physics", (), r"凹透镜|近视|发散透镜", "lens", "拖蜡烛，看凹透镜总是成正立、缩小的虚像", {"title": "凹透镜成像", "lens": "concave"}),
-    ("physics", (), r"凸透镜|透镜|焦点|焦距|成像规律|照相机|投影仪|放大镜|眼睛|眼镜|近视|远视|显微镜|望远镜", "lens", "拖蜡烛，看像在哪、正立还是倒立、放大还是缩小"),
+    ("physics", (), r"^(?!.*对称).*(凸透镜|透镜|焦点|焦距|成像规律|照相机|投影仪|放大镜|眼睛|眼镜|近视|远视|显微镜|望远镜)", "lens", "拖蜡烛，看像在哪、正立还是倒立、放大还是缩小"),
     ("physics", (), r"^(?!.*(凸面镜|凹面镜|全反射|临界角|光导纤维|光疏|光密)).*(反射|镜面|平面镜)", "optics", "拖光源，看反射角和入射角"),
     ("physics", (), r"折射|全反射|临界角|光导纤维|光疏|光密|看起来变浅", "optics", "拖光源，看光从空气进水时怎么偏折",
      {"title": "光的折射", "mode": "refract", "angle": 40}),
-    ("physics", (), r"电路|串联|并联|开关|电流|通路|断路|短路", "circuit", "合开关、拧灯泡，看电流怎么走、哪些灯亮"),
-    ("physics", (), r"^(?!.*(力|质量)).*(速度|匀速直线|变速直线|运动的快慢|测量平均速度)", "series", "在路程—时间图上一个点一个点看，每秒走多远", SERIES_SPEED),
+    ("physics", (), r"^(?!.*路径).*(电路|串联|并联|开关|电流|通路|(?<!判)断路|短路)", "circuit", "合开关、拧灯泡，看电流怎么走、哪些灯亮"),
+    ("physics", (), r"^(?!.*(力|质量|加速度|匀变速|速度变化|速度随时间|速度—时间|速度-时间|角速度|线速度|切线|平抛|分解)).*(速度|匀速直线|变速直线|运动的快慢|测量平均速度)", "series", "在路程—时间图上一个点一个点看，每秒走多远", SERIES_SPEED),
     ("physics", (), r"^(?!.*(三极管)).*(熔化|凝固|晶体|熔点|凝固点)", "series", "沿着温度—时间图看，冰熔化时温度为什么不变", SERIES_MELT),
     ("physics", (), r"沸腾|沸点|汽化", "series", "沿着温度—时间图看，水沸腾以后温度还升不升", SERIES_BOIL),
     ("physics", (), r"密度|质量与体积", "series", "看质量—体积图：同种物质，质量和体积成正比", SERIES_DENSITY),
@@ -829,7 +832,7 @@ SUGGEST = [
     ("physics", (), r"原子的核式结构|原子结构|原子核的组成|质子|中子|同位素|核子|核外电子", "atom", "改质子数、中子数、电子数，看原子核和核外电子"),
     ("chemistry", (), r"化学方程式|质量守恒|配平|化合反应|分解反应|置换反应|复分解反应|燃烧|氧气的化学性质|中和反应|化学反应",
      "reaction", "改系数，看反应前后每种原子的个数和总质量"),
-    ("chemistry", (), r"^(?!.*(结构|高分子|相对分子|分子式|极性|晶体|空间|手性|超分子|大分子|有机|键|质谱|膜|焓|活化|识别|修饰|导电|模型|目标)).*(分子|微观粒子|微粒|间隔|扩散|热胀冷缩|三态|物质的聚集状态)", "particles", "改温度，看分子怎么运动、间距怎么变"),
+    ("chemistry", (), r"^(?!.*(质量分数|结构|高分子|相对分子|分子式|极性|晶体|空间|手性|超分子|大分子|有机|键|质谱|膜|焓|活化|识别|修饰|导电|模型|目标)).*(分子|微观粒子|微粒|间隔|扩散|热胀冷缩|三态|物质的聚集状态)", "particles", "改温度，看分子怎么运动、间距怎么变"),
     ("physics", (), r"分子|扩散|热运动|内能|物态的微观|固态|液态|气态|布朗运动", "particles", "改温度，看分子怎么运动、间距怎么变"),
     ("physics", (), r"气体的压强|气体压强|理想气体|查理定律|盖-吕萨克|等容|等压|气体实验定律", "particles", "推活塞、改温度，看分子撞器壁的快慢和压强",
      {"mode": "gas"}),
@@ -840,12 +843,12 @@ SUGGEST = [
      "organic", "换分子、换球棍模型，看结构和官能团"),
     ("chemistry", (), r"^(?!.*(腐蚀|安全|潮解|变质|反应|硫酸盐|硫酸钙|硫酸钡|硫酸铜|脂肪酸|核酸|核苷酸|磷酸|乳酸|高锰酸钾|重铬酸钾|电池|工业|制备|氧化性|脱水|吸水|亚硫酸|硫代|水化物|皂化|胺|甲酸|SO|次氯酸|纯碱|石灰乳|氧化物|水解|电离程度|导电)).*(酸碱性|酸碱度|pH|指示剂|石蕊|酚酞|中和|酸性|碱性|酸雨|常见的酸|常见的碱|酸$|碱$|盐酸|硫酸|氢氧化钠|氢氧化钙)", "ph",
      "改 pH、换指示剂，看颜色和酸碱性"),
-    ("chemistry", (), r"^(?!.*(安全|浓硫酸|二氧化碳|置换|导电|丁达尔|胶体|沉淀|电解|配合物|银氨|褪色|不饱和烃|碳酸钠|漂白|硫化钠|氯化铁|共价键|氢键|蛋白质|糖|过滤|蒸发|氨的|NaCl|CuCl|电荷守恒|转移)).*(溶液|溶质|溶剂|质量分数|饱和|稀释|浓溶液|稀溶液|溶解性|溶解|配制|乳化|乳浊液|悬浊液)", "solution",
+    ("chemistry", (), r"^(?!.*(元素|化学式|原子|安全|浓硫酸|二氧化碳|置换|导电|丁达尔|胶体|沉淀|电解|配合物|银氨|褪色|不饱和烃|碳酸钠|漂白|硫化钠|氯化铁|共价键|氢键|蛋白质|糖|过滤|蒸发|氨的|NaCl|CuCl|电荷守恒|转移)).*(溶液|溶质|溶剂|质量分数|饱和|稀释|浓溶液|稀溶液|溶解性|溶解|配制|乳化|乳浊液|悬浊液)", "solution",
      "改溶质和水的质量，看质量分数和饱和"),
     ("biology", (), r"酸雨|pH", "ph", "改 pH，看酸碱性"),
     ("math", ("math_1", "math_2", "math_3", "math_4", "math_5", "math_6"), r"单位换算|进率|千米|厘米|毫米|分米|^米$|吨|千克|^克$|克与千克|公顷|平方千米|^亩$|面积单位|体积单位|容积单位|^升|毫升|"
      r"人民币|元、角|角、分|^秒$|时、分、秒|质量单位|长度单位|净含量|测量长度|尺子|估测长度|量长度", "measure", "拖铅笔量一量，点单位格子看换算"),
-    ("math", ("math_4", "math_5", "math_7"), r"^(?!.*次品).*(等式|方程|天平|等量)", "balance", "两边同时去掉、同时平均分，看天平怎样保持平衡"),
+    ("math", ("math_4", "math_5", "math_7"), r"^(?!.*(次品|不等|二元|三元|方程组|图象|图像|分式|二次)).*(等式|方程|天平|等量)", "balance", "两边同时去掉、同时平均分，看天平怎样保持平衡"),
     ("math", ("math_3", "math_bx1"), r"集合|交集|并集|补集|维恩|韦恩|子集|全集|重叠", "venn", "换着看交集、并集、补集"),
     ("math", ("math_6",), r"正比例", "function", "改 k，看正比例的图像是过原点的直线",
      {"title": "正比例", "form": "linear", "params": {"k": 2, "b": 0}, "fixed": ["b"]}),
@@ -882,7 +885,7 @@ SUGGEST = [
     # 函数图只会画一次、二次、反比例；指数、对数、三角函数等不硬套，交给知识关系图和对话
     ("math", (), r"^(?!.*(指数|对数|三角|正弦|余弦|正切|幂函数|sin|cos|tan|导数|导函数|数列)).*函数", "function", "改一个参数看图像怎么变"),
     ("math", (), r"分数|分母|分子|几分之", "fraction", "在纸带或圆饼上涂一涂"),
-    ("math", (), r"数轴|相反数|绝对值|负数|有理数", "numberline", "在数轴上走一走"),
+    ("math", (), r"^(?!.*(导数|指数|幂)).*(数轴|相反数|绝对值|负数|有理数)", "numberline", "在数轴上走一走"),
     ("math", (), r"三角形", "triangle", "拖顶点，看内角和、边长、面积"),
     ("math", (), r"^(?!.*(圆|梯形|平行四边形|三角形|扇形|组合图形|表面积|压强)).*(长方形|正方形|周长|面积)", "rectangle", "拉长边，看面积和周长怎么变"),
     ("math", ("math_1", "math_2", "math_3", "math_4"), r"^(?!.*(速度|路程|安排|优化|单位换算)).*(钟|时、分|几时|经过的时间|时间)", "clock", "拖分针，看时针跟着走多少"),
@@ -1042,6 +1045,29 @@ def cell_spec(example, name):
     return out
 
 
+def plan(tips):
+    """这一关怎么用画板，三档：
+    open  按知识点名字配上的专门画板，新授一开始就主动打开；
+    judge 按小节、单元名字配上的，不一定贴合，AI 先判断合不合适；
+    talk  只有知识关系图，以一问一答为主。
+    返回 (档, 画板名字)。名字用画板标题（凹透镜就叫「凹透镜成像」），没有标题用画板种类名。"""
+    first = next((t for t in tips if t["spec"]), None)
+    if not first or first["type"] == "concept":
+        return "talk", ""
+    name = first["spec"].get("title") or LABELS[first["type"]]
+    return ("open" if first["match"] == "name" else "judge"), name
+
+
+# 知识点名字对上了规则，但画板只是沾边（电磁波拿绳上的横波、函数建模拿一次函数图）：降成「AI 先判断」，不自动开
+WEAK = {
+    "physics": r"电磁波|磁浮|磁悬浮|磁记录|磁性材料|电磁现象|交变电流|射频|热效应|家庭电路|空气开关|总开关|惯性参考系|非惯性|日心说|地心说|重力加速度|密度随温度",
+    "math": r"古埃及|方程的图象|模型|建模|复合函数|链式法则|正态|零点存在|分段函数",
+    "chemistry": r"乳浊液|悬浊液|乳化|植物激素|聚丙烯|聚氯乙烯|氨基酸|蛋白质|温室效应|危险|爆炸|水解|物理性质|工业应用",
+    "biology": r"融合遗传|染色体组|倍性|多倍体|基因型频率|发酵工程|工业|食品添加剂|微生物培养|混合菌种|条件优化|过程监测|"
+               r"疫苗|HIV|免疫缺陷|基于证据|兴奋剂|毒品|记忆|进化研究的证据|进化的大致历程|乙烯利|缓冲|衰老|红外|数量特征|酶制剂",
+}
+
+
 def suggest(graph, node):
     """这一关有没有现成的画板：最多两种，带能直接用的参数。"""
     n = graph.nodes.get(node) or {}
@@ -1088,7 +1114,9 @@ def suggest(graph, node):
                             if word == "mul" and "一位数" in n.get("name", ""):
                                 example["b"] = 3
                             if "小数" in n.get("name", ""):
-                                example.update({"sub": {"a": 8.5, "b": 2.76}, "mul": {"a": 236, "b": 15}}[word])
+                                if word == "mul":
+                                    continue   # 竖式板的乘法只算整数，小数乘法不拿整数乘法凑数
+                                example.update(a=8.5, b=2.76, title="小数减法竖式")
                         if kind == "position" and word in ("pair", "coord"):
                             example["title"] = "用数对表示位置" if word == "pair" else "平面直角坐标系"
                         if kind == "chance" and word == "two":
@@ -1155,7 +1183,10 @@ def suggest(graph, node):
                     elif book == "1":
                         example.update(places=2, number=36, title="100 以内的数")
                 elif kind == "column" and "小数" in n.get("name", ""):
-                    example.update(a=3.45, b=1.8)
+                    # 竖式板的乘法只算整数，小数乘法不拿整数乘法凑数
+                    if example.get("op") == "mul":
+                        continue
+                    example.update(a=3.45, b=1.8, title="小数加法竖式")
                 elif kind == "organic":
                     molecule = next((m for w, m in MOLECULE_WORDS if re.search(w, n.get("name", ""))), None)
                     if molecule is None:
@@ -1192,6 +1223,8 @@ def suggest(graph, node):
                 break
         if out:
             break
+    if out and out[0]["match"] == "name" and graph.subject in WEAK and re.search(WEAK[graph.subject], n.get("name", "")):
+        out[0]["match"] = "weak"
     # 没有现成参数的（逐步图、一般数据图要按这一关的内容写）或者什么都没对上：保底给知识关系图，参数图谱自己填
     if not any(o["spec"] for o in out):
         out = out[:1] + [{"type": "concept", "use": CONCEPT_USE, "match": "fallback",

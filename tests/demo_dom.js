@@ -149,6 +149,8 @@ function reading() {
     note: doc.getElementById("note").textContent,
     text: last.text || "",
     values: last.values || {},
+    // 画板上写的字：[x, y, 字]，用来核对竖式每一位写了什么
+    texts: doc.getElementById("plot").all(n => n.tagName === "TEXT").map(n => [Math.round(+n.attrs.x), Math.round(+n.attrs.y), n.textContent]),
   };
 }
 
@@ -159,9 +161,36 @@ for (const s of scripts) {
 const main = scripts.reduce((a, b) => (b.length > a.length ? b : a), "");
 (0, eval)(main);
 
+// 点画板上的一个东西：{"click": {"tag": "circle", "attr": {"fill": "#ffd447"}, "nth": 0}}，点它的中心
+function click(sel) {
+  const plot = doc.getElementById("plot");
+  const found = plot.all(n => n.tagName === sel.tag.toUpperCase() && Object.entries(sel.attr || {}).every(([k, v]) => n.attrs[k] === String(v)));
+  const el = found[sel.nth || 0];
+  if (!el) throw new Error("画板上没有 " + JSON.stringify(sel));
+  const a = el.attrs;
+  const x = "cx" in a ? +a.cx : +a.x + (+a.width || 0) / 2, y = "cy" in a ? +a.cy : +a.y + (+a.height || 0) / 2;
+  const board = doc.getElementById("board");
+  const e = { isPrimary: true, button: 0, pointerId: 1, clientX: x, clientY: y, target: el, preventDefault() {}, stopPropagation() {} };
+  board.onpointerdown(e);
+  if (board.onpointerup) board.onpointerup(e);
+}
+
+// 拖图上的黄点：{"drag": {"knob": "px", "to": [x, y]}}，从黄点按下，移到 (x, y) 松手
+function drag(sel) {
+  const el = doc.getElementById("plot").walk(n => n.attrs["data-knob"] === sel.knob);
+  if (!el) throw new Error("画板上没有黄点 " + sel.knob);
+  const board = doc.getElementById("board");
+  const ev = (x, y) => ({ isPrimary: true, button: 0, pointerId: 1, clientX: x, clientY: y, target: el, preventDefault() {}, stopPropagation() {} });
+  board.onpointerdown(ev(+el.attrs.cx, +el.attrs.cy));
+  board.onpointermove(ev(...sel.to));
+  if (board.onpointerup) board.onpointerup(ev(...sel.to));
+}
+
 const steps = JSON.parse(fs.readFileSync(0, "utf8") || "[]");
 const out = [reading()];
 for (const step of steps) {
+  if (step.click) click(step.click);
+  if (step.drag) drag(step.drag);
   for (const [k, v] of Object.entries(step.set || {})) {
     const input = doc.getElementById("range-" + k);
     if (!input) throw new Error("没有滑块 " + k);

@@ -359,10 +359,9 @@ class Graph:
                                "needs": needs, "unlocksFar": far, **({"sec": sec_of[i]} if i in sec_of else {})})
                 # 这一关配的画板（中文名）。只有知识点名字本身对上的专门画板才写 demo（地图会请 AI 一开始就打开）；
                 # 按小节、单元名字配上的写 demoMaybe（AI 先判断合不合适）；只有知识关系图的两样都不写
-                tip = D.suggest(self, i)
-                first = next((t for t in tip if t["spec"]), None)
-                if first and first["type"] != "concept":
-                    stages[-1]["demo" if first["match"] == "name" else "demoMaybe"] = D.LABELS[first["type"]]
+                how, name = D.plan(D.suggest(self, i))
+                if how != "talk":
+                    stages[-1]["demo" if how == "open" else "demoMaybe"] = name
             nxt = []
             for t in self.out["leads_to"].get(ch["id"], []):
                 if t in self.chapter:
