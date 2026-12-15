@@ -1233,8 +1233,10 @@ function XGPractice(D, PANEL) {
       "，用了 " + Math.max(1, Math.round(s.durationMs / 60000)) + " 分钟，看了 " + s.hints + " 次提示。" +
       (s.teacher ? "有 " + s.teacher + (challenge ? " 问" : " 道解答题") + "请你看看我的过程。" : "");
   }
-  // 发给小高老师：点完成页的按钮，弹出小浮窗显示进度。完整记录直接存进学习档案（archive，AI 用 practice.py review 读），
-  // 压缩的学习记录也放进消息里当备份（AI 存档等不到时用 practice.py result 解；抄坏了它会说清楚，不会给一段解不开的字）。
+  // 发给小高老师：点完成页的按钮，弹出小浮窗显示进度。完整记录直接存进学习档案（archive），服务写成 学习档案/练习记录/<练习编号>.md，
+  // 消息里只带这份 MD 的路径（和 practice.py 的 md_rel 同一个规则）；AI 用 practice.py review 等存好、读 MD。
+  // 压缩的学习记录（XGR1）只留给「复制学习记录」这条退路。
+  function mdPath() { return "学习档案/练习记录/" + D.session + ".md"; }
   // 不再先调 xg_save_practice：AI 没在回复时，WorkBuddy 要家长在对话里确认右侧页面的工具调用，确认框又显示不出来，会白等 30 秒。
   function modal(state, title, text, actions, diag) {
     var m = el("sendModal");
@@ -1258,7 +1260,8 @@ function XGPractice(D, PANEL) {
     archive("before");   // 学习台里：先把完整记录交给学习台（不等网络），消息一发出去它就带去存档
     (RECORD ? Promise.resolve(RECORD) : recordText()).then(function (t) {
       RECORD = t;
-      return HOST.say(sendLine() + "（练习编号 " + D.session + "）\n学习记录：" + RECORD);
+      // 消息里不再放几千个字符的压缩记录（太长，AI 转抄容易坏）：完整记录由学习台存进档案，写成一份 MD，消息只带它的路径
+      return HOST.say(sendLine() + "（练习编号 " + D.session + "）\n学习记录：" + mdPath());
     }).then(function () {
       sent = true;
       archive("sent");

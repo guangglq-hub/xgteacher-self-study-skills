@@ -4,7 +4,7 @@
     python3 practice.py collect <练习编号>      找回孩子做完导出的记录文件 → 存进 records/ → 给出评价
     python3 practice.py result "XGR1.…"       孩子粘贴回来的「学习记录」（完整逐题记录）→ 存进 records/ → 评价；抄坏了会说清楚并去自动存档找
     python3 practice.py result XG-7F3A-8-5-7-2 只有结果码时（只有汇总，没有逐题）
-    python3 practice.py review p2026… --wait 30 学习台做完直接存进档案的记录 → 评价（右侧面板首选，不用转抄长串）
+    python3 practice.py review p2026… --wait 30 学习台做完直接存进档案的记录 → 评价，并给出 学习档案/练习记录/<编号>.md（右侧面板首选）
 
 题目数据格式见 build/practice-templates.md。阶段 step：practice 练习 / transfer 举一反三 / diagnose 摸底 / skip 跳关挑战 /
 review 单元复习 / explore 一道难题（后两个是单元小结里的，node 写单元编号）。
@@ -727,6 +727,128 @@ def clean_text(v):
     return v
 
 
+MD_DIR = "练习记录"       # 学习档案/练习记录/<练习编号>.md：给小高老师（和家长）直接读的学习记录，消息里只带这个路径
+TYPE_NAME = {"choice": "单选", "multi": "多选", "truefalse": "判断", "fill": "填空", "match": "连线", "order": "排序", "solve": "解答"}
+
+
+def md_rel(session):
+    """学习记录 MD 相对工作空间的路径。练习页按同样的规则写进消息，所以只看练习编号。"""
+    return f"学习档案/{MD_DIR}/{session}.md"
+
+
+def _answer_text(q):
+    t, a = q.get("type"), q.get("answer")
+    opts = q.get("options") or []
+    letter = lambda k: f"{chr(65 + k)}. {opts[k]}" if isinstance(k, int) and 0 <= k < len(opts) else str(k)  # noqa: E731
+    if t == "choice":
+        return letter(a)
+    if t == "multi":
+        return "；".join(letter(k) for k in (a or []))
+    if t == "truefalse":
+        return "对" if a else "错"
+    if t == "match":
+        return "；".join(f"{x} — {y}" for x, y in (q.get("pairs") or []))
+    if t == "order":
+        return " → ".join(str(x) for x in (q.get("items") or []))
+    if isinstance(a, list):
+        return " 或 ".join(str(x) for x in a)
+    return "" if a is None else str(a) + (q.get("unit") and not str(a).endswith(q.get("unit")) and f" {q['unit']}" or "")
+
+
+def _md(v):
+    """一行里的文字：换行收成「 / 」，竖线转义（不打乱表格）。"""
+    return str(v if v is not None else "").replace("\r", "").replace("\n", " / ").replace("|", "\\|")
+
+
+def trace_markdown(trace, spec, ev, json_rel=None):
+    """把一份逐题记录写成小高老师直接能读的 Markdown：每问的题目、标准答案、每次作答、提示、用时、过程、操作时间线。"""
+    spec = spec or {}
+    s = trace.get("summary") or {}
+    step = trace.get("step")
+    qs = {q.get("qid"): q for q in spec.get("items", [])}
+    L = [f"# 学习记录：{spec.get('title') or STEPS.get(step, '练习')}", ""]
+    L.append(f"- 练习编号：{trace.get('session')}")
+    L.append(f"- 阶段：{STEPS.get(step, step)}（{step}）　知识点 / 单元：{trace.get('node') or '—'}")
+    if trace.get("startedAt") or trace.get("finishedAt"):
+        L.append(f"- 时间：{trace.get('startedAt') or '?'} — {trace.get('finishedAt') or '?'}")
+    L.append(f"- 用时：{ev.get('minutes')} 分钟　看提示：{s.get('hints', 0)} 次")
+    total = s.get("total", 0)
+    res = f"一次就对 {s.get('firstTryCorrect', 0)}/{total}，最后答对 {s.get('finalCorrect', 0)}/{total}" if total else "没有自动判分的题"
+    if s.get("teacher"):
+        res += f"；{s['teacher']} 问等老师批改"
+    L.append(f"- 结果：{res}")
+    if ev.get("rule"):
+        L.append(f"- 判定：{'通过' if ev.get('passed') else ('待老师批改' if ev.get('passed') is None else '没通过')}（{ev['rule']}）")
+    if json_rel:
+        L.append(f"- 完整原始记录（JSON，含全部操作流水）：{json_rel}")
+    scene = next((q.get("scene") for q in spec.get("items", []) if q.get("scene")), None)
+    if scene:
+        L += ["", "## 题目情境", "", str(scene)]
+    for k, t in enumerate(trace.get("items") or []):
+        if not t:
+            continue
+        q = qs.get(t.get("qid"), {})
+        typ = t.get("type") or q.get("type")
+        head = f"第 {t['no']} 题第 {t['part']} 问" if t.get("part") else f"第 {k + 1} 题"
+        state = ("交给老师批改" if t.get("pending") else "一次就对" if t.get("firstTry")
+                 else "第二次改对" if t.get("finalCorrect") else "没答对")
+        L += ["", f"## {head}（{t.get('qid')}，{TYPE_NAME.get(typ, typ or '')}）：{state}", ""]
+        if q.get("q"):
+            L += [f"**题目**：{q['q']}", ""]
+        if typ in ("choice", "multi") and q.get("options"):
+            L += ["**选项**：" + "　".join(f"{chr(65 + i)}. {o}" for i, o in enumerate(q["options"])), ""]
+        if q:
+            ans = _answer_text(q)
+            if ans:
+                L += [f"**标准答案**：{ans}", ""]
+        L += ["| 第几次 | 交的时候 | 作答 | 结果 |", "|---|---|---|---|"]
+        for i, at in enumerate(t.get("attempts") or []):
+            ok = at.get("correct")
+            L.append(f"| {i + 1} | {_sec(at.get('t', 0))} | {_md(at.get('answer'))} | {'交给老师' if ok is None else '对' if ok else '错'} |")
+        extra = [f"提示 {t.get('hints', 0)} 次", f"用时 {_sec(t.get('timeMs', 0))}"]
+        if t.get("awayMs"):
+            extra.append(f"中途离开页面 {round(t['awayMs'] / 1000)} 秒")
+        if typ in ("fill", "solve") and "keys" in t:
+            extra.append(f"改动 {t.get('keys', 0)} 次、删除 {t.get('dels', 0)} 次")
+        L += ["", "- " + "；".join(extra)]
+        pr = process_of(t)
+        if pr:
+            if pr.get("flags"):
+                L.append("- 过程特点：" + "；".join(pr["flags"]))
+            if pr.get("drafts"):
+                d = pr["drafts"]
+                L.append("- 停住过的内容：" + (f"（前面还有 {len(d) - 12} 次）… → " if len(d) > 12 else "") + " → ".join(_md(x) for x in d[-12:]))
+            L.append(f"- 操作时间线：{pr['timeline']}")
+        if t.get("work"):
+            L += ["", "**孩子写 / 说的过程**（每行一步）：", ""] + [f"> {_md(x)}" for x in t["work"]]
+            if t.get("workMath") and t.get("workMath") != t.get("work"):
+                L += ["", "**页面转成的算式**（可能有语音识别错字，按意思读）：", ""] + [f"> {_md(x)}" for x in t["workMath"]]
+        if q.get("steps"):
+            L += ["", "**参考得分点**：", ""] + [f"{i + 1}. {x}" for i, x in enumerate(q["steps"])]
+        if q.get("explain"):
+            L += ["", f"**讲解**：{q['explain']}"]
+    if ev.get("next") or ev.get("solveHow"):
+        L += ["", "## 给小高老师"]
+        if ev.get("solveHow"):
+            L.append(f"- 怎么批改：{ev['solveHow']}")
+        if ev.get("next"):
+            L.append(f"- 下一步：{ev['next']}")
+    return "\n".join(L) + "\n"
+
+
+def write_markdown(lr, trace, spec, ev, json_path=None):
+    """存档时一并写 学习档案/练习记录/<练习编号>.md。返回绝对路径。"""
+    session = str(trace.get("session"))
+    path = os.path.join(lr.dir, MD_DIR, f"{session}.md")
+    rel = os.path.relpath(json_path, os.path.dirname(lr.dir)) if json_path else None
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(trace_markdown(trace, spec, ev, rel))
+    os.replace(tmp, path)
+    return path
+
+
 def save_trace(lr, trace):
     """把一份逐题记录存进 records/ 并评价。粘贴回来的（result）和右侧面板自动发回来的（mcp_server.py）都走这里。"""
     trace = clean_text(trace)
@@ -747,8 +869,9 @@ def save_trace(lr, trace):
             lr.save()
     spec = find_spec(lr, session)
     ev = evaluate(trace, spec)
+    md = write_markdown(lr, trace, spec, ev, dest)
     note_desk_result(lr, session, trace.get("node"), ev.get("passed"))
-    out = dict({"ok": True, "saved": dest, "evaluation": ev}, **mistake_notes(lr, trace, spec))
+    out = dict({"ok": True, "saved": dest, "markdown": md, "evaluation": ev}, **mistake_notes(lr, trace, spec))
     if step == "diagnose" and first and lr.exists:
         out["diagnosisApplied"] = apply_diagnosis_from(lr, ev)
     keep_save_notes(lr, session, {k: v for k, v in out.items() if k in ("mistakes", "diagnosisApplied")})
@@ -832,9 +955,15 @@ def cmd_review(a, lr):
                          "没有或者解不开，请孩子在完成页点「复制学习记录」，原样粘贴过来")})
         sys.exit(3)
     trace = X.read_json(path)
+    spec = find_spec(lr, a.session)
+    ev = evaluate(trace, spec)
+    md = os.path.join(lr.dir, MD_DIR, f"{a.session}.md")
+    if not os.path.exists(md):
+        md = write_markdown(lr, trace, spec, ev, path)
     notes = ((X.load_json(os.path.join(lr.dir, ".xg-desk.json")) or {}).get("results") or {}).get(a.session, {}).get("notes") or {}
-    X.emit(dict({"ok": True, "source": "学习台直接存进档案的记录（逐题完整）", "saved": path,
-                 "evaluation": evaluate(trace, find_spec(lr, a.session))}, **notes))
+    X.emit(dict({"ok": True, "source": "学习台直接存进档案的记录（逐题完整）", "saved": path, "markdown": md,
+                 "read": "讲评时读 markdown 这份学习记录：每问的题目、标准答案、每次作答、提示、用时、过程和操作时间线都在里面",
+                 "evaluation": ev}, **notes))
 
 
 def cmd_code(a, lr):

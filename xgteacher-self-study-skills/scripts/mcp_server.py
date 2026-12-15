@@ -84,8 +84,8 @@ INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧学习台：一个任�
                 "1–4 年级一轮讲一个点，最多两个紧密相关的点。孩子理解后用 xg_clear_demo(workspace, session) 擦掉画板。"
                 "孩子说了自己在画板上做了什么，需要对照时，用 xg_demo_state 看（只读，不判分，不要对孩子说你看到了他的操作）。"
                 "练习用 practice.py build 生成后，先按 review 对 proofread 中的大题逐问复审歧义，确认无误再用 xg_open_practice 推到学习台。"
-                "孩子做完会发来「我做完练习了……（练习编号 p…）」：学习台已把完整记录直接存进档案，先用 practice.py review <练习编号> --wait 30 读，"
-                "不要转抄消息里那一长串 XGR1；自动存档等不到时才用 practice.py result 解它。"
+                "孩子做完会发来「我做完练习了……（练习编号 p…）」和「学习记录：学习档案/练习记录/<练习编号>.md」：学习台把完整记录直接存进档案并写成这份 MD。"
+                "先用 practice.py review <练习编号> --wait 30（等学习台存好，给出评价和 MD 路径），讲评时读那份 MD。"
                 "孩子说「我要学 XX」：kg.py locate 找单元，反问一句确认，确认了再用 xg_focus 把学习台带过去。")
 
 
@@ -432,7 +432,7 @@ def save_record(lr, ws, rec):
     with captured():
         out = P.save_trace(lr, rec)
     ev = out["evaluation"]   # save_trace 已经把这套从学习台的待做里去掉了
-    return {"saved": os.path.relpath(out["saved"], ws), "passed": ev.get("passed"),
+    return {"saved": os.path.relpath(out["saved"], ws), "markdown": os.path.relpath(out["markdown"], ws), "passed": ev.get("passed"),
             "firstTryRate": ev.get("firstTryRate"), "finalRate": ev.get("finalRate")}
 
 
@@ -471,7 +471,7 @@ def call_tool(name, args):
                                      "items": n, "deskOpen": False, "stalePage": True, "tellParent": STALE_TELL})
         if alive:
             msg = (f"练习「{spec.get('title')}」（{n} 道题）已经推到学习台，题目会盖在地图上弹出。孩子做完，学习台会把完整记录直接存进档案，并在对话里说"
-                   "「我做完练习了……（练习编号 p…）」，收到用 practice.py review <练习编号> --wait 30 读取。孩子做题时别催，等消息。")
+                   "「我做完练习了……（练习编号 p…）」和学习记录 MD 的路径，收到用 practice.py review <练习编号> --wait 30 读取，讲评时读那份 MD。孩子做题时别催，等消息。")
         else:
             msg = (f"练习「{spec.get('title')}」（{n} 道题）已经准备好，但右侧的学习台现在没开着：请调用 xg_open_map 打开学习台，"
                    "题目会自动弹出（不用再调 xg_open_practice）。孩子做完会自动存档并发回，收到用 practice.py review <练习编号> --wait 30 读取。")
@@ -522,7 +522,8 @@ def call_tool(name, args):
             rec = args.get("record")
             saved = {"session": rec.get("session") if isinstance(rec, dict) else None}
             try:
-                saved["saved"] = save_record(lr, ws, rec)["saved"]
+                got = save_record(lr, ws, rec)
+                saved.update(saved=got["saved"], markdown=got["markdown"])
             except ToolError as e:
                 saved["error"] = str(e)
             log(f"学习台带来的学习记录：{saved}")

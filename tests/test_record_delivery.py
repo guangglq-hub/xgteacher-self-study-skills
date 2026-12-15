@@ -1,5 +1,6 @@
 """练习记录送到小高老师：长记录（难题、写过程、第二次机会、中文和 ²√≤、emoji）要完整送到。
 
+孩子点「发给小高老师」：完整记录由学习台存进档案，写成 学习档案/练习记录/<练习编号>.md，消息里只带这份 MD 的路径。
 以前的毛病：完成页点「发给小高老师」后，完整记录只放在消息里（XGR1.<几千个 base64 字符>），AI 要一个字一个字转抄进
 practice.py result，难题记录越长越容易抄坏，解不开；学习台也不再自动存档，存档里找不到。现在：
 - 学习台把完整记录跟着轮询（xg_desk_poll 的 record）直接存进档案，AI 用 practice.py review <编号> --wait 30 读；
@@ -187,8 +188,17 @@ class DeskArchive(Base):
         self.assertIsNone(sc["pending"])                                   # 存好了：学习台不再弹这套
         self.assertTrue(sc["results"][self.session]["passed"])             # 「批改中」据此收尾
         self.assertEqual(X.read_json(os.path.join(self.home, sc["savedRecord"]["saved"])), tr)
+        md_rel = f"学习档案/练习记录/{self.session}.md"
+        self.assertEqual(sc["savedRecord"]["markdown"], md_rel)               # 消息里带的就是这个路径
+        md = open(os.path.join(self.home, md_rel), encoding="utf-8").read()
+        for want in ("# 学习记录：", f"练习编号：{self.session}", "一次就对 2/3，最后答对 3/3；1 问等老师批改",
+                     "第 1 题第 2 问（q1b，填空）：第二次改对", "| 2 | 414.0秒 | −3≤x≤1 | 对 |",       # 第二次机会
+                     "交给老师批改", "> 设 x²+2x−3≤0，", "√(x+3)", "😀", "操作时间线", "records/xg-"):
+            self.assertIn(want, md)
+        self.assertNotIn("XGR", md)
         out = run("practice.py", "review", self.session, "--wait", "30", home=self.home)[1]
         self.assertEqual(out["source"], "学习台直接存进档案的记录（逐题完整）")
+        self.assertEqual(out["markdown"], os.path.join(self.home, md_rel))
         self.assertEqual(out["evaluation"]["finalRate"], 1.0)
         self.assertIn("mistakes", out)                                      # 第一次答错的那问收进了错题本，review 也告诉 AI
         self.assertIsNone(self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["savedRecord"])   # 不带记录就不存
@@ -232,6 +242,17 @@ class DeskArchive(Base):
         code, none = run("practice.py", "review", "p202601010000ffff", home=self.home, ok=False)
         self.assertEqual(code, 3)
         self.assertFalse(none["found"])
+
+
+class MarkdownForOldRecords(Base):
+    def test_review_writes_markdown_for_a_record_saved_before(self):
+        tr = fake_trace(self.session, "practice", self.node, [(self.node, True)] * 3 + [(self.node, False)] * 2)
+        d = os.path.join(self.home, "学习档案", "records")
+        X.save_json(os.path.join(d, f"xg-old-practice-{self.session}.json"), tr)
+        out = run("practice.py", "review", self.session, home=self.home)[1]
+        md = open(out["markdown"], encoding="utf-8").read()
+        self.assertIn("**标准答案**：", md)                    # 从题目数据里补上题目和标准答案
+        self.assertIn("没答对", md)
 
 
 @unittest.skipUnless(shutil.which("node"), "要 node")
@@ -282,6 +303,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         page = open(PRACTICE_HTML, encoding="utf-8").read()
         self.assertLess(page.index('archive("before")'), page.index("return HOST.say(sendLine()"))
         self.assertIn('"xg_save_practice"', page)    # 单独的练习面板：发完消息自己存
+        # 消息里只带 MD 路径，不再塞几千个字符的压缩记录；路径规则和 practice.py 一致
+        say = re.search(r'return HOST\.say\((.*?)\);', page).group(1)
+        self.assertIn("mdPath()", say)
+        self.assertNotIn("RECORD", say)
+        self.assertIn('"学习档案/练习记录/" + D.session + ".md"', page)
+        import practice as P
+        self.assertEqual(P.md_rel("p202612141530ab12"), "学习档案/练习记录/p202612141530ab12.md")
 
 
 if __name__ == "__main__":
