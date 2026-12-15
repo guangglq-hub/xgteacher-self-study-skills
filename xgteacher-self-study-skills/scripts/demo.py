@@ -43,7 +43,7 @@ FIELDS = {
     "buoyancy": {"liquid", "depth", "fixed"},
     "pulley": {"kind", "load", "pulleyWeight", "fixed"},
     "optics": {"mode", "medium", "from", "angle"},
-    "lens": {"f", "u"},
+    "lens": {"f", "u", "lens"},
     "ohm": {"mode", "voltage", "resistor", "rheostat", "fixed"},
     "energy": {"height", "mass"},
     "concept": {"with"},
@@ -88,7 +88,7 @@ MODE_WORDS = {
     "circle": [("垂径|弦心距|弦|弧", "chord"), ("内接四边形", "cyclic"), ("切线|切点|相切|相离|直线和圆|直线与圆|切线长", "line")],
     "vector": [("数量积|夹角|垂直|投影|模|长度", "dot"), ("基本定理|基底|分解|坐标表示|中点|按比", "basis"), ("数乘|共线|平行", "scale"),
                ("减法|相反", "sub")],
-    "conic": [("双曲线|渐近线", "hyperbola"), ("抛物线|准线", "parabola")],
+    "conic": [("双曲线|渐近线", "hyperbola"), ("抛物线", "parabola")],
     "chance": [("样本点|样本空间|古典|基本事件|互斥|对立|并事件|交事件|包含", "two"), ("骰子", "dice"), ("摸|球|袋|可能性", "bag")],
     "stats": [("扇形", "pie"), ("正字|划记|统计表|记录|收集|整理", "table")],
     "position": [("数对|列|行", "pair"), ("方向与距离|北偏|南偏|路线|距离|比例尺", "bearing"), ("坐标|象限", "coord")],
@@ -102,7 +102,7 @@ UNIT_WORDS = [("平方|公顷|亩|面积单位", "area"), ("立方|升|容积单
               ("人民币|元、角|角、分|元角分", "money"), ("秒|时、分、秒", "time"), ("千米|米|长度单位", "length")]
 # 知识点名字里的关键词 → 画哪种立体图形
 SOLID_WORDS = [("圆台", "truncone"), ("圆柱", "cylinder"), ("圆锥", "cone"), ("棱台", "frustum"), ("棱锥", "pyramid"),
-               ("棱柱|平行六面体|多面体", "prism"), ("(?<!摸)球", "sphere"), ("正方体", "cube")]
+               ("棱柱|平行六面体|多面体", "prism"), ("旋转体", "cylinder"), ("(?<!摸)球", "sphere"), ("正方体", "cube")]
 TRAITS = {"height": "D", "color": "Y", "shape": "R", "eyelid": "A"}
 MOLECULES = {"alkane": ("methane", "ethane", "propane", "butane", "isobutane", "pentane", "isopentane", "neopentane"),
              "unsat": ("ethylene", "propylene", "acetylene", "butadiene", "cis2butene", "trans2butene"),
@@ -110,7 +110,7 @@ MOLECULES = {"alkane": ("methane", "ethane", "propane", "butane", "isobutane", "
              "oxygen": ("methanol", "ethanol", "glycol", "glycerol", "phenol", "formaldehyde", "acetaldehyde", "acetone", "acetic", "ester"),
              "halide": ("chloromethane", "bromoethane", "bromobenzene"), "amino": ("glycine", "acetic", "ethanol")}
 # 知识点名字里的关键词 → 先画哪个分子（先对上的先用）
-MOLECULE_WORDS = [("甘氨酸|氨基酸|氨基", "glycine"), ("新戊烷", "neopentane"), ("异戊烷", "isopentane"), ("戊烷|同分异构", "pentane"),
+MOLECULE_WORDS = [("溴乙烷|卤代|卤素原子|消去", "bromoethane"), ("苯的|苯环", "benzene"), ("醛基", "acetaldehyde"), ("甘氨酸|氨基酸|氨基", "glycine"), ("新戊烷", "neopentane"), ("异戊烷", "isopentane"), ("戊烷|同分异构", "pentane"),
                   ("异丁烷", "isobutane"), ("丁烷", "butane"), ("丙烷|烷基|甲基|乙基|丙基", "propane"), ("乙烷", "ethane"),
                   ("甲烷|烷烃|饱和烃|取代反应", "methane"), ("顺式|顺反", "cis2butene"), ("反式", "trans2butene"), ("丁二烯|二烯", "butadiene"),
                   ("丙烯", "propylene"), ("炔", "acetylene"), ("乙烯|烯|双键|加成|聚合", "ethylene"), ("甲苯", "toluene"),
@@ -121,7 +121,7 @@ MOLECULE_WORDS = [("甘氨酸|氨基酸|氨基", "glycine"), ("新戊烷", "neop
 REACTIONS = ("h2o", "co2", "co", "p2o5", "mgo", "fe3o4", "ch4", "c2h5oh", "h2o2", "kclo3", "kmno4", "electrolysis",
              "caco3", "fe2o3", "fecuso4", "neutral", "nah2o", "cl2naoh", "nh3")
 # 知识点名字里的关键词 → 用哪个反应来配平（先对上的先用）
-REACTION_WORDS = [("乙醇", "c2h5oh"), ("甲烷|天然气", "ch4"), ("过氧化氢", "h2o2"), ("氯酸钾", "kclo3"), ("高锰酸钾", "kmno4"),
+REACTION_WORDS = [("氢气在氯气|氯化氢|卤素|不支持燃烧|对燃烧的影响", None), ("乙醇", "c2h5oh"), ("甲烷|天然气", "ch4"), ("过氧化氢", "h2o2"), ("氯酸钾", "kclo3"), ("高锰酸钾", "kmno4"),
                   ("电解水|水的组成|水的电解", "electrolysis"), ("大理石|石灰石|碳酸钙|二氧化碳的制取|制取二氧化碳", "caco3"),
                   ("炼铁|一氧化碳还原|氧化铁", "fe2o3"), ("硫酸铜|置换|金属活动性", "fecuso4"), ("中和|酸和碱|酸碱", "neutral"),
                   ("钠", "nah2o"), ("氯气", "cl2naoh"), ("合成氨|氨", "nh3"), ("红磷|磷", "p2o5"), ("镁", "mgo"),
@@ -363,6 +363,7 @@ def validate(spec):
         if "angle" in spec:
             integer("angle", 0, 80)
     elif kind == "lens":
+        option("lens", ("convex", "concave"))
         if type(spec.get("f", 10)) is not int or spec.get("f", 10) not in (5, 10, 15):
             raise ValueError("f（焦距，厘米）写 5、10 或 15")
         if "u" in spec:
@@ -785,65 +786,66 @@ SERIES_BOIL = {"title": "给水加热（示例）", "xLabel": "时间（分）",
 SERIES_DENSITY = {"title": "不同体积的铝块", "xLabel": "体积（cm³）", "yLabel": "质量（g）", "index": 1,
                   "points": [{"x": 0, "y": 0}, {"x": 10, "y": 27}, {"x": 20, "y": 54}, {"x": 30, "y": 81}, {"x": 40, "y": 108}]}
 SUGGEST = [
-    ("physics", (), r"长度的测量|刻度尺|长度单位|误差|测量错误|分度值", "measure", "拖物体两端，用刻度尺量长度，读到分度值的下一位"),
+    ("physics", (), r"^(?!.*(电流表|电压表|条纹)).*(长度的测量|刻度尺|长度单位|误差|测量错误|分度值)", "measure", "拖物体两端，用刻度尺量长度，读到分度值的下一位"),
     ("physics", (), r"力的合成|力的分解|合力|分力|平行四边形定则|共点力|矢量", "vector", "拖两个力的箭头，看合力怎样按平行四边形定则变化",
      {"title": "力的合成", "mode": "add"}),
     ("physics", (), r"开普勒|行星的运动|椭圆轨道|日心说|地心说", "conic", "拖行星，看它到两个焦点的距离之和不变，太阳在一个焦点上",
      {"title": "行星的椭圆轨道", "mode": "ellipse"}),
     ("physics", ("physics_bx1",), r"^位移$|^位置|一维坐标系|用坐标系描述位置|^时刻|时间间隔|^路程|^标量|^矢量$", "numberline", "在坐标轴上走一走，看位置、位移和路程",
      {"title": "位置和位移", "from": -6, "to": 6, "start": -2, "end": 4}),
-    ("physics", (), r"浮力|阿基米德|排开|浮沉|排水量|漂浮|悬浮", "buoyancy", "测力计吊着铝块慢慢放进液体，看浮力怎么变、浸没后和深度无关"),
+    ("physics", (), r"^(?!.*(磁)).*(浮力|阿基米德|排开|浮沉|排水量|漂浮|悬浮)", "buoyancy", "测力计吊着铝块慢慢放进液体，看浮力怎么变、浸没后和深度无关"),
     ("physics", (), r"液体.*压强|液体压强|连通器|ρ ?g ?h|压强计", "liquid", "压强计探头往下放，看深度、液体密度和压强的关系"),
-    ("physics", (), r"压强|压力|受力面积|帕斯卡", "pressure", "砖块平放、侧放、竖放压海绵，看压力和受力面积怎样影响压强"),
-    ("physics", (), r"滑轮|机械效率|有用功|额外功|总功", "pulley", "拉绳子，看拉力是物重的几分之一、绳端要拉多长"),
-    ("physics", (), r"动能|势能|机械能", "energy", "拖小球在轨道上滚，看动能和重力势能怎么互相转化"),
+    ("physics", (), r"^(?!.*(大气|流体|流速|气体|液柱|体积)).*(压强|压力|受力面积|帕斯卡)", "pressure", "砖块平放、侧放、竖放压海绵，看压力和受力面积怎样影响压强"),
+    ("physics", (), r"^(?!.*(功率|电)).*(滑轮|机械效率|有用功|额外功|总功)", "pulley", "拉绳子，看拉力是物重的几分之一、绳端要拉多长"),
+    ("physics", (), r"^(?!.*(分子|电势|静电|碰撞)).*(动能|势能|机械能)", "energy", "拖小球在轨道上滚，看动能和重力势能怎么互相转化"),
     ("physics", (), r"杠杆|力臂|支点", "lever", "挪钩码，看两边钩码数 × 格数相等才平衡"),
-    ("physics", (), r"弹簧|弹力|弹性|测力计|重力", "spring", "一个个挂钩码，看重力和质量成正比、弹簧伸长和拉力成正比"),
-    ("physics", (), r"摩擦|二力平衡|力的平衡|平衡力|牛顿第一|惯性|受力分析", "friction", "慢慢加大拉力，看没拉动、匀速、加速时各个力的大小"),
+    ("physics", (), r"^(?!.*(做功|碰撞|振子)).*(弹簧|弹力|弹性|测力计|重力)", "spring", "一个个挂钩码，看重力和质量成正比、弹簧伸长和拉力成正比"),
+    ("physics", (), r"^(?!.*(摩擦起电|约束|圆周)).*(摩擦|二力平衡|力的平衡|平衡力|牛顿第一|惯性|受力分析)", "friction", "慢慢加大拉力，看没拉动、匀速、加速时各个力的大小"),
     ("physics", (), r"电磁感应|感应电流|感应电动势|发电机|楞次|法拉第|磁通量|动生|感生|自感|互感", "magnet",
      "把磁铁插进、拔出线圈，看电流表指针", {"mode": "induction", "title": "电磁感应"}),
     ("physics", (), r"螺线管|电磁铁|安培定则|右手螺旋", "magnet", "调转电流，看螺线管的 N、S 极和磁场", {"mode": "solenoid", "title": "通电螺线管的磁场"}),
     ("physics", (), r"电流的磁效应|奥斯特|通电导线|通电直导线|直线电流", "magnet", "调转电流，看直导线周围的磁场", {"mode": "wire", "title": "通电直导线的磁场"}),
-    ("physics", (), r"磁(?!波)|指南针|司南", "magnet", "挪小磁针，看磁体周围各处磁场的方向"),
+    ("physics", (), r"^(?!.*(电磁场|电磁理论|打点|产生电场|电磁波)).*(磁(?!波)|指南针|司南)", "magnet", "挪小磁针，看磁体周围各处磁场的方向"),
     ("physics", (), r"电荷|电场|库仑|静电|电场线|试探电荷|元电荷|起电|电势|等势面|电容", "field", "挪电荷，看电场线和试探电荷受的力"),
     ("physics", ("physics_8",), r"声|音调|响度|音色|频率|振幅|振动|波形|超声|次声|回声|噪声|分贝", "wave",
      "改振幅和频率，看声音的波形怎么变"),
     ("physics", (), r"简谐|机械振动|振子|回复力|单摆|受迫振动|共振|阻尼", "wave", "看振子来回振动和它的位移—时间图像",
      {"mode": "spring", "title": "弹簧振子"}),
-    ("physics", (), r"机械波|横波|纵波|波长|波速|波峰|波谷|波的|简谐波|电磁波|干涉|衍射|多普勒", "wave", "改波长和频率，看绳上的波怎么传、质点怎么振动",
+    ("physics", (), r"^(?!.*(辐射)).*(机械波|横波|纵波|波长|波速|波峰|波谷|波的|简谐波|电磁波|干涉|衍射|多普勒)", "wave", "改波长和频率，看绳上的波怎么传、质点怎么振动",
      {"mode": "rope", "title": "绳上的横波"}),
     ("physics", (), r"欧姆|电阻|电压|变阻器|伏安|电功率|额定|实际功率", "ohm", "改电压、换电阻、拖变阻器，看电流表、电压表怎么变"),
+    ("physics", (), r"凹透镜|近视|发散透镜", "lens", "拖蜡烛，看凹透镜总是成正立、缩小的虚像", {"title": "凹透镜成像", "lens": "concave"}),
     ("physics", (), r"凸透镜|透镜|焦点|焦距|成像规律|照相机|投影仪|放大镜|眼睛|眼镜|近视|远视|显微镜|望远镜", "lens", "拖蜡烛，看像在哪、正立还是倒立、放大还是缩小"),
-    ("physics", (), r"反射|镜面|平面镜|漫反射", "optics", "拖光源，看反射角和入射角"),
-    ("physics", (), r"折射|全反射|看起来变浅", "optics", "拖光源，看光从空气进水时怎么偏折",
+    ("physics", (), r"^(?!.*(凸面镜|凹面镜|全反射|临界角|光导纤维|光疏|光密)).*(反射|镜面|平面镜)", "optics", "拖光源，看反射角和入射角"),
+    ("physics", (), r"折射|全反射|临界角|光导纤维|光疏|光密|看起来变浅", "optics", "拖光源，看光从空气进水时怎么偏折",
      {"title": "光的折射", "mode": "refract", "angle": 40}),
     ("physics", (), r"电路|串联|并联|开关|电流|通路|断路|短路", "circuit", "合开关、拧灯泡，看电流怎么走、哪些灯亮"),
-    ("physics", (), r"速度|匀速直线|变速直线|运动的快慢|测量平均速度", "series", "在路程—时间图上一个点一个点看，每秒走多远", SERIES_SPEED),
-    ("physics", (), r"熔化|凝固|晶体|熔点|凝固点", "series", "沿着温度—时间图看，冰熔化时温度为什么不变", SERIES_MELT),
+    ("physics", (), r"^(?!.*(力|质量)).*(速度|匀速直线|变速直线|运动的快慢|测量平均速度)", "series", "在路程—时间图上一个点一个点看，每秒走多远", SERIES_SPEED),
+    ("physics", (), r"^(?!.*(三极管)).*(熔化|凝固|晶体|熔点|凝固点)", "series", "沿着温度—时间图看，冰熔化时温度为什么不变", SERIES_MELT),
     ("physics", (), r"沸腾|沸点|汽化", "series", "沿着温度—时间图看，水沸腾以后温度还升不升", SERIES_BOIL),
     ("physics", (), r"密度|质量与体积", "series", "看质量—体积图：同种物质，质量和体积成正比", SERIES_DENSITY),
-    ("chemistry", (), r"原子|质子|中子|核外电子|电子层|最外层|离子|核电荷数|相对原子质量|同位素|核素|元素符号|元素周期|电子排布|元素",
+    ("chemistry", (), r"^(?!.*(营养|人体|食物|摄入|地方病|有害|补充|丰度|海水|植物|生物细胞|方程式|离子反应|旁观|化合价|质量比|质量分数|离子积|经济性|利用率|等离子|电池|晶胞|检验|干扰|沉淀|水解|电离|迁移|交换膜|守恒|命名|偏旁|化学式|合金|价态|转化|氧化还原|成键|烃|峰|配位|空间结构|分子|化学键|离子键|共价|电子式|水合|成盐|还原性|显色|根$|根（|分子)).*(原子|质子|中子|核外电子|电子层|最外层|离子|核电荷数|相对原子质量|同位素|核素|元素符号|元素周期|电子排布|元素)",
      "atom", "改质子数、中子数、电子数，看元素、离子和核外电子排布"),
     ("physics", (), r"原子的核式结构|原子结构|原子核的组成|质子|中子|同位素|核子|核外电子", "atom", "改质子数、中子数、电子数，看原子核和核外电子"),
     ("chemistry", (), r"化学方程式|质量守恒|配平|化合反应|分解反应|置换反应|复分解反应|燃烧|氧气的化学性质|中和反应|化学反应",
      "reaction", "改系数，看反应前后每种原子的个数和总质量"),
-    ("chemistry", (), r"分子|微观粒子|微粒|间隔|扩散|热胀冷缩|三态|物质的聚集状态", "particles", "改温度，看分子怎么运动、间距怎么变"),
+    ("chemistry", (), r"^(?!.*(结构|高分子|相对分子|分子式|极性|晶体|空间|手性|超分子|大分子|有机|键|质谱|膜|焓|活化|识别|修饰|导电|模型|目标)).*(分子|微观粒子|微粒|间隔|扩散|热胀冷缩|三态|物质的聚集状态)", "particles", "改温度，看分子怎么运动、间距怎么变"),
     ("physics", (), r"分子|扩散|热运动|内能|物态的微观|固态|液态|气态|布朗运动", "particles", "改温度，看分子怎么运动、间距怎么变"),
     ("physics", (), r"气体的压强|气体压强|理想气体|查理定律|盖-吕萨克|等容|等压|气体实验定律", "particles", "推活塞、改温度，看分子撞器壁的快慢和压强",
      {"mode": "gas"}),
-    ("biology", ("biology_8", "biology_bx2"), r"遗传|基因型|表型|表现型|显性|隐性|相对性状|杂交|自交|测交|分离定律|自由组合|孟德尔|伴性|伴X|色盲|血友病|纯合|杂合|等位基因|性状分离|配子|F1|F2|子一代|子二代",
+    ("biology", ("biology_8", "biology_bx2"), r"^(?!.*(病毒|种质|变异|物质|信息|多样性|育种|病$)).*(遗传|基因型|表型|表现型|显性|隐性|相对性状|杂交|自交|测交|分离定律|自由组合|孟德尔|伴性|伴X|色盲|血友病|纯合|杂合|等位基因|性状分离|配子|F1|F2|子一代|子二代)",
      "genetics", "改亲本的基因型，看子代基因型和表型的比例"),
     ("chemistry", (), r"滴定", "ph", "滴加 NaOH 溶液，看 pH 曲线和酚酞变色"),
-    ("chemistry", (), r"有机|烷|烯|炔|苯|芳香|醇|酚|醛|酮|羧|酯|卤代|官能团|结构式|结构简式|同分异构|甲基|乙基|羟基|羰基|氨基酸|取代反应|加成反应|消去反应",
+    ("chemistry", (), r"^(?!.*(石墨烯|富勒烯|酚酞|磷灰石|磷酸酯|糖|高分子|材料|纤维|橡胶|塑料)).*(有机|烷|烯|炔|苯|芳香|醇|酚|醛|酮|羧|酯|卤代|官能团|结构式|结构简式|同分异构|甲基|乙基|羟基|羰基|氨基酸|取代反应|加成反应|消去反应)",
      "organic", "换分子、换球棍模型，看结构和官能团"),
-    ("chemistry", (), r"酸碱性|酸碱度|pH|指示剂|石蕊|酚酞|中和|酸性|碱性|酸雨|常见的酸|常见的碱|酸$|碱$|盐酸|硫酸|氢氧化钠|氢氧化钙", "ph",
+    ("chemistry", (), r"^(?!.*(腐蚀|安全|潮解|变质|反应|硫酸盐|硫酸钙|硫酸钡|硫酸铜|脂肪酸|核酸|核苷酸|磷酸|乳酸|高锰酸钾|重铬酸钾|电池|工业|制备|氧化性|脱水|吸水|亚硫酸|硫代|水化物|皂化|胺|甲酸|SO|次氯酸|纯碱|石灰乳|氧化物|水解|电离程度|导电)).*(酸碱性|酸碱度|pH|指示剂|石蕊|酚酞|中和|酸性|碱性|酸雨|常见的酸|常见的碱|酸$|碱$|盐酸|硫酸|氢氧化钠|氢氧化钙)", "ph",
      "改 pH、换指示剂，看颜色和酸碱性"),
-    ("chemistry", (), r"溶液|溶质|溶剂|质量分数|饱和|稀释|浓溶液|稀溶液|溶解性|溶解|配制|乳化|乳浊液|悬浊液", "solution",
+    ("chemistry", (), r"^(?!.*(安全|浓硫酸|二氧化碳|置换|导电|丁达尔|胶体|沉淀|电解|配合物|银氨|褪色|不饱和烃|碳酸钠|漂白|硫化钠|氯化铁|共价键|氢键|蛋白质|糖|过滤|蒸发|氨的|NaCl|CuCl|电荷守恒|转移)).*(溶液|溶质|溶剂|质量分数|饱和|稀释|浓溶液|稀溶液|溶解性|溶解|配制|乳化|乳浊液|悬浊液)", "solution",
      "改溶质和水的质量，看质量分数和饱和"),
     ("biology", (), r"酸雨|pH", "ph", "改 pH，看酸碱性"),
     ("math", ("math_1", "math_2", "math_3", "math_4", "math_5", "math_6"), r"单位换算|进率|千米|厘米|毫米|分米|^米$|吨|千克|^克$|克与千克|公顷|平方千米|^亩$|面积单位|体积单位|容积单位|^升|毫升|"
      r"人民币|元、角|角、分|^秒$|时、分、秒|质量单位|长度单位|净含量|测量长度|尺子|估测长度|量长度", "measure", "拖铅笔量一量，点单位格子看换算"),
-    ("math", ("math_4", "math_5", "math_7"), r"等式|方程|天平|等量", "balance", "两边同时去掉、同时平均分，看天平怎样保持平衡"),
+    ("math", ("math_4", "math_5", "math_7"), r"^(?!.*次品).*(等式|方程|天平|等量)", "balance", "两边同时去掉、同时平均分，看天平怎样保持平衡"),
     ("math", ("math_3", "math_bx1"), r"集合|交集|并集|补集|维恩|韦恩|子集|全集|重叠", "venn", "换着看交集、并集、补集"),
     ("math", ("math_6",), r"正比例", "function", "改 k，看正比例的图像是过原点的直线",
      {"title": "正比例", "form": "linear", "params": {"k": 2, "b": 0}, "fixed": ["b"]}),
@@ -851,38 +853,42 @@ SUGGEST = [
     ("math", ("math_9",), r"一元二次方程|配方|求根公式|判别式|根与系数|因式分解法|降次", "function", "改 a、b、c，看抛物线和 x 轴有几个交点（就是方程有几个根）",
      {"title": "一元二次方程和抛物线", "form": "quadratic", "params": {"a": 1, "b": -2, "c": -3}}),
     ("math", ("math_3", "math_6"), r"^比$|比的|比值|化简比|按比|^倍|倍的|几倍", "bars", "拖线段，看两个量的比、几倍"),
-    ("math", ("math_2", "math_4", "math_5", "math_9"), r"观察物体|从.*面看|三视图|视图|主视图|俯视图|左视图|搭|从不同方向观察|不同方向观察", "views",
+    ("math", ("math_2", "math_4", "math_5", "math_9"), r"观察物体|从.*面看|三视图|视图|主视图|俯视图|左视图|搭建|拼搭|搭成|搭出|从不同方向观察|不同方向观察", "views",
      "加减小正方体，看从三个方向看到的形状"),
     ("math", ("math_1", "math_5", "math_6", "math_bx2"), r"长方体|正方体|圆柱|圆锥|棱柱|棱锥|棱台|圆台|(?<!摸)球|立体图形|多面体|旋转体|展开图|表面积|体积|容积|几何体",
      "solid", "转一转立体图形，看展开图、表面积和体积"),
-    ("math", ("math_2", "math_4", "math_5", "math_8", "math_9"), r"轴对称|对称轴|平移|旋转|中心对称|图形的运动|对折|翻折", "transform",
+    ("math", ("math_2", "math_4", "math_5", "math_8", "math_9"), r"^(?!.*(函数|图象|图像)).*(轴对称|对称轴|平移|旋转|中心对称|图形的运动|对折|翻折)", "transform",
      "拖对称轴、平移、旋转，看图形怎么动"),
     ("math", ("math_bx2", "math_xzxbx1"), r"空间向量|法向量|方向向量|向量共面|异面|空间.*直线|直线与平面|直线和平面|平面与平面|线面|面面|二面角|空间点|位置关系|平行公理|基本事实|斜线|射影|平面的垂线|直线与直线", "space",
      "在正方体里选两条直线，看位置关系和所成的角"),
-    ("math", ("math_9",), r"圆周角|圆心角|垂径|弦|弧|圆内接|切线|切点|相切|相交|相离|直线和圆|点和圆|圆的有关性质|外接圆|内切圆|等圆|半径|直径|圆心", "circle",
+    ("math", ("math_9",), r"^(?!.*(正弦|余弦|正切|三角函数)).*(圆周角|圆心角|垂径|弦|弧|圆内接|切线|切点|相切|相交|相离|直线和圆|点和圆|圆的有关性质|外接圆|内切圆|等圆|半径|直径|圆心)", "circle",
      "拖圆上的点，看圆周角、圆心角、弦"),
     ("math", ("math_8",), r"平行四边形|矩形|菱形|正方形|对角线|中点四边形", "quad", "改邻边和角，看特殊平行四边形和对角线"),
-    ("math", ("math_bx2",), r"向量|余弦定理|正弦定理", "vector", "拖向量的终点，看坐标运算"),
-    ("math", ("math_xzxbx1",), r"椭圆|双曲线|抛物线|离心率|焦点|准线|渐近线|圆锥曲线|焦距|长轴|短轴|实轴|虚轴", "conic",
+    ("math", ("math_bx2",), r"余弦定理|正弦定理|解三角形", "triangle", "拖三角形的顶点，看三条边和三个角怎样互相确定"),
+    ("math", ("math_bx2",), r"向量", "vector", "拖向量的终点，看坐标运算"),
+    ("math", ("math_xzxbx1",), r"^(?!.*二次函数).*(椭圆|双曲线|抛物线|离心率|焦点|准线|渐近线|圆锥曲线|焦距|长轴|短轴|实轴|虚轴)", "conic",
      "拖曲线上的点，看它到焦点的距离"),
-    ("math", (), r"概率|可能性|随机事件|必然事件|不可能事件|古典概型|频率|样本点|样本空间|互斥|对立事件|相互独立|摸球|硬币|骰子|等可能|基本事件|并事件|交事件",
+    ("math", (), r"^(?!.*(角频率|频率分布|直方图|分布表)).*(概率|可能性|随机事件|必然事件|不可能事件|古典概型|频率|样本点|样本空间|互斥|对立事件|相互独立|摸球|硬币|骰子|等可能|基本事件|并事件|交事件)",
      "chance", "做很多次试验，看频率怎么靠近概率"),
     ("math", (), r"相关|散点图|回归|残差|最小二乘|决定系数|成对数据", "scatter", "改相关程度，看散点图和回归直线"),
     ("math", (), r"统计表|统计图|条形图|扇形图|数据收集|收集数据|整理数据|调查|划记|正字|频数|复式统计|数据的", "stats", "改数量，换条形图、扇形图、统计表"),
-    ("math", ("math_1", "math_2", "math_3", "math_4", "math_5"), r"计数单位|数位|数级|读法|写法|读数|写数|多位数|以内的数|万以内|亿以内|认识.*数|四舍五入|近似数|满十进一|十进制|数的组成|个位|十位|百位|千位|万位|小数的意义|小数的读|小数的写|计数器|数一数|数数|数字",
+    # 竖式板只会加、减、乘，除法竖式不硬套
+    ("math", ("math_2", "math_3", "math_4", "math_5"), r"^(?!.*除).*(竖式|笔算|进位|退位|验算|数位对齐|从个位算起|多位数乘|多位数加减|两位数乘|三位数乘)", "column", "一步一步算竖式，看进位和退位"),
+    ("math", ("math_1", "math_2", "math_3", "math_4", "math_5"), r"^(?!.*(竖式|乘|秤|试商)).*(计数单位|数位|数级|读法|写法|读数|写数|多位数|以内的数|万以内|亿以内|认识.*数|四舍五入|近似数|满十进一|十进制|数的组成|个位|十位|百位|千位|万位|小数的意义|小数的读|小数的写|计数器|数一数|数数|数字)",
      "placevalue", "拨珠子，看数的组成和读写"),
-    ("math", ("math_2", "math_3", "math_4", "math_5"), r"竖式|笔算|进位|退位|验算|数位对齐|从个位算起", "column", "一步一步算竖式，看进位和退位"),
-    ("math", ("math_1", "math_2", "math_3", "math_5", "math_6", "math_7"), r"位置|方向|东南西北|东北|西北|东南|西南|指南针|上北下南|数对|第几列|第几行|列和行|路线|平面直角坐标系|象限|坐标|参照物",
+    ("math", ("math_1", "math_2", "math_3", "math_5", "math_6", "math_7"), r"^(?!.*(小数点|数轴|缩放)).*(位置|方向|东南西北|东北|西北|东南|西南|指南针|上北下南|数对|第几列|第几行|列和行|路线|平面直角坐标系|象限|坐标|参照物)",
      "position", "看方向、数对或坐标怎么描述位置"),
-    ("math", ("math_2", "math_4", "math_7"), r"(?<!三)角(?!形)|直线|射线|线段|量角器|垂直|平行|相交|垂线|截线|余角|补角", "angle", "拖角的边，看度数和角的关系"),
-    ("math", (), r"函数", "function", "改一个参数看图像怎么变"),
+    ("math", ("math_2", "math_4", "math_7"), r"^(?!.*(三角形|梯形|边形)).*((?<!三)角(?!形)|直线|射线|线段|量角器|垂直|平行|相交|垂线|截线|余角|补角)", "angle", "拖角的边，看度数和角的关系"),
+    # 函数图只会画一次、二次、反比例；指数、对数、三角函数等不硬套，交给知识关系图和对话
+    ("math", (), r"^(?!.*(指数|对数|三角|正弦|余弦|正切|幂函数|sin|cos|tan|导数|导函数|数列)).*函数", "function", "改一个参数看图像怎么变"),
     ("math", (), r"分数|分母|分子|几分之", "fraction", "在纸带或圆饼上涂一涂"),
     ("math", (), r"数轴|相反数|绝对值|负数|有理数", "numberline", "在数轴上走一走"),
     ("math", (), r"三角形", "triangle", "拖顶点，看内角和、边长、面积"),
-    ("math", (), r"长方形|正方形|周长|面积", "rectangle", "拉长边，看面积和周长怎么变"),
-    ("math", ("math_1", "math_2", "math_3", "math_4"), r"钟|时、分|几时|经过的时间|时间", "clock", "拖分针，看时针跟着走多少"),
+    ("math", (), r"^(?!.*(圆|梯形|平行四边形|三角形|扇形|组合图形|表面积|压强)).*(长方形|正方形|周长|面积)", "rectangle", "拉长边，看面积和周长怎么变"),
+    ("math", ("math_1", "math_2", "math_3", "math_4"), r"^(?!.*(速度|路程|安排|优化|单位换算)).*(钟|时、分|几时|经过的时间|时间)", "clock", "拖分针，看时针跟着走多少"),
+    ("math", ("math_1",), r"^(?!.*(整十|100 ?以内)).*(加法|减法|加减|一共|还剩|合起来|分与合|几和几|得数)", "counters", "点圆片，一个个放进来（或划掉），看合起来、还剩几个"),
     ("math", ("math_1", "math_2"), r"凑十|破十|进位加|退位减|20 ?以内|十几", "counters", "点圆片，看凑十、破十"),
-    ("math", ("math_1", "math_2", "math_3", "math_4"), r"除法|平均分|余数", "groups", "平均分，看每份几个、剩下几个"),
+    ("math", ("math_1", "math_2", "math_3", "math_4"), r"(?<!排)除法|平均分|余数", "groups", "平均分，看每份几个、剩下几个"),
     ("math", ("math_1", "math_2", "math_3", "math_4"), r"乘法|几个几|口诀", "array", "几排几个，看乘法"),
     ("math", (), r"和差|和倍|差倍|线段图|比多少|多多少|少多少", "bars", "拖线段，看多多少、几倍"),
     ("math", (), r"相遇|追及|行程", "motion", "拖时间，看两个点怎么走"),
@@ -1044,7 +1050,7 @@ def suggest(graph, node):
     where = graph.where(node)
     texts = [n.get("name", ""), where.get("section") or "", where.get("unitName") or ""]
     out = []
-    for text in texts:
+    for level, text in zip(("name", "section", "unit"), texts):
         for subject, books, pattern, kind, use, *extra in SUGGEST:
             if (subject == graph.subject and (not books or node.startswith(books))
                     and re.search(pattern, text) and kind not in [o["type"] for o in out]):
@@ -1054,7 +1060,16 @@ def suggest(graph, node):
                 if kind == "cell":
                     example = cell_spec(example, n.get("name", ""))
                 elif kind == "reaction":
-                    word = next((r for w, r in REACTION_WORDS if re.search(w, n.get("name", ""))), "h2o")
+                    hit = next(((w, r) for w, r in REACTION_WORDS if re.search(w, n.get("name", ""))), None)
+                    if hit and hit[1] is None:
+                        continue
+                    word = hit[1] if hit else None
+                    if word is None:
+                        # 画板里没有这个反应（比如硫燃烧、蜡烛燃烧）就不硬套；只有讲一般规律时才拿氢气燃烧当例子
+                        if not re.search(r"质量守恒|化学方程式|化学反应|化合反应|反应物|生成物|配平|微观|化学变化|重新组合|分子.*原子", n.get("name", "")):
+                            continue
+                        word = "h2o"
+                        example["title"] = "例：氢气燃烧的微观过程"
                     example["reaction"] = word
                 elif kind in MODE_WORDS and not (kind == "vector" and graph.subject == "physics"):
                     word = next((m for w, m in MODE_WORDS[kind] if re.search(w, n.get("name", ""))), None)
@@ -1069,7 +1084,9 @@ def suggest(graph, node):
                         if kind == "space":
                             example = {"type": "space", "title": "直线和平面的位置关系", "mode": "plane", "line": "AC1", "plane": "ABCD"}
                         if kind == "column":
-                            example = {"type": "column", "title": example["title"], "op": word, **({"a": 62, "b": 27} if word == "sub" else {"a": 124, "b": 23})}
+                            example = {"type": "column", "title": {"sub": "笔算减法", "mul": "笔算乘法"}[word], "op": word, **({"a": 62, "b": 27} if word == "sub" else {"a": 124, "b": 23})}
+                            if word == "mul" and "一位数" in n.get("name", ""):
+                                example["b"] = 3
                             if "小数" in n.get("name", ""):
                                 example.update({"sub": {"a": 8.5, "b": 2.76}, "mul": {"a": 236, "b": 15}}[word])
                         if kind == "position" and word in ("pair", "coord"):
@@ -1081,6 +1098,24 @@ def suggest(graph, node):
                             del example["mode"]
                         if kind == "conic":
                             example = {"type": "conic", "title": {"hyperbola": "双曲线", "parabola": "抛物线"}[word], "mode": word}
+                elif kind == "function" and not extra:
+                    src = n.get("name", "") + "｜" + text
+                    if "反比例" in src:
+                        example = {"type": "function", "title": "反比例函数", "form": "inverse", "params": {"k": 6}}
+                    elif re.search(r"二次|抛物线", src):
+                        simple = re.search(r"ax\^?2(?!\s*\+)|y\s*=\s*ax²(?!\s*\+)", n.get("name", ""))
+                        example = {"type": "function", "title": "二次函数", "form": "quadratic", "params": {"a": 1, "b": 0 if simple else -2, "c": 0 if simple else -3}}
+                    elif "正比例" in src:
+                        example = {"type": "function", "title": "正比例函数", "form": "linear", "params": {"k": 2, "b": 0}, "fixed": ["b"]}
+                    elif "一次" not in src:
+                        example["title"] = (n.get("name", "") or "函数的图像")[:20]
+                elif kind == "counters" and re.search(r"退位|破十", n.get("name", "")):
+                    example = {"type": "counters", "title": "破十法", "mode": "take", "count": 13}
+                elif kind == "counters" and node.startswith("math_1") and not re.search(r"凑十|进位", n.get("name", "")):
+                    if re.search(r"减|还剩|去掉", n.get("name", "")):
+                        example = {"type": "counters", "title": "还剩几个", "mode": "take", "count": 6}
+                    else:
+                        example = {"type": "counters", "title": "合起来是几", "mode": "add", "count": 3, "n": 0}
                 elif kind == "solid":
                     name = n.get("name", "")
                     shape = next((m for w, m in SOLID_WORDS if re.search(w, name)), "cuboid")
@@ -1090,12 +1125,14 @@ def suggest(graph, node):
                 elif kind == "measure":
                     name = n.get("name", "")
                     fam = next((f for w, f in UNIT_WORDS if re.search(w, name)), None)
-                    if graph.subject == "physics" or fam is None or re.search(r"测量|尺|估测|估计|量长|^厘米$|^毫米$", name):
+                    if "时间" in name:
+                        fam = "time"
+                    if graph.subject == "physics" or re.search(r"测量|尺|估测|估计|量长|^厘米$|^毫米$", name) or (fam is None and not re.search(r"单位|进率|换算", name)):
                         example = {"type": "measure", "title": name[:20] or "量一量", "mode": "ruler"}
                         if graph.subject == "physics" or "毫米" in name or node.split("_")[1][:1] in "3456":
                             example.update(unit="mm", end=7.4)
                     else:
-                        example = {"type": "measure", "title": name[:20], "mode": "convert", "family": fam}
+                        example = {"type": "measure", "title": name[:20], "mode": "convert", "family": fam or "length"}
                 elif kind == "venn":
                     name = n.get("name", "")
                     show = next((m for w, m in (("补集|全集", "complement"), ("并集", "union"), ("交集", "intersection")) if re.search(w, name)), None)
@@ -1120,17 +1157,23 @@ def suggest(graph, node):
                 elif kind == "column" and "小数" in n.get("name", ""):
                     example.update(a=3.45, b=1.8)
                 elif kind == "organic":
-                    example["molecule"] = next((m for w, m in MOLECULE_WORDS if re.search(w, n.get("name", ""))), "methane")
+                    molecule = next((m for w, m in MOLECULE_WORDS if re.search(w, n.get("name", ""))), None)
+                    if molecule is None:
+                        # 塑料、纤维、白色污染这类关卡没有对应的分子，不拿甲烷凑数
+                        if not re.search(r"有机物|有机化合物|结构式|碳骨架|碳链|碳环|烃|同分异构|官能团|球棍|空间结构", n.get("name", "")):
+                            continue
+                        molecule = "methane"
+                    example["molecule"] = molecule
                     example["title"] = n.get("name", "")[:20] or example["title"]
                 elif kind == "genetics":
                     name = n.get("name", "")
                     if re.search(r"伴性|伴X|色盲|血友病|性染色体", name):
                         example = {"type": "genetics", "title": "红绿色盲的遗传", "mode": "sex", "p1": "XBXb", "p2": "XBY"}
-                    elif re.search(r"两对|自由组合|9\s*[:：]\s*3|非等位|重组", name) or "ch1_s2" in n.get("section", ""):
+                    elif re.search(r"两对|自由组合|9\s*[:：]\s*3|非等位|重组", name):
                         example = {"type": "genetics", "title": "两对相对性状的杂交", "mode": "two", "p1": "YyRr", "p2": "YyRr"}
                     elif re.search(r"测交", name):
                         example["p2"] = "dd"
-                elif kind == "ph" and re.search(r"滴定|中和", n.get("name", "")):
+                elif kind == "ph" and re.search(r"滴定", n.get("name", "")):
                     example = {"type": "ph", "title": "酸碱中和滴定", "mode": "titration", "volume": 10}
                 elif kind == "solution" and re.search(r"稀释", n.get("name", "")):
                     example = {"type": "solution", "title": "溶液的稀释", "mode": "dilute"}
@@ -1143,7 +1186,7 @@ def suggest(graph, node):
                         example["z"] = z
                     if graph.subject == "chemistry" and not node.startswith("chemistry_9"):
                         example["level"] = "senior"
-                out.append({"type": kind, "use": use,
+                out.append({"type": kind, "use": use, "match": level,
                             "spec": dict({"node": node}, **example) if example else None})
             if len(out) == 2:
                 break
@@ -1151,7 +1194,7 @@ def suggest(graph, node):
             break
     # 没有现成参数的（逐步图、一般数据图要按这一关的内容写）或者什么都没对上：保底给知识关系图，参数图谱自己填
     if not any(o["spec"] for o in out):
-        out = out[:1] + [{"type": "concept", "use": CONCEPT_USE,
+        out = out[:1] + [{"type": "concept", "use": CONCEPT_USE, "match": "fallback",
                           "spec": {"node": node, "type": "concept", "title": n.get("name", "")[:30] or "知识关系图"}}]
     return out
 

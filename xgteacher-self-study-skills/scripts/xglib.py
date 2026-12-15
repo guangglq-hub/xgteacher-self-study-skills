@@ -357,10 +357,12 @@ class Graph:
                                "text": (n.get("definition") or n.get("description") or "").strip(),
                                "formula": n.get("formula", ""), "layer": depth(i), "order": k,
                                "needs": needs, "unlocksFar": far, **({"sec": sec_of[i]} if i in sec_of else {})})
-                # 这一关配的画板（中文名），地图发给 AI 的消息里会写「这一关有现成的…画板」
+                # 这一关配的画板（中文名）。只有知识点名字本身对上的专门画板才写 demo（地图会请 AI 一开始就打开）；
+                # 按小节、单元名字配上的写 demoMaybe（AI 先判断合不合适）；只有知识关系图的两样都不写
                 tip = D.suggest(self, i)
-                if tip:
-                    stages[-1]["demo"] = D.LABELS[tip[0]["type"]]
+                first = next((t for t in tip if t["spec"]), None)
+                if first and first["type"] != "concept":
+                    stages[-1]["demo" if first["match"] == "name" else "demoMaybe"] = D.LABELS[first["type"]]
             nxt = []
             for t in self.out["leads_to"].get(ch["id"], []):
                 if t in self.chapter:

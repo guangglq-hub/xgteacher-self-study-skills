@@ -227,7 +227,10 @@
     line(x2,y2,x2-s*Math.cos(a-.45),y2-s*Math.sin(a-.45),color,width);
     line(x2,y2,x2-s*Math.cos(a+.45),y2-s*Math.sin(a+.45),color,width);
   }
+  const LOW_GRADE = /^[a-z]+_[1-4][ab]?_/.test(spec.node || "");
   function result(value,note="") {
+    // 短的操作提示（点哪里、拖哪里）留着，长的规律和公式交给老师讲；长说明末尾的「拖两端试试」这类提示也留着
+    if (LOW_GRADE && note.length > 24) { const tail = note.split(/[。；]/).pop().trim(); note = /^(拖|点|按|转|试)/.test(tail) && tail.length <= 12 ? tail : ""; }
     const el = byId("value");
     el.replaceChildren();
     for (const item of [value].flat()) {
@@ -1884,7 +1887,7 @@
   function ph(w,h) {
     if ((spec.mode||"scale")==="scale") {
       const p=state.ph, ind=state.ind, L=22, R=w-22, bw=R-L, by=Math.min(h*.62,h-70), bh=26;
-      for (let i=0;i<15;i++) svg("rect",{x:L+i*bw/15,y:by,width:bw/15+.5,height:bh,fill:PHC[i]});
+      for (let i=0;i<15;i++) svg("rect",{x:L+i*bw/15,y:by,width:bw/15+.5,height:bh,fill:PHC[i],"data-handle":""});   // 色带能点
       svg("rect",{x:L,y:by,width:bw,height:bh,fill:"none",stroke:ink,"stroke-width":1.5});
       for (let i=0;i<15;i++) label(L+(i+.5)*bw/15,by+bh+16,String(i),12,"middle",ink);
       label(L,by+bh+34,"← 酸性增强",12,"start","#a53b32"); label(R,by+bh+34,"碱性增强 →",12,"end","#3256a3");
@@ -1900,7 +1903,7 @@
     }
     // 中和滴定：20 mL 0.1 mol/L 盐酸里逐滴加 0.1 mol/L NaOH 溶液
     const V=state.V, phOf=v=>{ const nH=2-0.1*v, tot=20+v; if (Math.abs(nH)<1e-9) return 7;
-      return nH>0 ? -Math.log10(nH/tot/1000) : 14+Math.log10(-nH/tot/1000); };
+      return nH>0 ? -Math.log10(nH/tot) : 14+Math.log10(-nH/tot); };   // 毫摩 ÷ 毫升 = mol/L
     const fw=Math.min(130,w*.26), L=fw+30, R=w-14, T=14, B=h-34, X=v=>L+v/40*(R-L), Y=p=>B-p/14*(B-T);
     flask(fw/2+8,B,Math.min(fw*1.1,(B-T)*.6),indColor(1,phOf(V)));
     label(fw/2+8,B-Math.min(fw*1.1,(B-T)*.6)-10,"盐酸 + 酚酞",12,"middle","#4a5b6c");
@@ -2272,7 +2275,7 @@
       label(L-14,T-10,"＋",13,"middle","#6b7b8c");
       for (let i=1;i<=6;i++) for (let j=1;j<=6;j++) {
         const on=i+j===S; if (on) hit++;
-        svg("rect",{x:L+(j-1)*cs+2,y:T+(i-1)*cs+2,width:cs-4,height:cs-4,rx:6,fill:on?gold:"#f2f6f4",stroke:on?ink:"#c9d8d3"});
+        svg("rect",{x:L+(j-1)*cs+2,y:T+(i-1)*cs+2,width:cs-4,height:cs-4,rx:6,fill:on?gold:"#f2f6f4",stroke:on?ink:"#c9d8d3","data-handle":""});
         label(L+(j-.5)*cs,T+(i-.5)*cs+5,String(i+j),cs>40?15:12,"middle",ink);
       }
       result(["点数之和为 "+S,"有 "+hit+" 个样本点","P = "+hit+"/36"+(gcd(hit,36)>1&&hit?" = "+hit/gcd(hit,36)+"/"+36/gcd(hit,36):"")],
@@ -2853,7 +2856,8 @@
       let rel, ang;
       if (onP(u)&&onP(v)) { rel="直线在平面内"; ang=0; }
       else if (Math.abs(dotp(d,nrm))<1e-9) { rel="直线和平面平行"; ang=0; }
-      else { ang=Math.round(Math.asin(Math.abs(dotp(d,nrm))/len(d)/len(nrm))*180/Math.PI*10)/10; rel=ang===90?"直线和平面垂直":"直线和平面相交"; }
+      // 浮点误差会让比值略大于 1，asin 就成了 NaN，所以先截到 1
+      else { ang=Math.round(Math.asin(Math.min(1,Math.abs(dotp(d,nrm))/len(d)/len(nrm)))*180/Math.PI*10)/10; rel=ang===90?"直线和平面垂直":"直线和平面相交"; }
       result([nice(ln)+" 与平面 "+nice(pn),rel,rel.includes("相交")||rel.includes("垂直")?"所成的角 "+eq(ang)+"°":""].filter(Boolean),
         "直线和平面的位置关系：在平面内、平行、相交（垂直是相交的特殊情况）。斜线和平面所成的角，是斜线和它在平面内的射影所成的角");
       return null;
@@ -2864,7 +2868,7 @@
     if (n1===n2) rel="同一条直线";
     else if (len(cr)<1e-9) rel="平行";
     else rel=Math.abs(dotp(sub(b1,a1),cr))<1e-9?"相交":"异面";
-    const ang=Math.round(Math.acos(Math.abs(dotp(d1,d2))/len(d1)/len(d2))*180/Math.PI*10)/10;
+    const ang=Math.round(Math.acos(Math.min(1,Math.abs(dotp(d1,d2))/len(d1)/len(d2)))*180/Math.PI*10)/10;
     result([nice(n1)+" 与 "+nice(n2),rel,rel==="平行"||rel==="同一条直线"?"":(rel==="异面"?"所成的角 ":"夹角 ")+eq(ang)+"°"+(ang===90?"（垂直）":"")].filter(Boolean),
       "空间两条直线的位置关系：平行、相交（这两种在同一平面内）、异面（不同在任何一个平面内）。异面直线所成的角：平移其中一条，使它和另一条相交，所成的锐角或直角");
     return null;
@@ -2873,7 +2877,7 @@
   // ---------- 天平和方程：ax + b = c，两边同时去掉同样多的砝码、同时平均分，天平保持平衡 ----------
   function balance(w,h) {
     const A=spec.a ?? 2, B=spec.b ?? 3, C=spec.c ?? 11, X=(C-B)/A;
-    const sub=state.sub||0, both=state.both!==0, divOn=A>1 && state.div===1 && sub===B;
+    const k=state.k||0, sub=Math.min(k,B), both=true, divOn=A>1 && k>B, last=B+(A>1?1:0);
     const boxes=divOn?1:A, leftW=B-sub, rightW=divOn?(both?X:C):(both?C-sub:C);
     const leftM=boxes*X+leftW, rightM=rightW;
     const t=Math.max(-.2,Math.min(.2,(rightM-leftM)/Math.max(C,1)*.6));   // 正数：右边重，右边往下
@@ -2888,8 +2892,8 @@
       const sz=Math.max(12,Math.min(22,pw/8)), per=Math.max(1,Math.floor((pw-10)/(sz+3)));
       items.forEach((k,i)=>{ const row=Math.floor(i/per), inRow=Math.min(per,items.length-row*per), col=i%per;
         const ix=x+(col-(inRow-1)/2)*(sz+3), iy=y-4-row*(sz+3)-sz/2;
-        if (k==="x") { svg("rect",{x:ix-sz/2-2,y:iy-sz/2-2,width:sz+4,height:sz+4,rx:3,fill:"#9fd3c7",stroke:ink,"stroke-width":1.5}); label(ix,iy+sz*.3,"x",sz*.8,"middle",ink); }
-        else { dot(ix,iy,sz/2,gold,ink,1.2); label(ix,iy+sz*.25,"1",sz*.6,"middle",ink); } });
+        if (k==="x") { grab(svg("rect",{x:ix-sz/2-2,y:iy-sz/2-2,width:sz+4,height:sz+4,rx:3,fill:"#9fd3c7",stroke:ink,"stroke-width":1.5})); label(ix,iy+sz*.3,"x",sz*.8,"middle",ink); }
+        else { grab(dot(ix,iy,sz/2,gold,ink,1.2)); label(ix,iy+sz*.25,"1",sz*.6,"middle",ink); } });
     };
     pile(pans[0],Array(boxes).fill("x").concat(Array(leftW).fill(1)));
     pile(pans[1],Array(rightW).fill(1));
@@ -2898,13 +2902,8 @@
     if (rel!=="=") vals.push("只动了一边，天平不平衡了");
     else if (divOn&&both) vals.push("检验："+(A===1?"":A)+"×"+fmt(X)+(B?" + "+B:"")+" = "+C);
     else if (sub) vals.push("两边同时去掉 "+sub+" 个，天平还平衡");
-    const hint=A>1&&state.div===1&&sub<B?"先把左边的 "+B+" 个砝码去掉，再把两边平均分成 "+A+" 份。":"";
-    result(vals,hint+"等式的性质：等式两边同时加上（或减去）同一个数，同时乘（或除以）同一个不为 0 的数，等式仍然成立。点左盘的砝码可以两边同时拿掉一个");
-    return (px,py,first)=>{
-      if (!first || sub>=B) return {};
-      const [x,y]=pans[0];
-      return Math.abs(px-x)<pw/2 && py<y+10 && py>y-140 ? {sub:sub+1} : {};
-    };
+    result(vals,k<B?"点一个砝码，两边各拿走一个":k<last?"砝码拿完了，点 x 盒子，把两边平均分成 "+A+" 份":"等式两边同时减去同一个数、同时除以同一个不为 0 的数，等式仍然成立");
+    return (px,py,first)=>first && k<last ? {k:k+1} : {};
   }
 
   // ---------- 测量和单位：用刻度尺量长度；单位换算的阶梯 ----------
@@ -3361,7 +3360,9 @@
     const k=Math.max(1,(w/2-24)/span), ky=Math.max(k,Math.min(2*k,(h/2-22)/(2.1*H))), cx=w/2, cy=h/2, X=c=>cx+c*k, Y=c=>cy-c*ky, ray="#d9412b";
     line(8,cy,w-8,cy,ink,1.5);
     const L=Math.min(cy-10,H*ky*1.6);
-    svg("ellipse",{cx,cy,rx:Math.max(6,Math.min(12,L*.08)),ry:L,fill:"#d6ebf7","fill-opacity":.7,stroke:ink,"stroke-width":1.8});
+    const concave=spec.lens==="concave", lw=Math.max(6,Math.min(12,L*.08));
+    if (concave) svg("path",{d:`M${cx-lw*1.4},${cy-L} L${cx+lw*1.4},${cy-L} Q${cx+lw*.3},${cy} ${cx+lw*1.4},${cy+L} L${cx-lw*1.4},${cy+L} Q${cx-lw*.3},${cy} ${cx-lw*1.4},${cy-L} Z`,fill:"#d6ebf7","fill-opacity":.7,stroke:ink,"stroke-width":1.8});
+    else svg("ellipse",{cx,cy,rx:lw,ry:L,fill:"#d6ebf7","fill-opacity":.7,stroke:ink,"stroke-width":1.8});
     for (const [c,t] of [[-f,"F"],[f,"F"],[-2*f,"2F"],[2*f,"2F"]]) { dot(X(c),cy,3.5,ink); label(X(c),cy+18,t,12,"middle",ink); }
     label(X(-u),cy+34,"u",12,"middle",teal);
     // 物体：一根向上的箭头当蜡烛
@@ -3372,6 +3373,18 @@
     };
     const seg=(a,b,dash="none",op=1)=>svg("line",{x1:X(a[0]),y1:Y(a[1]),x2:X(b[0]),y2:Y(b[1]),stroke:ray,"stroke-width":2,"stroke-dasharray":dash,opacity:op});
     let kind, note, v=null, hi=null;
+    if (concave) {
+      // 凹透镜：平行于主光轴的光经过透镜后发散，反向延长线过物体这一侧的焦点；过光心的光不改变方向
+      v=-u*f/(u+f); hi=-H*v/u;
+      seg([-u,H],[0,H]); seg([0,H],edge(0,H,f,2*H)); seg([0,H],[-f,0],"5 5",.6);
+      seg([-u,H],edge(-u,H,0,0));
+      arrow(X(v),cy,X(v),Y(hi),"#b5541a",3,"6 4");
+      kind="正立、缩小的虚像";
+      note="凹透镜对光有发散作用：不管物体放在哪里，都成正立、缩小的虚像，像在物体同一侧、焦点以内。近视眼镜就是凹透镜";
+      knob(X(-u),Y(H),"u","蜡烛，物距 "+u+" 厘米","物距 "+u+" 厘米，"+kind,false,8);
+      result(["f = −"+f+" cm","u = "+u+" cm","虚像离透镜 "+eq(Math.round(-v*10)/10)+" cm",kind],note);
+      return px=>({u:Math.round((cx-px)/k)});
+    }
     if (u===f) {
       seg([-u,H],[0,H]); seg([0,H],edge(0,H,f,0)); seg([-u,H],edge(-u,H,0,0));
       kind="不成像"; note="物体在焦点上：折射光平行，不能成像（一个点光源放在焦点上，就得到平行光）";
@@ -3845,9 +3858,9 @@
     }
     case "balance": {
       const A=spec.a ?? 2, B=spec.b ?? 3;
-      if (B>0) control("sub","两边同时去掉",0,B,0,n=>n+" 个砝码"); else param("sub",0,1,0);
-      control("both","怎么去",0,1,1,i=>i?"两边同时去":"只去左边");
-      if (A>1) control("div","两边平均分成 "+A+" 份",0,1,0,i=>i?"分了":"还没分");
+      const last=B+(A>1?1:0);
+      if (last>0) control("k","一步步来",0,last,0,i=>i===0?"还没动":i<=B?"两边各拿走 "+i+" 个":"两边平均分成 "+A+" 份");
+      else param("k",0,1,0);
       break;
     }
     case "measure": {

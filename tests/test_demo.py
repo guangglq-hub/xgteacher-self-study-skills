@@ -573,3 +573,142 @@ class Demo(unittest.TestCase):
                 self.assertEqual(len({q["scene"] for q in spec["items"]}), 1)
                 if level != "primary":
                     self.assertTrue(any(q["type"] == "solve" for q in spec["items"]))
+
+
+def first_board(subject, name):
+    """按知识点名字找到节点，返回图谱给它配的第一张画板（有现成参数的那张）。"""
+    g = demo.graph(subject)
+    ids = [i for i, n in g.nodes.items() if n["name"] == name and n["kind"] in ("concept", "skill")]
+    assert ids, "图谱里没有：" + name
+    return next(t for t in demo.suggest(g, ids[0]) if t["spec"])
+
+
+class BoardChoice(unittest.TestCase):
+    """选图准不准：对照表里每一条都是审阅或自查时发现配错过的知识点。"""
+    # (学科, 知识点名字, 应该配的画板, 画板参数里必须有的键值, 标题里必须有的字)
+    GOLDEN = [
+        ("math", "加法的含义", "counters", {"mode": "add"}, "合起来"),
+        ("math", "减法的含义", "counters", {"mode": "take"}, "还剩"),
+        ("math", "反比例函数", "function", {"form": "inverse"}, "反比例"),
+        ("math", "二次函数", "function", {"form": "quadratic"}, "二次"),
+        ("math", "正比例函数", "function", {"form": "linear"}, "正比例"),
+        ("math", "指数函数", "concept", {}, ""),
+        ("math", "余弦定理", "triangle", {}, ""),
+        ("physics", "凹透镜", "lens", {"lens": "concave"}, "凹透镜"),
+        ("biology", "卵细胞的形成（卵子发生）", "steps", {}, "卵细胞"),
+        ("biology", "无氧呼吸", "steps", {}, "无氧呼吸"),
+        ("biology", "细胞分裂素", "concept", {}, ""),
+        ("biology", "病毒的结构（蛋白质外壳+遗传物质，无细胞结构）", "concept", {}, ""),
+        ("biology", "泡菜发酵", "steps", {}, "无氧呼吸"),
+        ("biology", "果醋发酵", "steps", {}, "果醋"),
+        ("chemistry", "溴乙烷", "organic", {"molecule": "bromoethane"}, ""),
+        ("chemistry", "复分解反应", "concept", {}, ""),
+        ("chemistry", "相对分子质量", "concept", {}, ""),
+    ]
+
+    def test_golden_table(self):
+        for subject, name, kind, keys, title in self.GOLDEN:
+            with self.subTest(name=name):
+                got = first_board(subject, name)
+                self.assertEqual(got["type"], kind)
+                demo.validate(got["spec"])
+                for k, v in keys.items():
+                    self.assertEqual(got["spec"].get(k), v)
+                self.assertIn(title, got["spec"].get("title", ""))
+        # 有氧呼吸只有三个阶段，无氧呼吸不能算成第四步
+        aerobic = first_board("biology", "有氧呼吸")["spec"]
+        self.assertEqual(len(aerobic["items"]), 3)
+        self.assertFalse(any("无氧" in s["label"] + s["note"] for s in aerobic["items"]))
+
+    def test_only_name_matches_open_by_themselves(self):
+        """按知识点名字配上的专门画板才让 AI 主动开；按小节、单元配的让 AI 判断；只有知识关系图的以对话为主。"""
+        self.assertEqual(first_board("math", "加法的含义")["match"], "name")
+        for subject in ("math", "biology"):
+            g = demo.graph(subject)
+            levels = {t["match"] for i, n in list(g.nodes.items())[:400] if n["kind"] in ("concept", "skill")
+                      for t in demo.suggest(g, i)[:1]}
+            self.assertLessEqual(levels, {"name", "section", "unit", "fallback"})
+
+
+@unittest.skipUnless(subprocess.run(["node", "--version"], capture_output=True).returncode == 0 if
+                     __import__("shutil").which("node") else False, "需要 node")
+class BoardMath(unittest.TestCase):
+    """画板算得对不对：在 node 里真的跑一遍页面脚本，读画板上显示的数。"""
+    def board(self, spec, *steps):
+        spec = dict(dict(title="试一试", node="math_bx2_rjb_cpt1"), **spec)
+        demo.validate(spec)
+        with tempfile.TemporaryDirectory() as d:
+            page = Path(d) / "board.html"
+            page.write_text(demo.render(spec))
+            r = subprocess.run(["node", str(Path(__file__).with_name("demo_dom.js")), str(page)],
+                               input=json.dumps([{"set": s} for s in steps]), text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
+        return json.loads(r.stdout)
+
+    def test_every_example_board_runs_without_nan(self):
+        for kind, example in demo.EXAMPLES.items():
+            with self.subTest(kind=kind):
+                value = self.board(example)[0]["value"]
+                self.assertTrue(value.strip())
+                for bad in ("NaN", "undefined", "Infinity", "null"):
+                    self.assertNotIn(bad, value)
+
+    def test_titration_ph(self):
+        # 20 mL 0.1 mol/L 盐酸，用 0.1 mol/L NaOH 滴定
+        r = self.board(dict(type="ph", mode="titration", volume=10, node="chemistry_xzxbx1_rjb_cpt1"), {"V": 20}, {"V": 30})
+        self.assertIn("pH = 1.48", r[0]["value"])   # 剩 1 mmol H⁺，在 30 mL 里
+        self.assertIn("pH = 7", r[1]["value"])
+        self.assertIn("pH = 12.3", r[2]["value"])   # 多 1 mmol OH⁻，在 50 mL 里
+
+    def test_space_angles_never_nan(self):
+        r = self.board(dict(type="space", mode="plane", line="AA1", plane="ABCD"))
+        self.assertIn("垂直", r[0]["value"])
+        self.assertIn("90°", r[0]["value"])
+        steps = [{"l1": i, "p": j} for i in range(len(demo.CUBE_LINES)) for j in range(len(demo.CUBE_PLANES))]
+        for out in self.board(dict(type="space", mode="plane"), *steps):
+            self.assertNotIn("NaN", out["value"])
+        steps = [{"l1": i, "l2": j} for i in range(len(demo.CUBE_LINES)) for j in range(len(demo.CUBE_LINES))]
+        for out in self.board(dict(type="space"), *steps):
+            self.assertNotIn("NaN", out["value"])
+
+    def test_lens_images(self):
+        node = dict(node="physics_8a_rjb_cpt96")
+        concave = self.board(dict(type="lens", lens="concave", u=30, **node))[0]["value"]
+        self.assertIn("7.5", concave)                    # 1/v = 1/30 + 1/10
+        for word in ("正立", "缩小", "虚像"):
+            self.assertIn(word, concave)
+        self.assertNotIn("倒立", concave)
+        convex = [self.board(dict(type="lens", u=u, **node))[0] for u in (30, 15, 5)]   # 物距靠拖蜡烛改，没有滑块
+        self.assertIn("v = 15 cm", convex[0]["value"])
+        self.assertIn("倒立、缩小的实像", convex[0]["value"])
+        self.assertIn("v = 30 cm", convex[1]["value"])
+        self.assertIn("倒立、放大的实像", convex[1]["value"])
+        self.assertIn("正立、放大的虚像", convex[2]["value"])
+
+    def test_balance_solves_equation(self):
+        r = self.board(dict(type="balance", a=2, b=3, c=11, node="math_5a_rjb_cpt1"), {"k": 1}, {"k": 3}, {"k": 4})
+        self.assertIn("2x + 3 = 11", r[0]["value"])
+        self.assertIn("2x + 2 = 10", r[1]["value"])
+        self.assertIn("2x = 8", r[2]["value"])
+        self.assertIn("x = 4", r[3]["value"])
+        self.assertIn("2×4 + 3 = 11", r[3]["value"])
+
+    def test_functions_and_chance(self):
+        self.assertIn("y = 6/x", self.board(first_board("math", "反比例函数")["spec"])[0]["value"])
+        quad = self.board(first_board("math", "二次函数")["spec"])[0]
+        self.assertIn("y = x² − 2x − 3", quad["value"])
+        self.assertIn("顶点 (1, −4)", quad["note"])
+        dice = self.board(dict(type="chance", mode="two"), {"s": 2}, {"s": 12})
+        self.assertIn("6/36 = 1/6", dice[0]["value"])
+        self.assertIn("1/36", dice[1]["value"])
+        self.assertIn("1/36", dice[2]["value"])
+
+    def test_low_grade_boards_keep_explanations_short(self):
+        """一到四年级的画板只留短的操作提示，规律和公式交给左边的老师一步步讲。"""
+        spec = demo.EXAMPLES["placevalue"]
+        self.assertEqual(self.board(dict(spec, node="math_2b_rjb_cpt1"))[0]["note"], "")
+        self.assertIn("满十进一", self.board(dict(spec, node="math_bx2_rjb_cpt1"))[0]["note"])
+        ruler = dict(type="measure", mode="ruler", node="math_2a_rjb_cpt1")
+        self.assertEqual(self.board(ruler)[0]["note"], "拖两端试试")
+        self.assertEqual(self.board(dict(type="balance", a=1, b=2, c=5, node="math_3a_rjb_cpt1"))[0]["note"],
+                         "点一个砝码，两边各拿走一个")
