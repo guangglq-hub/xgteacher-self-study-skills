@@ -961,14 +961,15 @@
 
   // ---------- 计数：20 以内加减，按十格排。直接点圆片：减法点一个划掉一个，加法点空格放一个 ----------
   function initCounters() {
-    const take=spec.mode!=="add", count=spec.count, slots=take ? count : 20;
-    const start=()=>new Set(Array.from({length:spec.n||0},(_,i)=>take ? count-1-i : count+i));
+    // 三种：take 划掉几个还剩几个；add 原来几个再放几个；count 数一数（一年级认数：count 个空格，一个个放圆片，不出现加号）
+    const mode=spec.mode||"take", take=mode==="take", cnt=mode==="count", count=spec.count, slots=take||cnt ? count : 20;
+    const start=()=>new Set(Array.from({length:spec.n||0},(_,i)=>take ? count-1-i : cnt ? i : count+i));
     let marked=start(), brush=null;
     byId("controls").remove();
     board.setAttribute("role","group");
     board.setAttribute("aria-label",take ? "点圆片把它划掉，再点一次放回来" : "点空格放一个圆片，再点一次拿走");
     // 加法里原来的那几个是给定的，不能点；能点的是划掉的对象或空格
-    const live=i=>take || i>=count;
+    const live=i=>take || cnt || i>=count;
     const chips=Array.from({length:slots},(_,i)=>{
       const g=svg("g",live(i) ? {"data-chip":i,role:"button",tabindex:-1} : {"aria-hidden":"true"});
       svg("circle",{},null,g); svg("line",{},null,g); svg("line",{},null,g);
@@ -983,7 +984,7 @@
         if (take) {
           c.setAttribute("fill",on?paper:gold); c.setAttribute("stroke",on?faint:ink);
           c.removeAttribute("stroke-dasharray");
-        } else if (i<count) {
+        } else if (!cnt && i<count) {
           c.setAttribute("fill",gold); c.setAttribute("stroke",ink);
         } else {
           c.setAttribute("fill",on?"#9fd3c7":paper); c.setAttribute("stroke",on?ink:faint);
@@ -998,17 +999,19 @@
       });
       const k=marked.size;
       state.n=k;
-      result(take ? count+" − "+k+" = "+(count-k) : count+" + "+k+" = "+(count+k),
+      result(cnt ? "一共 "+k+" 个" : take ? count+" − "+k+" = "+(count-k) : count+" + "+k+" = "+(count+k),
              k ? "" : take ? "点一个圆片，就把它划掉" : "点一个空格，就放进一个圆片");
     }
     function layout() {
       const w=board.clientWidth,h=board.clientHeight;
       if (!w || !h) return;
+      // 不满 10 个（数一数 1 到 5）就按实际个数排一行并居中；满 10 个一行，五个一组中间空开
+      const per=Math.min(10,slots), span=per+(per>5?.6:0);
       const rows=Math.ceil(slots/10), s=Math.min((w-40)/10.6,(h-24)/(rows*1.25+.2), 64);
-      const x0=(w-10.6*s)/2, y0=(h-rows*s*1.25)/2, r=s*.38;
+      const x0=(w-span*s)/2, y0=(h-rows*s*1.25)/2, r=s*.38;
       chips.forEach((g,i)=>{
         const col=i%10, row=Math.floor(i/10);
-        const cx=x0+(col+.5+(col>=5?.6:0))*s, cy=y0+(row+.5)*s*1.25;
+        const cx=x0+(col+.5+(col>=5&&per>5?.6:0))*s, cy=y0+(row+.5)*s*1.25;
         const [c,l1,l2]=g.children;
         c.setAttribute("cx",cx); c.setAttribute("cy",cy); c.setAttribute("r",r);
         const d=r*.95;
@@ -1626,14 +1629,16 @@
     }
     // 纵波：一排排质点在原地左右振动，振动方向和传播方向在同一直线上，形成密部和疏部
     if (mode==="longitudinal") {
-      const A=state.A, lam=state.lam, f=state.f/10, L=20, R=w-20, k=(R-L)/40;   // 横轴 40 cm，质点间隔 1 cm
-      const rows=5, top=h/2-60, gapY=30, cols=41, dots=[];
+      // 横轴 40 cm，质点间隔 1 cm；两头各留 2 cm，最外面的质点左右振动也不出画板
+      const A=state.A, lam=state.lam, f=state.f/10, k=(w-40)/44, L=20+2*k, R=L+40*k;
+      const rows=h<220?3:5, gapY=Math.max(14,Math.min(30,(h-80)/(rows-1))), top=Math.max(44,(h-(rows-1)*gapY-24)/2), cols=41, dots=[];
       for (let r=0;r<rows;r++) for (let i=0;i<cols;i++) {
         const mark=r===2&&i===8;
         dots.push([i,dot(0,top+r*gapY,mark?5.5:3,mark?red:"#3a5b7a")]);
       }
       arrow(R-90,22,R-30,22,teal,2.5); label(R-60,14,"传播方向",12,"middle",teal);
-      const tags=[label(0,top+rows*gapY+14,"密部",12,"middle","#a53b32"),label(0,top+rows*gapY+14,"疏部",12,"middle","#3256a3")];
+      const tagY=Math.min(h-6,top+(rows-1)*gapY+20);
+      const tags=[label(0,tagY,"密部",12,"middle","#a53b32"),label(0,tagY,"疏部",12,"middle","#3256a3")];
       result(["A = "+A+" cm","λ = "+lam+" cm","f = "+fmt(f)+" Hz","v = λf "+eq(lam*f)+" cm/s"],
         "纵波：红点在原地左右振动，振动方向和传播方向在同一直线上。质点挤在一起的地方是密部，散开的地方是疏部；相邻两个密部之间是一个波长。声波就是纵波");
       animate(t=>{
@@ -1697,14 +1702,15 @@
     if (mode==="bar" || mode==="solenoid") poles=flip ? [[cx-half,cy,1],[cx+half,cy,-1]] : [[cx-half,cy,-1],[cx+half,cy,1]];   // 调转后 N 极在左
     if (mode==="induction") poles=[];
     const B=(x,y)=>{
-      if (mode==="wire") { const dx=x-cx, dy=y-cy, r2=dx*dx+dy*dy+400, s=flip?-1:1; return [-dy*s/r2*900,dx*s/r2*900]; }
+      // 屏幕坐标 y 向下：电流垂直纸面向外时，右手定则给出逆时针的磁感线，导线正右边的磁场向上（y 变小）
+      if (mode==="wire") { const dx=x-cx, dy=y-cy, r2=dx*dx+dy*dy+400, s=flip?-1:1; return [dy*s/r2*900,-dx*s/r2*900]; }
       let bx=0, by=0;
       for (const [px,py,q] of poles) { const dx=x-px, dy=y-py, r=Math.hypot(dx,dy)+8; bx+=q*dx/r**3*8000; by+=q*dy/r**3*8000; }
       return [bx,by];
     };
     if (mode!=="induction" && state.lines===1) {
       // 磁感线：从 N 极出发顺着磁场走（直导线是一圈圈同心圆）
-      if (mode==="wire") for (const r of [40,70,105,145]) svg("circle",{cx,cy,r,fill:"none",stroke:"#9db7c9","stroke-width":1.4});
+      if (mode==="wire") { const m=Math.min(145,Math.min(w,h)/2-6); for (const f of [.28,.48,.72,1]) svg("circle",{cx,cy,r:f*m,fill:"none",stroke:"#9db7c9","stroke-width":1.4}); }
       else {
         const [nx,ny]=poles.find(p=>p[2]>0);
         for (let i=0;i<14;i++) {
@@ -1732,7 +1738,8 @@
       const turns=8;
       for (let i=0;i<turns;i++) { const x=cx-half+(i+.5)*2*half/turns; line(x-6,cy+thick,x+6,cy-thick,"#c47a2c",3); }
       // 电流方向：线圈正面导线上的小箭头
-      const up=!flip;
+      // 正面导线电流向下时，右手握住螺线管，大拇指指向右端：右端是 N 极（和下面标的 N、S 一致）
+      const up=flip;
       for (let i=0;i<turns;i+=3) { const x=cx-half+(i+.5)*2*half/turns; arrow(x+(up?-4:4),cy+(up?thick*.5:-thick*.5),x+(up?4:-4),cy+(up?-thick*.5:thick*.5),red,2); }
       label(cx-half-14,cy+6,flip?"N":"S",16,"middle",ink); label(cx+half+14,cy+6,flip?"S":"N",16,"middle",ink);
       label(cx,cy+thick+18,"电流从"+(flip?"右":"左")+"端流入",12,"middle","#6b7b8c");
@@ -1922,7 +1929,7 @@
       label(L+7.5*bw/15,by+bh+34,"中性",12,"middle","#2a7a3a");
       const mx=L+(p+.5)*bw/15;
       svg("path",{d:`M${mx},${by-4} l-9,-14 l18,0 Z`,fill:ink});
-      const s=Math.min(by-40,150);
+      const s=Math.max(24,Math.min(by-54,150));   // 烧杯上面的标签要留 16 像素
       flask(w/2,by-30,s,indColor(ind,p));
       label(w/2,by-30-s-6,PHX[p]||"",13,"middle","#4a5b6c");
       result(["pH = "+p,p<7?"酸性":p>7?"碱性":"中性",indText(ind,p)],
@@ -2257,7 +2264,7 @@
       const d1=Math.hypot(P[0]-F[0][0],P[1]-F[0][1]), d2=Math.hypot(P[0]-F[1][0],P[1]-F[1][1]);
       // 滑块是横半轴、纵半轴；课本里 a 永远是长半轴、b 是短半轴，焦点在 y 轴上时方程写成 y²/a² + x²/b² = 1
       const std=onX ? "x²/"+fmt(big*big)+" + y²/"+fmt(small*small)+" = 1" : "y²/"+fmt(big*big)+" + x²/"+fmt(small*small)+" = 1";
-      vals=[A===B?"x² + y² = "+fmt(A*A)+"（圆）":std,"|PF₁| + |PF₂| "+eq(Math.round((d1+d2)*100)/100)+" = 2a（a = "+fmt(big)+"）","e = c/a "+eq(Math.round(c/big*100)/100)];
+      vals=[A===B?"x² + y² = "+fmt(A*A)+"（圆）":std,"|PF₁| + |PF₂| "+eq(Math.round((d1+d2)*100)/100)+" = 2a（a = "+fmt(big)+"）","e = c/a "+eq(c/big)];
       note=A===B?"横、纵半轴相等时，两个焦点重合在圆心，c = 0，椭圆变成圆":
         "椭圆：到两个焦点的距离之和等于常数 2a（大于 |F₁F₂|）的点的轨迹。a 是长半轴 "+fmt(big)+"，b 是短半轴 "+fmt(small)+"，a² = b² + c²，焦点在"+(onX?"x":"y")+" 轴上";
     } else if (mode==="hyperbola") {
@@ -2541,10 +2548,11 @@
     if (op!=="mul") Object.entries(marks).forEach(([i,m])=>{ const x=L+(+i)*cw+cw/2;
       if (m==="1") label(x,T+2*rh+1,"1",fs*.42,"middle","#a53b32"); else dot(x,T+rh*.05,3.5,"#a53b32"); });
     const fmtNum=n=>dec?(n/10**dec).toFixed(dec):String(n);
+    const low=["个位","十分位","百分位"][dec];   // 小数从最低的那一位算起，不是个位
     const done=step>=steps;
     result([String(a)+" "+sym+" "+String(b)+" = "+(done?fmtNum(total):"？"),"第 "+Math.min(step,steps)+" / "+steps+" 步"],
-      {add:"相同数位对齐，从个位加起；哪一位相加满十，就向前一位进 1（红色小 1）"+(dec?"。小数加减法先把小数点对齐":""),
-       sub:"相同数位对齐，从个位减起；哪一位不够减，就从前一位退 1 当 10 再减（被减数上的红点表示退过位）"+(dec?"。小数加减法先把小数点对齐"+(added[0]>0?"，被减数小数位数不够的，在末尾添 0（灰色）再减":""):""),
+      {add:"相同数位对齐，从"+low+"加起；哪一位相加满十，就向前一位进 1（红色小 1）"+(dec?"。小数加减法先把小数点对齐":""),
+       sub:"相同数位对齐，从"+low+"减起；哪一位不够减，就从前一位退 1 当 10 再减（被减数上的红点表示退过位）"+(dec?"。小数加减法先把小数点对齐"+(added[0]>0?"，被减数小数位数不够的，在末尾添 0（灰色）再减":""):""),
        mul:"用第二个因数每一位上的数分别去乘第一个因数，乘到哪一位，积的末位就和那一位对齐，最后把几次乘得的积加起来"}[op]);
     return null;
   }
@@ -2965,12 +2973,15 @@
     if ((spec.mode||"ruler")==="convert") {
       const fam=spec.family||"length", U=UNITS[fam], k=state.u, v=state.v, n=U.length;
       // 从大单位到小单位一级级往下排成台阶，右边写“× 进率”，左边写“÷ 进率”
-      const rh=38, gap=Math.min(22,Math.max(12,(h-20-n*rh)/Math.max(1,n-1))), ind=14, bw=Math.min(250,w-130-ind*(n-1));
+      // 窗口矮时格子变矮（最矮 22）、间距变小（最小 6），整个台阶放得下
+      let rh=38, gap=Math.min(22,Math.max(12,(h-20-n*rh)/Math.max(1,n-1)));
+      if (n*rh+(n-1)*gap>h-16) { gap=6; rh=Math.max(22,Math.min(38,(h-16-(n-1)*gap)/n)); }
+      const ind=14, bw=Math.min(250,w-130-ind*(n-1));
       const x0=(w-bw-ind*(n-1))/2, y0=Math.max(10,(h-n*rh-(n-1)*gap)/2);
       const boxes=U.map(([name,f],i)=>{
         const x=x0+i*ind, y=y0+i*(rh+gap), on=i===k, val=plain(v*U[k][1]/f), nm=name+(UNIT_ALIAS[name]||"");
         svg("rect",{x,y,width:bw,height:rh,rx:8,fill:on?gold:"#eef6f3",stroke:on?ink:"#9fb7b0","stroke-width":on?2.5:1.5,"data-handle":""});
-        label(x+10,y+rh/2+5,nm,13,"start",ink);
+        label(x+10,y+rh/2+5,nm,Math.min(13,rh*.45),"start",ink);
         label(x+bw-10,y+rh/2+6,val,Math.min(17,(bw-nm.length*13-24)/val.length*1.7),"end",on?ink:"#0f6e60");
         if (i<n-1) { const r=Math.round(f/U[i+1][1]), my=y+rh+gap/2+4;
           label(x+bw+ind/2+8,my,"↓ ×"+r,11,"start","#b5541a"); label(x-4,my,"÷"+r+" ↑",11,"end","#6b7b8c"); }

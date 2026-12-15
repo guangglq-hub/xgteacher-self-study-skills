@@ -502,12 +502,14 @@ class Demo(unittest.TestCase):
         self.assertEqual(out["demo"][0]["type"], "buoyancy")
         self.assertIn("不用等孩子要", out["demoHint"])
         self.assertEqual(out["demoPlan"], "open")
+        self.assertIn(demo.CHECK, out["demoHint"])
         self.assertIn("demoPlan", panel.INSTRUCTIONS)
         # 每一关都返回 demo，所以任何给 AI 的说明都不能写成「返回 demo 就开图」，只能看 demoPlan
         for path in [SKILL / "SKILL.md", SKILL / "learn/explain.md", SKILL / "build/demo.md", SCRIPTS / "mcp_server.py"]:
             text = path.read_text()
             self.assertNotRegex(text, r"返回 ?`?demo`? ?(的关卡|时)", path.name)
             self.assertIn("demoPlan", text, path.name)
+            self.assertIn("核对", text, path.name)   # 开图前核对类型、初始数值和现象，open 也一样
         # 地图上的画板名字跟着参数走：凹透镜叫凹透镜，不叫凸透镜
         concave = demo.suggest(X.Graph("physics"), "physics_8a_rjb_cpt96")
         self.assertEqual(demo.plan(concave), ("open", "凹透镜成像"))
@@ -629,6 +631,14 @@ class BoardChoice(unittest.TestCase):
         ("math", "二项式展开式的通项", "concept", {}, ""),
         ("chemistry", "元素质量分数", "concept", {}, ""),
         ("chemistry", "根据质量分数计算分子中原子个数", "concept", {}, ""),
+        # 第三轮复查：类型对了还要参数对
+        ("math", "不等式方向改变规则", "concept", {}, ""),
+        ("math", "数字1到5的认识", "counters", {"mode": "count", "count": 5, "n": 0}, ""),
+        ("math", "数字6和7的认识", "counters", {"mode": "count", "count": 7, "n": 5}, ""),
+        ("math", "减法：从10减", "counters", {"mode": "take", "count": 10}, "10"),
+        ("biology", "筛管运输有机物", "steps", {}, "有机物"),
+        ("physics", "放大镜成像", "lens", {"u": 6}, "放大镜"),
+        ("physics", "投影仪成像", "lens", {"u": 15}, "投影仪"),
     ]
 
     def test_golden_table(self):
@@ -648,7 +658,7 @@ class BoardChoice(unittest.TestCase):
     def test_unsure_matches_are_left_to_the_agent(self):
         """名字只是沾边的（电磁波拿绳上的横波、函数建模拿一次函数）不自动开，交给 AI 判断；字面撞上的直接不配。"""
         for subject, name in [("physics", "电磁波通信"), ("math", "函数建模"), ("physics", "密度随温度变化"),
-                              ("biology", "发酵工程"), ("biology", "融合遗传"), ("biology", "兴奋剂/毒品对神经系统的作用位点（突触）")]:
+                              ("math", "二面角"), ("biology", "发酵工程"), ("biology", "融合遗传"), ("biology", "兴奋剂/毒品对神经系统的作用位点（突触）")]:
             with self.subTest(name=name):
                 g = demo.graph(subject)
                 i = next(i for i, n in g.nodes.items() if n["name"] == name)
@@ -821,6 +831,42 @@ class BoardMath(unittest.TestCase):
         wave = self.board(first_board("physics", "纵波")["spec"])[0]
         self.assertIn("密部", wave["note"])
         self.assertIn("同一直线", wave["note"])
+
+    def test_current_magnetic_field_follows_right_hand_rule(self):
+        """通电直导线：电流垂直纸面向外，磁感线逆时针——导线正右边向上、正上边向左；电流反过来全反。"""
+        wire = dict(type="magnet", mode="wire", node="physics_9_rjb_cpt133")
+        # 画板 620 × 600，导线在中心 (310, 300)；拖动后小磁针中心比松手处高 42
+        for (x, y), out, inward in [((450, 342), "向上", "向下"), ((310, 242), "向左", "向右"), ((170, 342), "向下", "向上"), ((310, 442), "向右", "向左")]:
+            r = self._clicks(wire, {"drag": {"knob": "px", "to": [x, y]}}, {"set": {"dir": 1}})
+            self.assertEqual(r[1]["value"].split("：")[1], out, (x, y))
+            self.assertEqual(r[2]["value"].split("：")[1], inward, (x, y))
+        # 螺线管：右端标 N 时，正面导线上的电流箭头要朝下（右手螺旋定则）
+        for flip, right_pole, down in [(0, "N", True), (1, "S", False)]:
+            sol = self._clicks(dict(type="magnet", mode="solenoid", node="physics_9_rjb_cpt133"), {"set": {"dir": flip}})[1]
+            right = max(sol["texts"], key=lambda t: t[0] if t[2] in ("N", "S") else -1)
+            self.assertEqual(right[2], right_pole)
+            shafts = [l for l in sol["lines"] if l[4] == "#a53b32" and abs(l[2] - l[0]) < 10 and abs(l[3] - l[1]) > 10]
+            self.assertTrue(shafts)
+            self.assertTrue(all((l[3] > l[1]) == down for l in shafts), shafts)
+
+    def test_counting_board_for_first_grade(self):
+        r = self._clicks(dict(type="counters", mode="count", count=5, n=0, node="math_1a_rjb_cpt7"),
+                         {"click": {"tag": "circle", "nth": 0}}, {"click": {"tag": "circle", "nth": 1}}, {"click": {"tag": "circle", "nth": 2}})
+        self.assertEqual([x["value"] for x in r], ["一共 0 个", "一共 1 个", "一共 2 个", "一共 3 个"])
+        self.assertNotIn("+", "".join(x["value"] for x in r))
+        ten = self.board(first_board("math", "减法：从10减")["spec"])[0]
+        self.assertEqual(ten["value"], "10 − 0 = 10")
+
+    def test_parameters_match_the_lesson(self):
+        magnifier = self.board(first_board("physics", "放大镜成像")["spec"])[0]["value"]
+        self.assertIn("正立、放大的虚像", magnifier)
+        projector = self.board(first_board("physics", "投影仪成像")["spec"])[0]["value"]
+        self.assertIn("倒立、放大的实像", projector)
+        sub = self.board(dict(type="column", op="sub", a=8.5, b=2.76, node="math_5a_rjb_cpt1"))[0]
+        self.assertIn("从百分位减起", sub["note"])
+        self.assertIn("从个位加起", self.board(dict(type="column", op="add", a=47, b=38, node="math_5a_rjb_cpt1"))[0]["note"])
+        self.assertIn("e = c/a ≈ 0.55", self.board(dict(type="conic", mode="ellipse", a=5, b=6, node="math_xzxbx1_rjb_cpt1"))[0]["value"])
+        self.assertIn("e = c/a = 0.8", self.board(dict(type="conic", mode="ellipse", a=5, b=3, node="math_xzxbx1_rjb_cpt1"))[0]["value"])
 
     def test_low_grade_boards_keep_explanations_short(self):
         """一到四年级的画板只留短的操作提示，规律和公式交给左边的老师一步步讲。"""

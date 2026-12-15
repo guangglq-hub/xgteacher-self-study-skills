@@ -4,7 +4,7 @@
 
 ## 有学习台时直接画
 
-1. 根据正在讲的知识点选一种内置图形。开不开图看 `kg.py node` 的 `demoPlan`（`open` 主动开、`judge` 先判断、`talk` 以对话为主）；要开时直接用 `demo` 给的 `spec`（已经填好 `node`），数值按要讲的内容改。`demo[].match` 说明是怎么配上的：`name` 是按知识点名字配的专门画板；`section`、`unit` 是按小节、单元名字配的，不一定贴合，先判断；`fallback` 是知识关系图。没有时把下方示例作为 `spec`，替换知识点和数值。直接调用 `xg_open_demo`，参数为 `{workspace, spec}`。例如给三年级孩子画八等份的纸带，`spec` 可以这样写。
+1. 根据正在讲的知识点选一种内置图形。开不开图看 `kg.py node` 的 `demoPlan`（`open` 主动开、`judge` 先判断、`talk` 以对话为主）；要开时用 `demo` 给的 `spec`（已经填好 `node`），但先核对：画板类型、初始数值、演示的现象是否就是这一关要讲的，是否合孩子的年级；数值不对就改，画板讲不了这一关就不开。`demo[].match` 说明是怎么配上的：`name` 是按知识点名字配的专门画板；`section`、`unit` 是按小节、单元名字配的，不一定贴合，先判断；`fallback` 是知识关系图。没有时把下方示例作为 `spec`，替换知识点和数值。直接调用 `xg_open_demo`，参数为 `{workspace, spec}`。例如给三年级孩子画八等份的纸带，`spec` 可以这样写。
 
 ```json
 {"node":"math_3a_rjb_cpt26","type":"fraction","title":"八等份的纸带","parts":8,"shade":1,"shape":"bar"}

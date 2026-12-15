@@ -23,11 +23,16 @@ class Node_ {
     this.attrs = {};
     this.style = { setProperty() {}, removeProperty() {} };
     this.classList = new ClassList();
-    this.dataset = {};
     this.htmlFor = new ClassList();
     this._text = "";
     this.hidden = false;
     this.disabled = false;
+  }
+  // dataset 跟着 data-* 属性走（计数圆片靠 data-chip 认出点的是第几个）
+  get dataset() {
+    const out = {};
+    for (const [k, v] of Object.entries(this.attrs)) if (k.startsWith("data-")) out[k.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase())] = v;
+    return out;
   }
   get id() { return this.attrs.id || ""; }
   set id(v) { this.attrs.id = String(v); }
@@ -56,7 +61,7 @@ class Node_ {
   replaceChildren(...kids) { this.children.forEach(c => { c.parentNode = null; }); this.children = []; this.append(...kids); }
   remove() { if (this.parentNode) { const p = this.parentNode; p.children = p.children.filter(c => c !== this); this.parentNode = null; } }
   contains(n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
-  closest() { return null; }
+  closest(sel) { for (let x = this; x && x.test; x = x.parentNode) if (x.test(sel)) return x; return null; }
   matches() { return false; }
   focus() { doc.activeElement = this; }
   blur() {}
@@ -151,6 +156,8 @@ function reading() {
     values: last.values || {},
     // 画板上写的字：[x, y, 字]，用来核对竖式每一位写了什么
     texts: doc.getElementById("plot").all(n => n.tagName === "TEXT").map(n => [Math.round(+n.attrs.x), Math.round(+n.attrs.y), n.textContent]),
+    // 画板上的线段：[x1, y1, x2, y2, 颜色]，用来核对箭头方向
+    lines: doc.getElementById("plot").all(n => n.tagName === "LINE").map(n => [+n.attrs.x1, +n.attrs.y1, +n.attrs.x2, +n.attrs.y2, n.attrs.stroke]),
   };
 }
 

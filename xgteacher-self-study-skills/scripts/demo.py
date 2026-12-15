@@ -248,7 +248,7 @@ def validate(spec):
             if "total" in spec:
                 raise ValueError("total 只在平均分（divide）时用")
     elif kind == "counters":
-        option("mode", ("take", "add"))
+        option("mode", ("take", "add", "count"))
         count = integer("count", 1, 20)
         top = 20 - count if spec.get("mode") == "add" else count
         if top < 1:
@@ -875,11 +875,14 @@ SUGGEST = [
      "chance", "做很多次试验，看频率怎么靠近概率"),
     ("math", (), r"相关|散点图|回归|残差|最小二乘|决定系数|成对数据", "scatter", "改相关程度，看散点图和回归直线"),
     ("math", (), r"统计表|统计图|条形图|扇形图|数据收集|收集数据|整理数据|调查|划记|正字|频数|复式统计|数据的", "stats", "改数量，换条形图、扇形图、统计表"),
+    # 一年级上册认数（20 以内）：数一数圆片，不用数位珠子
+    ("math", ("math_1a",), r"^(?!.*(古埃及|算筹|十进制|位值|数位|加|减)).*(数字.{0,4}的认识|数字0|数一数|数物体|^数数|数数技能|数数方法|10以内的数|通过数数|使用数数)",
+     "counters", "点空格一个一个放圆片，边放边数", {"mode": "count", "title": "数一数"}),
     # 竖式板只会加、减、乘，除法竖式不硬套
     ("math", ("math_2", "math_3", "math_4", "math_5"), r"^(?!.*除).*(竖式|笔算|进位|退位|验算|数位对齐|从个位算起|多位数乘|多位数加减|两位数乘|三位数乘)", "column", "一步一步算竖式，看进位和退位"),
     ("math", ("math_1", "math_2", "math_3", "math_4", "math_5"), r"^(?!.*(竖式|乘|秤|试商)).*(计数单位|数位|数级|读法|写法|读数|写数|多位数|以内的数|万以内|亿以内|认识.*数|四舍五入|近似数|满十进一|十进制|数的组成|个位|十位|百位|千位|万位|小数的意义|小数的读|小数的写|计数器|数一数|数数|数字)",
      "placevalue", "拨珠子，看数的组成和读写"),
-    ("math", ("math_1", "math_2", "math_3", "math_5", "math_6", "math_7"), r"^(?!.*(小数点|数轴|缩放)).*(位置|方向|东南西北|东北|西北|东南|西南|指南针|上北下南|数对|第几列|第几行|列和行|路线|平面直角坐标系|象限|坐标|参照物)",
+    ("math", ("math_1", "math_2", "math_3", "math_5", "math_6", "math_7"), r"^(?!.*(小数点|数轴|缩放|不等|符号)).*(位置|方向|东南西北|东北|西北|东南|西南|指南针|上北下南|数对|第几列|第几行|列和行|路线|平面直角坐标系|象限|坐标|参照物)",
      "position", "看方向、数对或坐标怎么描述位置"),
     ("math", ("math_2", "math_4", "math_7"), r"^(?!.*(三角形|梯形|边形)).*((?<!三)角(?!形)|直线|射线|线段|量角器|垂直|平行|相交|垂线|截线|余角|补角)", "angle", "拖角的边，看度数和角的关系"),
     # 函数图只会画一次、二次、反比例；指数、对数、三角函数等不硬套，交给知识关系图和对话
@@ -1045,6 +1048,15 @@ def cell_spec(example, name):
     return out
 
 
+# 一年级认数：(知识点里的词, 空格数, 一开始放好的个数)
+COUNT_WORDS = [(r"1 ?(到|～|~|-) ?5", 5, 0), (r"数字 ?0", 5, 0), (r"6", 7, 5), (r"7", 7, 5), (r"8|9", 9, 7), (r"10", 10, 0)]
+
+# 开图前的核对：图谱只按名字配图，默认参数不一定合这一关（放大镜默认是照相机的物距、一年级认数默认 36），
+# 每次推画板前 AI 都要自己核对一遍。kg.py、技能说明、工具说明都引用这一句
+CHECK = ("开图前先核对三件事：①画板类型讲的就是这一关的内容吗；②初始数值合不合这一关和孩子的年级"
+         "（比如讲放大镜，物体要在焦点以内；一年级认 1 到 5，就给 5 个以内的东西）；③演示出来的现象和要讲的一致吗。"
+         "数值不对就按 build/demo.md 改 spec 再开；画板讲不了这一关，就不开，继续在左侧一问一答。")
+
 def plan(tips):
     """这一关怎么用画板，三档：
     open  按知识点名字配上的专门画板，新授一开始就主动打开；
@@ -1061,7 +1073,7 @@ def plan(tips):
 # 知识点名字对上了规则，但画板只是沾边（电磁波拿绳上的横波、函数建模拿一次函数图）：降成「AI 先判断」，不自动开
 WEAK = {
     "physics": r"电磁波|磁浮|磁悬浮|磁记录|磁性材料|电磁现象|交变电流|射频|热效应|家庭电路|空气开关|总开关|惯性参考系|非惯性|日心说|地心说|重力加速度|密度随温度",
-    "math": r"古埃及|方程的图象|模型|建模|复合函数|链式法则|正态|零点存在|分段函数",
+    "math": r"古埃及|方程的图象|模型|建模|复合函数|链式法则|正态|零点存在|分段函数|二面角",
     "chemistry": r"乳浊液|悬浊液|乳化|植物激素|聚丙烯|聚氯乙烯|氨基酸|蛋白质|温室效应|危险|爆炸|水解|物理性质|工业应用",
     "biology": r"融合遗传|染色体组|倍性|多倍体|基因型频率|发酵工程|工业|食品添加剂|微生物培养|混合菌种|条件优化|过程监测|"
                r"疫苗|HIV|免疫缺陷|基于证据|兴奋剂|毒品|记忆|进化研究的证据|进化的大致历程|乙烯利|缓冲|衰老|红外|数量特征|酶制剂",
@@ -1139,8 +1151,15 @@ def suggest(graph, node):
                         example["title"] = (n.get("name", "") or "函数的图像")[:20]
                 elif kind == "counters" and re.search(r"退位|破十", n.get("name", "")):
                     example = {"type": "counters", "title": "破十法", "mode": "take", "count": 13}
+                elif kind == "counters" and example.get("mode") == "count":
+                    # 一年级认数：按这一关的数给空格，不从 36 开始
+                    name = n.get("name", "")
+                    top, have = next(((t, h) for w, t, h in COUNT_WORDS if re.search(w, name)), (10, 0))
+                    example.update(count=top, n=have, title=name[:20] or "数一数")
                 elif kind == "counters" and node.startswith("math_1") and not re.search(r"凑十|进位", n.get("name", "")):
-                    if re.search(r"减|还剩|去掉", n.get("name", "")):
+                    if re.search(r"从 ?10 ?减|10 ?减|十减", n.get("name", "")):
+                        example = {"type": "counters", "title": "从 10 里减", "mode": "take", "count": 10}
+                    elif re.search(r"减|还剩|去掉", n.get("name", "")):
                         example = {"type": "counters", "title": "还剩几个", "mode": "take", "count": 6}
                     else:
                         example = {"type": "counters", "title": "合起来是几", "mode": "add", "count": 3, "n": 0}
@@ -1187,6 +1206,13 @@ def suggest(graph, node):
                     if example.get("op") == "mul":
                         continue
                     example.update(a=3.45, b=1.8, title="小数加法竖式")
+                elif kind == "lens" and example.get("lens") != "concave":
+                    # 凸透镜默认物距 30 cm 是照相机；讲放大镜要放在焦点以内，讲投影仪放在 1 倍和 2 倍焦距之间
+                    name = n.get("name", "")
+                    for word, u, title in (("放大镜", 6, "放大镜成像"), ("投影仪|幻灯", 15, "投影仪成像"), ("照相机", 30, "照相机成像")):
+                        if re.search(word, name):
+                            example.update(u=u, title=title)
+                            break
                 elif kind == "organic":
                     molecule = next((m for w, m in MOLECULE_WORDS if re.search(w, n.get("name", ""))), None)
                     if molecule is None:
@@ -1329,7 +1355,8 @@ def interaction_prompt(spec):
     elif spec["type"] == "ohm" and spec.get("mode") == "rheostat":
         action = "拖滑动变阻器上的黄点左右移动，也可以用下面的滑块改电压、换电阻，看电流表、电压表怎么变"
     elif spec["type"] == "counters":
-        action = "直接点圆片，点一个划掉一个，再点一次放回来" if spec.get("mode") != "add" else "点空格放进一个圆片，再点一次拿走"
+        action = {"add": "点空格放进一个圆片，再点一次拿走", "count": "点空格一个一个放圆片，边放边数"}.get(
+            spec.get("mode"), "直接点圆片，点一个划掉一个，再点一次放回来")
     else:
         action = ACTIONS.get(spec["type"], "拖动图形或滑块试一试")
     ask = f"请在左侧对话里让孩子{action}，只问一个短问题，等孩子回答。"
