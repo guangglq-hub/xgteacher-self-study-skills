@@ -590,7 +590,8 @@ function XGPractice(D, PANEL) {
     // 键盘只负责输入。0 占两格，提交一律用操作栏里的「确定」。
     if (syms.indexOf(".") > 0) syms = ["."].concat(syms.filter(function (k) { return k !== "."; }));
     var digits = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "del"];
-    return { numeric: numeric, expr: expr, keys: digits.concat(syms), digits: digits, syms: syms };
+    return { numeric: numeric, expr: expr, keys: digits.concat(syms), digits: digits, syms: syms,
+             typeLetters: expr && /[a-zA-Z]/.test(all) && (stage === "junior" || stage === "senior") };
   }
 
   function padHtml(pad) {
@@ -623,8 +624,41 @@ function XGPractice(D, PANEL) {
     var m = /^(-?\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/.exec(s); if (m) return parseFloat(m[1]) / parseFloat(m[2]);
     return /^-?\d+(?:\.\d+)?$/.test(s) ? parseFloat(s) : null;
   }
+  // 化学式、离子按位置比角标：下标记成 "_2"，上标记成 "^2"、"^+"、"^-"；直接打的数字、+、- 不带位置
+  function chemTokens(s, keepCase) {
+    var t = String(s).trim().replace(/[！-～]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xfee0); });
+    if (!keepCase) t = t.toLowerCase();
+    t = t.replace(/\s+/g, "").replace(/[。．]$/, "").replace(/[−–—]/g, "-");
+    var out = [], k;
+    for (var i = 0; i < t.length; i++) {
+      var c = t.charAt(i);
+      if ((k = "₀₁₂₃₄₅₆₇₈₉".indexOf(c)) >= 0) out.push("_" + k);
+      else if ((k = "⁰¹²³⁴⁵⁶⁷⁸⁹".indexOf(c)) >= 0) out.push("^" + k);
+      else out.push(c === "⁺" ? "^+" : c === "⁻" ? "^-" : c);
+    }
+    return out;
+  }
+  // 直接打的 H2O、Na+ 不管位置都算；孩子用了角标就得用对：H²O、Fe₂⁺、SO₄₂⁻ 不算。题库写的是普通数字的，没法比位置，照旧不管
+  function chemSame(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] === b[i]) continue;
+      if (a[i].length === 1 && b[i].length === 2 && b[i].charAt(1) === a[i]) continue;
+      if (b[i].length === 1 && a[i].length === 2 && a[i].charAt(1) === b[i]) continue;
+      return false;
+    }
+    return true;
+  }
+  function chemMatch(item, val, cs) {
+    var v = chemTokens(val, cs), u = item.unit ? chemTokens(item.unit, cs) : [];
+    if (u.length && v.length > u.length && v.slice(-u.length).join(" ") === u.join(" ")) v = v.slice(0, -u.length);
+    return [].concat(item.answer).some(function (a) { return chemSame(v, chemTokens(a, cs)); });
+  }
   function fillCorrect(item, val) {
     var cs = caseOn(item), chem = subjectOf(item) === "chemistry", x = item["var"] ? normAns(item["var"], cs) : "";
+    // 化学式、离子按位置比角标；纯数字的答案（相对分子质量 18）往下照常比数值，但写了角标的不算
+    if (chem && /[A-Za-z]/.test([].concat(item.answer).join(""))) return chemMatch(item, val, cs);
+    if (chem && /[₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/.test(String(val))) return false;
     // 所求的未知数（var，出题时 build 认出来的）：x=11、x＝11 和 11 一样算对；写成 y=11 不算
     function bare(s) { return x && s.indexOf(x + "=") === 0 && s.length > x.length + 1 ? s.slice(x.length + 1) : s; }
     var v = bare(normAns(val, cs, chem)); if (item.unit) v = v.replace(new RegExp(normAns(item.unit, cs, chem).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "");
@@ -992,7 +1026,7 @@ function XGPractice(D, PANEL) {
       var answers = [].concat(it.answer).map(String), pad = fillPad(it, answers), numeric = pad.numeric, expr = pad.expr, keys = pad.keys;
       var symBtn = function (k) { return '<button type="button" data-sym="' + esc(k) + '">' + esc(k) + "</button>"; };
       a.innerHTML = '<div class="fill"><div class="fill-box"><input id="fillIn" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="' + (numeric ? "decimal" : "text") + '" placeholder="' +
-        esc(it.placeholder || (expr ? "用下面的键盘写算式" : pad.chem ? "用键盘直接打" : "写答案")) + '">' + (it.unit ? '<span class="unit">' + esc(it.unit) + "</span>" : "") + "</div>" +
+        esc(it.placeholder || (expr ? (pad.typeLetters ? "字母直接用键盘打" : "用下面的键盘写算式") : pad.chem ? "用键盘直接打" : "写答案")) + '">' + (it.unit ? '<span class="unit">' + esc(it.unit) + "</span>" : "") + "</div>" +
         (keys ? padHtml(pad) : "") +
         (pad.chem ? '<div class="symbar chem-syms"><span class="grp"><i>下标</i>' + CHEM_SUBS.map(symBtn).join("") + '</span><span class="grp"><i>上标</i>' +
           CHEM_SUPS.map(symBtn).join("") + "</span></div>" : "") + "</div>";

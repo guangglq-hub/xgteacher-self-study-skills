@@ -37,7 +37,7 @@ import update as U  # noqa: E402
 import connect as C  # noqa: E402
 import mistakes as M  # noqa: E402
 
-DIAG_ALGO = 2        # 摸底结果怎么算成知识点进度的算法版本（记在 diagnosisByBook 里）。2：按单元合并几份摸底（parts）
+DIAG_ALGO = 3        # 摸底结果怎么算成知识点进度的算法版本（记在 diagnosisByBook 里）。2：按单元合并几份摸底（parts）；3：直接作答优先
 DIAG_MIGRATION = 1   # progress.json 里 diagnosisByBook（每册现在采用哪一份摸底）的版本：新建的档直接是这个版本，旧档存档时补算一次
 GRADE_CN = "零一二三四五六七八九十"
 
@@ -548,47 +548,58 @@ def book_units(m, book):
 
 
 def apply_parts(lr, g, book, parts):
-    """把几份摸底按单元合并进这一册的进度（不写盘）。parts 每份 {"units": 这份管的单元, "failed": 答错的知识点, "note": 历史里写的}，
-    一个单元只归一份（practice.py 按作答时间定：每个单元取测过它的、做得最晚的那份），所以先后交哪份结果都一样。
-    这份管的单元整体算「默认已会」，答错的、以及这些单元里依赖它的算「没学」；答错的知识点在谁都没测过的单元里，也记「没学」。
+    """把几份摸底合并进这一册的进度（不写盘）。parts 按作答先后排，每份 {"units": 这份管的单元, "failed": 答错的知识点,
+    "tested": 直接考到的知识点（答对的加答错的；不给就只知道答错的）, "note": 历史里写的}。
+    一个单元只归一份（practice.py 定：每个单元取测过它的、做得最晚的那份），所以先后交哪份结果都一样。
+    1. 直接作答优先：直接考到的知识点按最近一次考它的那份算，答错记「没学」，答对记「默认已会」（答对只在测过的单元里算）。
+       同一个知识点在两个单元里（第 2 单元学、第 3 单元又用到），第 3 单元的摸底没考它，就不会盖掉第 2 单元里答错的那次；
+    2. 没直接考到的：每份管的单元里，依赖这份答错、并且最后还是答错的知识点的算「没学」（只在这份管的单元里往下推），其余算「默认已会」。
     每个知识点都经过 merge_node：真学过的、人工设的不改，真学过的这次答错了列进建议复习，也不从它往下推断别的知识点没学。
-    返回 {"changed", "needLearn", "reviewSuggested", "parts": [每份的 needLearn / reviewSuggested]}。"""
+    需要学的清单按合并以后的最终结果出，和地图一致。返回 {"changed", "needLearn", "reviewSuggested", "parts": [每份的 needLearn / reviewSuggested]}。"""
     m = g.book_map(book)
     items = lr.progress["items"]
     units_of = book_units(m, book)
-    won = {u for p in parts for u in p["units"]}
+    covered = {u for p in parts for u in p["units"]}
     protected = lambda n: node_source(items.get(n)) in ("learning", "manual")  # noqa: E731
     order = lambda x: (g.nodes[x].get("chapter", ""), x)  # noqa: E731
-    proposals, per = {}, []
-    for p in parts:
-        learned = {n for n, us in units_of.items() if us & set(p["units"])}
-        # 答错的只在这份管的单元里、或者谁都没测过的单元里算数：别的单元有更晚的摸底，按那份
-        fail = [n for n in p["failed"] if n in learned or not units_of.get(n, set()) & won]
-        weak, stack = set(fail), [n for n in fail if not protected(n)]
-        while stack:
+    direct = {}   # 知识点 → (哪一份, 答错了没有)：后面的覆盖前面的，就是最近一次
+    for i, p in enumerate(parts):
+        failed = set(p["failed"])
+        for n in set(p.get("tested") or []) | failed:
+            direct[n] = (i, n in failed)
+    proposals = {}   # 知识点 → (状态, 历史里写的, 算在哪一份头上)
+    for i, p in enumerate(parts):
+        mine = set(p["units"])
+        for n, us in units_of.items():
+            if us & mine:
+                proposals[n] = ("default", p["note"], i)
+    for i, p in enumerate(parts):
+        mine = {n for n, us in units_of.items() if us & set(p["units"])}
+        stack = [n for n in p["failed"] if direct[n][1] and not protected(n)]   # 后来重测答对了的不再往下推
+        seen = set(stack)
+        while stack:   # 沿解锁方向往下推：只推这份管的单元里、没直接考到的；直接考到的、真学过的、人工设的挡住
             for t in g.unlocks(stack.pop()):
-                if t in learned and t not in weak and not protected(t):
-                    weak.add(t)
+                if t in mine and t not in direct and t not in seen and not protected(t):
+                    seen.add(t)
+                    proposals[t] = ("none", p["note"], i)
                     stack.append(t)
-        for n in learned:
-            proposals[n] = ("none" if n in weak else "default", p["note"])
-        for n in fail:
-            proposals.setdefault(n, ("none", p["note"] + "（答错）"))
-        per.append({"weak": weak, "fail": set(fail)})
+    for n, (i, bad) in direct.items():
+        if bad:
+            proposals[n] = ("none", parts[i]["note"] + ("" if n in proposals else "（答错）"), i)
+        elif units_of.get(n, set()) & covered:
+            proposals[n] = ("default", parts[i]["note"], i)
     review, changed = set(), 0
-    for n, (st, why) in proposals.items():
+    for n, (st, why, _) in proposals.items():
         item, act = merge_node(items.get(n), st, why)
         if act == "changed":
             items[n] = item
             changed += 1
         elif act == "review":
             review.add(n)
-    for x in per:
-        x["needLearn"] = sorted((n for n in x.pop("weak") if not protected(n)), key=order)
-        x["reviewSuggested"] = sorted(review & x.pop("fail"), key=order)
-    return {"changed": changed, "parts": per,
-            "needLearn": sorted({n for x in per for n in x["needLearn"]}, key=order),
-            "reviewSuggested": sorted(review, key=order)}
+    need = {n for n, (st, _, _) in proposals.items() if st == "none" and not protected(n)}
+    per = [{"needLearn": sorted((n for n in need if proposals[n][2] == i), key=order),
+            "reviewSuggested": sorted((n for n in review if proposals[n][2] == i), key=order)} for i in range(len(parts))]
+    return {"changed": changed, "parts": per, "needLearn": sorted(need, key=order), "reviewSuggested": sorted(review, key=order)}
 
 
 def apply_diagnosis(lr, book, unit, failed, asked=0, receipt=None, from_unit=1):

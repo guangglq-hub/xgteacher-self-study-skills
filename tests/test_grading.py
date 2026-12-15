@@ -34,7 +34,7 @@ def page_js(*names):
 def grade(cases):
     """cases: [(题目, 孩子写的)] → [对不对]。用练习页里真的判分代码。"""
     js = ("const cases = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n"
-          + page_js("subjectOf", "caseOn", "normAns", "toNum", "fillCorrect")
+          + page_js("subjectOf", "caseOn", "normAns", "toNum", "chemTokens", "chemSame", "chemMatch", "fillCorrect")
           + "process.stdout.write(JSON.stringify(cases.map(c => fillCorrect(c[0], c[1]))));")
     p = subprocess.run(["node", "-e", js], input=json.dumps(cases, ensure_ascii=False), capture_output=True, text=True,
                        encoding="utf-8", timeout=30)
@@ -74,6 +74,17 @@ class FillGrading(unittest.TestCase):
         self.check({"type": "fill", "answer": "Na⁺", "node": chem}, ["Na+", "Na⁺"], ["Na", "NA+", "Na-"])
         self.check({"type": "fill", "answer": "SO₄²⁻", "node": chem}, ["SO42-", "SO₄²⁻", "SO4²⁻"], ["SO4", "SO42+"])
         self.check({"type": "fill", "answer": "x²", "node": "math_7a_rjb_cpt8"}, ["x²", "x^2"], ["x2"])   # 数学的 ² 不当普通数字
+
+    def test_misplaced_marks_in_chemistry(self):
+        # 复查 997908f：直接打的数字、+、- 不管位置；用了角标就得放对（上标、下标写反不算）
+        chem = "chemistry_9a_rjb_cpt181"
+        self.check({"type": "fill", "answer": "H₂O", "node": chem}, ["H2O", "H₂O"], ["H²O", "H₂O₂", "H2"])
+        self.check({"type": "fill", "answer": "Fe²⁺", "node": chem}, ["Fe2+", "Fe²⁺", "Fe²+", "Fe2⁺"], ["Fe₂⁺", "Fe₂+", "Fe+2"])
+        self.check({"type": "fill", "answer": "SO₄²⁻", "node": chem}, ["SO42-", "SO₄2-", "SO4²⁻"], ["SO₄₂⁻", "SO⁴²⁻", "SO₄²⁺"])
+        self.check({"type": "fill", "answer": "H2O", "node": chem}, ["H2O", "H₂O"], ["HO", "H3O"])   # 题库写普通数字的比不了位置（出题按规范写角标）
+        self.check({"type": "fill", "answer": ["CO₂", "二氧化碳"], "node": chem}, ["CO2", "二氧化碳"], ["CO²", "Co2"])
+        self.check({"type": "fill", "answer": "18", "node": chem}, ["18", "18.0"], ["¹⁸", "₁₈"])   # 纯数字照常比数值
+        self.check({"type": "fill", "answer": "44", "unit": "g/mol", "node": chem}, ["44", "44g/mol"], ["4₄"])
 
     def test_lowercase_answers_still_lenient(self):
         self.check({"type": "fill", "answer": "8x²"}, ["8x²", "8X²", "8x^2", "8*x**2"], ["8x"])
@@ -123,6 +134,21 @@ class AnswerVar(unittest.TestCase):
         self.assertEqual(self.var("若关于 x 的方程 2x + m = 5 的解是 x = 1，求 m 的值。", "3"), "m")
         self.assertEqual(self.var("x =（　）时，2x + 1 = 7", "3"), "x")
         self.assertEqual(self.var("解方程 3x+2=35", "x=11"), "x")
+        self.assertEqual(self.var("解方程 3x + 2 = 35。", "11"), "x")
+        self.assertEqual(self.var("已知 x + 1 = 4，求 x 的值。", "3"), "x")
+        self.assertEqual(self.var("方程 2x − 4 = 0 的解是（　）。", "2"), "x")
+        self.assertEqual(self.var("当 t 为何值时，P、Q 两点相遇？", "3"), "t")
+        self.assertEqual(self.var("x = 2 是方程 3x + a = 10 的解，求 a 的值。", "4"), "a")
+
+    def test_given_value_is_not_the_unknown(self):
+        # 复查 997908f：给了值的字母是已知量，问的是距离、式子的值；写 t=4、x=7 不能算对
+        self.assertIsNone(self.var("当 t = 2 时，P、Q 两点相距几个单位？", "4"))
+        self.assertIsNone(self.var("已知 x = 3，求 2x + 1 的值。", "7"))
+        self.assertIsNone(self.var("当 x = 2 时，求 x + 5 的值。", "7"))
+        self.assertIsNone(self.var("求 x + y 的值", "5"))
+        with open(os.path.join(SKILL, "build", "examples", "junior.json"), encoding="utf-8") as f:
+            part = json.load(f)["items"][0]["parts"][0]
+        self.assertIsNone(P.answer_var(part))
 
     def test_not_an_unknown(self):
         self.assertIsNone(self.var("书架共有几层？", "13", unit="层"))
