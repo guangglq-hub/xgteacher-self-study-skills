@@ -4,10 +4,15 @@
 以前的毛病：完成页点「发给小高老师」后，完整记录只放在消息里（XGR1.<几千个 base64 字符>），AI 要一个字一个字转抄进
 practice.py result，难题记录越长越容易抄坏，解不开；学习台也不再自动存档，存档里找不到。现在：
 - 学习台把完整记录跟着轮询（xg_desk_poll 的 record）直接存进档案，AI 用 practice.py review <编号> --wait 30 读；
-- 消息里的 XGR1 只是备份，头上带练习编号、字符数、校验码：截断、抄错都能说清楚，并去自动存档找。
+- 「复制学习记录」的 XGR1 头上带练习编号、字符数、校验码：截断、抄错都能说清楚，并去自动存档找；
+- 练习页拿到存档确认才说「收到了」；旧学习台直接保存；学习台的待存记录按学习档案分开，拒收的也留着；
+- 存档分步做、全做完才算存好；同一份记录再来返回第一次的结果，冲突记录不覆盖；讲评 MD 按原题号分组、每题带情境。
 运行：python3 -m unittest discover -s tests（在项目根目录）
 """
 import base64
+import contextlib
+import glob
+import io
 import json
 import os
 import re
@@ -21,7 +26,9 @@ import unittest
 import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_skill import ROOT, SCRIPTS, SKILL, SPEC, TEST_LOG_DIR, X, fake_trace, run  # noqa: E402
+from test_skill import ROOT, SCRIPTS, SKILL, TEST_LOG_DIR, X, run  # noqa: E402
+
+REVIEW_SPEC = os.path.join(SKILL, "build", "examples", "review.json")   # 七年级单元复习：3 道大题 5 问
 
 PRACTICE_HTML = os.path.join(SKILL, "assets", "practice", "practice.html")
 USE_DESK = os.path.join(ROOT, "ui", "desk", "src", "useDesk.js")
@@ -32,8 +39,9 @@ STEPS = ["设 x²+2x−3≤0，", "(x+3)(x−1)≤0，", "所以 −3≤x≤1。
          "当 a≠0 时，Δ=b²−4ac≥0 ⇒ 方程有实根；", "∵ ∠A=60°，∴ sin A=√3/2 ≈ 0.866…", "π r² · h ÷ 3，½·底·高"]
 
 
-def long_trace(session, node):
-    """一道难题：4 问，前 3 问自动判分（其中 1 问用了第二次机会），第 4 问写了很长的过程（交给老师批改）。"""
+def long_trace(session, node="math_7a_rjb_ch3"):
+    """按 build/examples/review.json 做完的一份长记录：q1a 一次对，q1b 用了第二次机会，q2、q3a 一次对，
+    q3b 没有标准答案、写了很长的过程（交给老师批改）。每问几百条操作，中文、²√≤、emoji 都有。"""
     def ops(n, seed):
         out, t = [], 0
         for i in range(n):
@@ -41,26 +49,34 @@ def long_trace(session, node):
             out.append({"t": t, "op": "key" if i % 3 else "type", "v": "x²√≤8½😀"[(i * seed) % 7] if i % 3 else STEPS[i % len(STEPS)][: 3 + i % 9]})
         return out, t
     items = []
-    for k, (first, final) in enumerate([(True, True), (False, True), (True, True)]):
+    plan = [("q1a", 1, 1, "fill", True, "13"), ("q1b", 1, 2, "solve", False, "22"), ("q2", 2, None, "solve", True, "11"),
+            ("q3a", 3, 1, "fill", True, "19")]
+    for k, (qid, no, part, typ, first, ans) in enumerate(plan):
         o, t = ops(260, 7 + k * 6)
-        att = [{"t": t, "answer": "−3≤x≤1" if final and first else "x≤1", "correct": first}]
+        att = [{"t": t, "answer": ans if first else "20", "correct": first}]
         if not first:
-            att.append({"t": t + 9000, "answer": "−3≤x≤1", "correct": True})
-        items.append({"qid": f"q1{'abc'[k]}", "no": 1, "part": k + 1, "type": "fill", "node": node, "attempts": att, "hints": 1 - first,
-                      "timeMs": att[-1]["t"], "firstTry": first, "finalCorrect": final, "keys": 260, "dels": 31, "ops": o})
+            att.append({"t": t + 9000, "answer": ans, "correct": True})
+        it = {"qid": qid, "type": typ, "node": node, "attempts": att, "hints": 1 - first, "timeMs": att[-1]["t"],
+              "firstTry": first, "finalCorrect": True, "keys": 260, "dels": 31, "ops": o}
+        if part:
+            it.update(no=no, part=part)
+        if typ == "solve":
+            it["work"] = it["workMath"] = [STEPS[k], STEPS[k + 3]]
+        items.append(it)
     text, work_ops, t = "", [], 0
     for i in range(300):
         text += STEPS[(i * 5) % len(STEPS)] + f"（第{i}步）" + ("\n" if i % 4 == 3 else "")
         t += 4000 + (i * 13) % 3000
         work_ops.append({"t": t, "op": "work", "v": text[-400:]})
     lines = text.split("\n")
-    items.append({"qid": "q1d", "no": 1, "part": 4, "type": "solve", "node": node, "pending": True, "hints": 2, "timeMs": t,
-                  "attempts": [{"t": t, "answer": "见过程", "correct": None, "work": lines}], "firstTry": False, "finalCorrect": False,
-                  "work": lines, "workMath": lines, "keys": 4000, "dels": 600, "ops": work_ops, "opsCut": True, "awayMs": 42000})
-    return {"schema": "xg-trace/2", "session": session, "node": node, "step": "practice",
+    items.append({"qid": "q3b", "no": 3, "part": 2, "type": "solve", "node": node, "pending": True, "hints": 2, "timeMs": t,
+                  "attempts": [{"t": t, "answer": "（过程交给小高老师批改）", "correct": None, "work": lines}], "firstTry": False,
+                  "finalCorrect": False, "work": lines, "workMath": lines, "keys": 4000, "dels": 600, "ops": work_ops, "opsCut": True,
+                  "awayMs": 42000})
+    return {"schema": "xg-trace/2", "session": session, "node": node, "step": "review",
             "startedAt": "2026-12-14T07:00:00.000Z", "finishedAt": "2026-12-14T07:41:00.000Z", "items": items,
-            "summary": {"total": 3, "firstTryCorrect": 2, "finalCorrect": 3, "hints": 3, "durationMs": 2460000, "teacher": 1,
-                        "byNode": {node: {"total": 3, "firstTry": 2, "final": 3}}}, "resultCode": "XG-AB12-3-2-3-3"}
+            "summary": {"total": 4, "firstTryCorrect": 3, "finalCorrect": 4, "hints": 3, "durationMs": 2460000, "teacher": 1,
+                        "byNode": {node: {"total": 4, "firstTry": 3, "final": 4}}}, "resultCode": "XG-AB12-4-3-4-3"}
 
 
 def page_record(trace, compress=True):
@@ -86,10 +102,8 @@ class Base(unittest.TestCase):
         self.home = tempfile.mkdtemp(prefix="xg-test-rec-")
         run("learner.py", "init", "--nickname", "小禾", "--birth", "2017-09", "--grade", "3", "--term", "上",
             "--unit", "8", "--subject", "math", home=self.home)
-        p = os.path.join(self.home, "spec.json")
-        X.write_json_file(p, SPEC, ensure_ascii=False)
-        self.session = run("practice.py", "build", p, home=self.home)[1]["session"]
-        self.node = SPEC["node"]
+        self.session = run("practice.py", "build", REVIEW_SPEC, home=self.home)[1]["session"]
+        self.node = "math_7a_rjb_ch3"
 
     def tearDown(self):
         shutil.rmtree(self.home, ignore_errors=True)
@@ -111,6 +125,7 @@ class PageEncoding(Base):
         saved = X.read_json(out["saved"])
         self.assertEqual(saved, tr)                             # 中文、²√≤、emoji、长过程一个字不差
         self.assertEqual(out["evaluation"]["finalRate"], 1.0)
+        self.assertTrue(os.path.exists(out["markdown"]))         # 粘贴回来的也写讲评 MD
         plain = page_record(tr, compress=False)                 # 不支持压缩的浏览器：几十万字符，命令行参数放不下（Linux 单个参数上限 128K），从标准输入读
         self.assertTrue(plain.startswith("XGR0."))
         p = subprocess.run([sys.executable, os.path.join(SCRIPTS, "practice.py"), "result", "-", "--home", self.home], input=plain,
@@ -191,9 +206,10 @@ class DeskArchive(Base):
         md_rel = f"学习档案/练习记录/{self.session}.md"
         self.assertEqual(sc["savedRecord"]["markdown"], md_rel)               # 消息里带的就是这个路径
         md = open(os.path.join(self.home, md_rel), encoding="utf-8").read()
-        for want in ("# 学习记录：", f"练习编号：{self.session}", "一次就对 2/3，最后答对 3/3；1 问等老师批改",
-                     "第 1 题第 2 问（q1b，填空）：第二次改对", "| 2 | 414.0秒 | −3≤x≤1 | 对 |",       # 第二次机会
-                     "交给老师批改", "> 设 x²+2x−3≤0，", "√(x+3)", "😀", "操作时间线", "records/xg-"):
+        q1b = tr["items"][1]["attempts"]
+        for want in ("# 学习记录：单元复习 · 一元一次方程", f"练习编号：{self.session}", "一次就对 3/4，最后答对 4/4；1 问等老师批改",
+                     "### 第 1 题第 2 问（q1b，解答）：第二次改对", f"| 2 | {q1b[1]['t'] / 1000:.1f}秒 | 22 | 对 |",   # 第二次机会
+                     "**孩子看过的提示**：哪些层可以放书？", "交给老师批改", "> 设 x²+2x−3≤0，", "√(x+3)", "😀", "操作时间线", "records/xg-"):
             self.assertIn(want, md)
         self.assertNotIn("XGR", md)
         out = run("practice.py", "review", self.session, "--wait", "30", home=self.home)[1]
@@ -205,18 +221,39 @@ class DeskArchive(Base):
 
     def test_bad_record_in_poll_is_reported_not_crashing(self):
         sc = self.call("xg_desk_poll", workspace=self.home, record={"schema": "xg-trace/2", "session": "p202601010000ffff"})["structuredContent"]
-        self.assertIn("error", sc["savedRecord"])                           # 不是这个档案里的练习：明确说存不了，学习台就不再带
+        self.assertIn("error", sc["savedRecord"])                           # 不是这个档案里的练习：明确说存不了
+        self.assertIs(sc["savedRecord"]["retry"], False)                    # 学习台把它挪到「拒收」里留着，不再送
         sc = self.call("xg_desk_poll", workspace=self.home, record="XGR1.abc")["structuredContent"]
         self.assertIn("error", sc["savedRecord"])
         self.assertIn("progressVersion", sc)                                # 轮询照常
 
+    def test_busy_and_conflicting_saves_tell_the_desk_whether_to_retry(self):
+        tr = long_trace(self.session)
+        lock = os.path.join(self.home, "学习档案", ".xg-saves", f"{self.session}.lock")
+        os.makedirs(os.path.dirname(lock), exist_ok=True)
+        open(lock, "w").close()                                             # 同一套正在别处存（practice.py result 正在跑）
+        t0 = time.time()
+        sc = self.call("xg_desk_poll", workspace=self.home, record=tr)["structuredContent"]
+        self.assertLess(time.time() - t0, 8)                                # 轮询不能被卡住太久
+        self.assertIs(sc["savedRecord"]["retry"], True)                     # 学习台留着，过一会儿再送
+        os.remove(lock)
+        sc = self.call("xg_desk_poll", workspace=self.home, record=tr)["structuredContent"]
+        self.assertIn("saved", sc["savedRecord"])
+        again = self.call("xg_save_practice", workspace=self.home, record=tr)["structuredContent"]   # 同一份再到：回第一次的结果
+        self.assertTrue(again["repeat"])
+        bad = dict(tr, items=[])
+        sc = self.call("xg_desk_poll", workspace=self.home, record=bad)["structuredContent"]
+        self.assertIs(sc["savedRecord"]["retry"], False)                    # 冲突：不覆盖，学习台挪到「拒收」
+        self.assertIn("没有覆盖原记录", sc["savedRecord"]["error"])
+        self.assertEqual(X.read_json(os.path.join(self.home, again["saved"])), tr)
+
     def test_half_emoji_does_not_break_the_archive(self):
         """孩子删字只删了半个 emoji：JSON 里是落单的 \\ud83d，Python 写 UTF-8 文件会报错，整份存档就没了。"""
         tr = long_trace(self.session, self.node)
-        tr["items"][3]["work"].append("答案是 \ud83d")
+        tr["items"][4]["work"].append("答案是 \ud83d")
         sc = self.call("xg_desk_poll", workspace=self.home, record=tr)["structuredContent"]
         self.assertIn("saved", sc["savedRecord"], sc["savedRecord"])
-        self.assertEqual(X.read_json(os.path.join(self.home, sc["savedRecord"]["saved"]))["items"][3]["work"][-1], "答案是 �")
+        self.assertEqual(X.read_json(os.path.join(self.home, sc["savedRecord"]["saved"]))["items"][4]["work"][-1], "答案是 \ufffd")
 
     def test_review_waits_for_the_desk_and_result_falls_back_to_the_archive(self):
         tr = long_trace(self.session, self.node)
@@ -244,64 +281,273 @@ class DeskArchive(Base):
         self.assertFalse(none["found"])
 
 
-class MarkdownForOldRecords(Base):
-    def test_review_writes_markdown_for_a_record_saved_before(self):
-        tr = fake_trace(self.session, "practice", self.node, [(self.node, True)] * 3 + [(self.node, False)] * 2)
-        d = os.path.join(self.home, "学习档案", "records")
-        X.save_json(os.path.join(d, f"xg-old-practice-{self.session}.json"), tr)
+class ReviewMarkdown(Base):
+    """讲评 MD：按原题号分组，每题先写这一题的情境再写各问；缺原题文件时明说。"""
+
+    def save(self, tr):
+        import practice as P
+        lr = X.Learner(self.home)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return P.save_trace(lr, tr)
+
+    def test_grouped_by_original_question_with_its_scene(self):
+        out = self.save(long_trace(self.session))
+        md = open(out["markdown"], encoding="utf-8").read()
+        heads = re.findall(r"^#{2,3} .*$", md, re.M)
+        self.assertEqual(heads[:7], ["## 第 1 题（2 问）", "### 第 1 题第 1 问（q1a，填空）：一次就对", "### 第 1 题第 2 问（q1b，解答）：第二次改对",
+                                     "## 第 2 题（q2，解答）：一次就对",                 # 以前被标成「第 3 题」
+                                     "## 第 3 题（2 问）", "### 第 3 题第 1 问（q3a，填空）：一次就对", "### 第 3 题第 2 问（q3b，解答）：交给老师批改"])
+        s1, s3, q3a = md.index("## 第 1 题（2 问）"), md.index("## 第 3 题（2 问）"), md.index("### 第 3 题第 1 问")
+        self.assertIn("把同一批书放到同一个书架上", md[s1:md.index("### 第 1 题第 1 问")])
+        third = md[s3:q3a]                                       # 第 3 题的情境就在第 3 题下面：定义和两个原方程都在
+        for want in ("互为相反数", "2(x − 3) = 3x + 1", "3x − 2 = a"):
+            self.assertIn(want, third)
+        self.assertIn("小林解方程 (2x − 1)/3", md[md.index("## 第 2 题"):s3])
+        self.assertIn("**标准答案**：没有标准答案，看过程批改", md[md.index("### 第 3 题第 2 问"):])
+        self.assertNotIn("答得太快", md[md.index("### 第 3 题第 2 问"):])     # 交给老师的题不算「交得太快而且错了」
+
+    def test_missing_spec_is_said_out_loud(self):
+        for f in glob.glob(os.path.join(self.home, "学习档案", "练习", f"*{self.session}.spec.json")):
+            os.remove(f)
+        tr = long_trace(self.session)
+        X.save_json(os.path.join(self.home, "学习档案", "records", f"xg-old-review-{self.session}.json"), tr)   # 以前的版本存的
         out = run("practice.py", "review", self.session, home=self.home)[1]
         md = open(out["markdown"], encoding="utf-8").read()
-        self.assertIn("**标准答案**：", md)                    # 从题目数据里补上题目和标准答案
-        self.assertIn("没答对", md)
+        self.assertIn("原题文件", md)
+        self.assertIn("没有题干、情境、标准答案和得分点", md)
+        self.assertIn("## 第 3 题（2 问）", md)                 # 题号还是按记录里带的原题号
+
+
+def result_stdin(home, trace):
+    """把一份记录当成粘贴回来的 XGR0 交给 practice.py result（从标准输入读：长记录放不进命令行参数）。"""
+    text = "XGR0." + base64.urlsafe_b64encode(json.dumps(trace, ensure_ascii=False).encode()).decode().rstrip("=")
+    p = subprocess.run([sys.executable, os.path.join(SCRIPTS, "practice.py"), "result", "-", "--home", home], input=text,
+                       capture_output=True, text=True, encoding="utf-8", env=dict(os.environ, XG_UPDATE_OFF="1", XG_LOG_DIR=TEST_LOG_DIR))
+    return p.returncode, json.loads(p.stdout)
+
+
+class SaveSteps(Base):
+    """存档分步做，全做完才算存好：重复到达返回第一次的结果，冲突记录不覆盖，中途失败重试补齐。"""
+
+    def save(self, tr):
+        import practice as P
+        lr = X.Learner(self.home)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return P.save_trace(lr, tr)
+
+    def test_repeat_returns_the_first_result(self):
+        tr = long_trace(self.session)
+        tr["items"][2]["firstTry"] = False                       # q2 也错过一次：一共 2 问第一次错
+        tr["items"][2]["attempts"].insert(0, {"t": 100, "answer": "9", "correct": False})
+        tr["summary"]["firstTryCorrect"] = 2
+        first = self.save(tr)
+        self.assertEqual(len(first["mistakes"]["added"]), 2)
+        again = self.save(json.loads(json.dumps(tr)))
+        self.assertIn("repeat", again)
+        self.assertEqual(again["mistakes"], first["mistakes"])    # 错题备注还在（以前重复投递后就没了）
+        out = run("practice.py", "review", self.session, home=self.home)[1]
+        self.assertEqual(out["mistakes"]["added"], first["mistakes"]["added"])
+
+    def test_conflicting_record_does_not_overwrite(self):
+        tr = long_trace(self.session)
+        out = self.save(tr)
+        empty = dict(tr, items=[], summary={"total": 0, "firstTryCorrect": 0, "finalCorrect": 0})
+        code, err = result_stdin(self.home, empty)
+        self.assertNotEqual(code, 0)
+        self.assertIn("一道题也没有", err["error"])
+        self.assertIn("没有覆盖原记录", err["error"])
+        self.assertEqual(X.read_json(out["saved"]), tr)           # 原记录原样
+        self.assertTrue(glob.glob(os.path.join(self.home, "学习档案", ".xg-saves", "冲突", f"{self.session}-*.json")))   # 冲突的那份另存，不丢
+        other = json.loads(json.dumps(tr))
+        other["summary"]["finalCorrect"] = 1                      # 统计和逐题对不上
+        code, err = result_stdin(self.home, other)
+        self.assertIn("统计对不上逐题", err["error"])
+        self.assertEqual(X.read_json(out["saved"]), tr)
+        # 第一次就交来一份题量不对的：不存
+        short = dict(tr, items=tr["items"][:2], summary={"total": 2, "firstTryCorrect": 1, "finalCorrect": 2})
+        import practice as P
+        P2 = run("practice.py", "build", REVIEW_SPEC, home=self.home)[1]["session"]
+        short["session"] = P2
+        code, err = result_stdin(self.home, short)
+        self.assertIn("题量不对", err["error"])
+        self.assertFalse(glob.glob(os.path.join(self.home, "学习档案", "records", f"*{P2}.json")))
+        self.assertTrue(P)
+
+    def test_failure_midway_is_finished_on_retry_and_review_waits_for_it(self):
+        """摸底：讲评 MD 一时写不进去，原始 JSON 已经写了。review 不能当存好了；补齐时摸底进度要写进档案。"""
+        import practice as P
+        lr = X.Learner(self.home)
+        session = "p202612142200beef"
+        nodes = ["math_3a_rjb_cpt26", "math_3a_rjb_cpt4"]
+        spec = {"session": session, "step": "diagnose", "node": None, "title": "摸底",
+                "items": [{"qid": f"q{k + 1}", "type": "truefalse", "q": f"第{k + 1}题", "answer": True, "node": n}
+                          for k, n in enumerate(nodes * 2)]}
+        X.save_json(os.path.join(lr.dir, "练习", f"摸底-{session}.spec.json"), spec)
+        res = [(n, k < 2) for k, n in enumerate(nodes * 2)]          # 第一轮两题对、第二轮两题错 → 每个知识点一半对
+        tr = {"schema": "xg-trace/2", "session": session, "node": None, "step": "diagnose",
+              "items": [{"qid": f"q{k + 1}", "type": "truefalse", "node": n, "attempts": [{"t": 900, "answer": "对", "correct": f}],
+                         "hints": 0, "timeMs": 900, "firstTry": f, "finalCorrect": f} for k, (n, f) in enumerate(res)],
+              "summary": {"total": 4, "firstTryCorrect": 2, "finalCorrect": 2, "hints": 0, "durationMs": 4000,
+                          "byNode": {n: {"total": 2, "firstTry": 1, "final": 1} for n in nodes}}}
+        real = P.write_markdown
+
+        def broken(*a, **k):
+            raise OSError("磁盘写不进去")
+        P.write_markdown = broken
+        try:
+            with self.assertRaises(OSError):
+                self.save(tr)
+        finally:
+            P.write_markdown = real
+        st = P.save_state(lr, session)
+        self.assertFalse(st["done"])
+        self.assertEqual(st["steps"], ["json", "evidence"])
+        self.assertTrue(glob.glob(os.path.join(lr.records_dir, f"*{session}.json")))   # JSON 已经在了，但还没存好
+        out = run("practice.py", "review", session, "--wait", "1", home=self.home)[1]   # 等不到 done：用已存的 JSON 补齐
+        self.assertTrue(os.path.exists(out["markdown"]))
+        self.assertTrue(out.get("diagnosisApplied"), out)          # 摸底写进了档案（以前重试时被当成「不是第一次」跳过）
+        st = P.save_state(lr, session)
+        self.assertTrue(st["done"])
+        self.assertEqual(st["steps"], list(P.SAVE_STEPS))
+        again = self.save(tr)                                      # 再来一次：不重复写摸底
+        self.assertEqual(again["diagnosisApplied"], out["diagnosisApplied"])
+        self.assertIn("repeat", again)
 
 
 @unittest.skipUnless(shutil.which("node"), "要 node")
 class DeskOutbox(unittest.TestCase):
     """学习台（useDesk.js）：练习页交来的记录先收着，消息发出去后跟着轮询送去存档，服务回 savedRecord 才放下。"""
 
-    def test_outbox(self):
+    def desk_js(self, body):
         src = open(USE_DESK, encoding="utf-8").read()
         src = src.replace('import { reactive } from "vue";', "const reactive = (o) => o;")
         src = src.replace('import { PAGE_VERSION } from "./bridge.js";', 'const PAGE_VERSION = "test";')
         src = src.replace("export function useDesk", "function useDesk")
         js = src + r"""
 const calls = []; let reply = () => ({});
-let saved = {};
+const saved = {};
 global.document = { querySelectorAll: () => [] };
 global.window = { addEventListener() {} };
-const H = { log() {}, store: { get: (k) => saved[k] || null, set: (k, v) => { saved[k] = v; } },
-  callTool(name, args) { calls.push({ name, args: JSON.parse(JSON.stringify(args)) }); return Promise.resolve({ structuredContent: reply(name, args) }); } };
-useDesk(H, { workspace: "/ws", subject: "math" }, () => {});
+const store = { get: (k) => saved[k] || null, set: (k, v) => { saved[k] = v; } };   // 同源的学习台共用一份本地存储
+function open(ws) {
+  const H = { log() {}, store, callTool(name, args) { calls.push({ ws, name, args: JSON.parse(JSON.stringify(args)) });
+    try { return Promise.resolve({ structuredContent: reply(ws, name, args) }); } catch (e) { return Promise.reject(e); } } };
+  useDesk(H, { workspace: ws, subject: "math" }, () => {});
+  return window.XGDesk;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const T = (s) => ({ schema: "xg-trace/2", session: s, items: [{ qid: "q1", work: ["x²≤4 😀"] }] });
 (async () => {
-  await sleep(50);
-  const trace = { schema: "xg-trace/2", session: "p202612141530ab12", items: [{ work: ["x²≤4 😀"] }] };
-  window.XGDesk.keep(trace);
-  const before = calls.length;
-  await sleep(100);
-  const early = calls.slice(before).filter((c) => c.args.record).length;   // 消息没发出去之前不催轮询
-  reply = (name, args) => (args.record ? { savedRecord: { session: args.record.session, saved: "学习档案/records/x.json" } } : {});
-  window.XGDesk.finished(trace.session);
-  await sleep(1200);
-  const withRec = calls.filter((c) => c.name === "xg_desk_poll" && c.args.record);
-  console.log(JSON.stringify({ early, withRec: withRec.length, sameRecord: JSON.stringify(withRec[0] && withRec[0].args.record) === JSON.stringify(trace),
-    stored: JSON.parse(saved["xg-desk-outbox"] || "{}") }));
+""" + body + """
   process.exit(0);
 })();
 """
+        p = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout.strip().splitlines()[-1])
+
+    def test_flush_confirms_only_after_the_archive_says_saved(self):
+        r = self.desk_js("""
+  const A = open("/ws/A");
+  await sleep(50);
+  A.keep(T("p1"));
+  const before = calls.length;
+  await sleep(100);
+  const early = calls.slice(before).filter((c) => c.args.record).length;   // 消息没发出去之前不催轮询
+  reply = (ws, name, args) => (args.record ? { savedRecord: { session: args.record.session, saved: "学习档案/records/x.json", markdown: "学习档案/练习记录/p1.md" } } : {});
+  const got = await A.flush("p1");
+  await sleep(700);
+  const withRec = calls.filter((c) => c.name === "xg_desk_poll" && c.args.record);
+  console.log(JSON.stringify({ early, got, withRec: withRec.length, stored: JSON.parse(saved["xg-desk-outbox:/ws/A"] || "{}"),
+    again: await A.flush("p1") }));
+""")
+        self.assertEqual(r["early"], 0)
+        self.assertEqual(r["got"], {"saved": "学习档案/records/x.json", "markdown": "学习档案/练习记录/p1.md"})
+        self.assertEqual(r["withRec"], 1)          # 送一次，存好就不再带
+        self.assertEqual(r["stored"], {})          # 本地备份也清掉了
+        self.assertEqual(r["again"], r["got"])     # 练习页再问：直接回
+
+    def test_records_stay_with_their_workspace_and_rejected_ones_are_kept(self):
+        r = self.desk_js("""
+  // A 留两条还没存的记录（服务一直没回音：比如 AI 没在回复）
+  reply = () => { throw new Error("没回音"); };
+  let A = open("/ws/A");
+  await sleep(30);
+  A.keep(T("pa1")); A.keep(T("pa2"));
+  // 换到 B 的学习台（同源，共用本地存储）：B 的轮询不能把 A 的记录带走
+  reply = (ws, name, args) => ({});
+  const B = open("/ws/B");
+  B.keep(T("pb1"));
+  reply = (ws, name, args) => (args.record ? { savedRecord: { session: args.record.session, saved: "学习档案/records/" + args.record.session + ".json" } } : {});
+  await B.flush("pb1");
+  const bCarried = calls.filter((c) => c.ws === "/ws/B" && c.args.record).map((c) => c.args.record.session);
+  // 再换回 A：两条都还在
+  reply = () => ({});
+  A = open("/ws/A");
+  const aBox = Object.keys(JSON.parse(saved["xg-desk-outbox:/ws/A"] || "{}")).sort();
+  // A 的一条被服务明确拒收：不再送，但留在「拒收」里；另一条一时存不上：留在待存里接着送
+  reply = (ws, name, args) => !args.record ? {} : args.record.session === "pa1"
+    ? { savedRecord: { session: "pa1", error: "对不上这套练习", retry: false } }
+    : { savedRecord: { session: "pa2", error: "存档没做完：磁盘满", retry: true } };
+  let rejectedMsg = null;
+  await A.flush("pa1").catch((e) => { rejectedMsg = e.message; });
+  A.flush("pa2").catch(() => {});
+  await sleep(800);
+  const box = JSON.parse(saved["xg-desk-outbox:/ws/A"] || "{}"), rej = JSON.parse(saved["xg-desk-rejected:/ws/A"] || "{}");
+  console.log(JSON.stringify({ bCarried, aBox, rejectedMsg, outbox: Object.keys(box), rejected: Object.keys(rej),
+    rejectedKeepsTrace: !!(rej.pa1 && rej.pa1.trace && rej.pa1.trace.items.length) }));
+""")
+        self.assertEqual(r["bCarried"], ["pb1"])               # B 只送了自己的
+        self.assertEqual(r["aBox"], ["pa1", "pa2"])            # 切回 A：两条都还在
+        self.assertEqual(r["rejectedMsg"], "对不上这套练习")
+        self.assertEqual(r["outbox"], ["pa2"])                 # 一时存不上的：接着送
+        self.assertEqual(r["rejected"], ["pa1"])               # 拒收的：留着，可以恢复
+        self.assertTrue(r["rejectedKeepsTrace"])
+
+    def page_save(self, setup):
+        """在 node 里跑练习页真的 keepInDesk / withTimeout / saveRecord，换不同的学习台。"""
+        html = open(PRACTICE_HTML, encoding="utf-8").read()
+        m = re.search(r"  var kept = false, savedRec = null, saveTries = 0;\n.*?\n  function saveRecord\(ms\) \{.*?\n  \}\n", html, re.S)
+        self.assertTrue(m)
+        js = ("const calls = []; const trace = { session: 'p9', items: [{ qid: 'q1' }] }; const D = { session: 'p9' };\n" + setup + "\n" + m.group(0) + """
+keepInDesk();
+saveRecord(300).then((r) => console.log(JSON.stringify({ ok: r, calls })), (e) => console.log(JSON.stringify({ err: e.message, calls })));
+""")
         p = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)
-        r = json.loads(p.stdout.strip().splitlines()[-1])
-        self.assertEqual(r["early"], 0)
-        self.assertEqual(r["withRec"], 1)          # 送一次，存好就不再带
-        self.assertTrue(r["sameRecord"])
-        self.assertEqual(r["stored"], {})          # 本地备份也清掉了
+        return json.loads(p.stdout.strip().splitlines()[-1])
+
+    def test_page_picks_the_save_path_by_what_the_desk_can_do(self):
+        call = """const HOST = { log() {}, callTool(name, args, ms) { calls.push(name + ':' + args.workspace); return %s; } };"""
+        ok = "Promise.resolve({ structuredContent: { saved: 'records/x.json', markdown: '学习档案/练习记录/p9.md' } })"
+        # 旧学习台：没有 keep / flush，练习页自己调 xg_save_practice
+        r = self.page_save(call % ok + "const PANEL = { workspace: '/ws', desk: { workspace: '/ws', finished() {}, close() {} } };")
+        self.assertEqual(r["calls"], ["xg_save_practice:/ws"])
+        self.assertEqual(r["ok"]["saved"], "records/x.json")
+        # 旧学习台、保存一直没回音：不能说存好了
+        r = self.page_save(call % "new Promise(() => {})" + "const PANEL = { workspace: '/ws', desk: { finished() {} } };")
+        self.assertIn("没有回音", r["err"])
+        # 保存报错
+        r = self.page_save(call % "Promise.reject(new Error('不是这个档案的练习'))" + "const PANEL = { workspace: '/ws' };")
+        self.assertEqual(r["err"], "不是这个档案的练习")
+        # 新学习台：交给它，等它确认，不自己调工具
+        r = self.page_save(call % ok + """const PANEL = { workspace: '/ws', desk: { keep(t) { calls.push('keep:' + t.session); },
+          flush(s) { calls.push('flush:' + s); return Promise.resolve({ saved: 'records/y.json' }); } } };""")
+        self.assertEqual(r["calls"], ["keep:p9", "flush:p9"])
+        self.assertEqual(r["ok"]["saved"], "records/y.json")
+        # 单独的练习面板
+        r = self.page_save(call % ok + "const PANEL = { workspace: '/ws2' };")
+        self.assertEqual(r["calls"], ["xg_save_practice:/ws2"])
 
     def test_built_pages_use_the_archive_path(self):
         desk = open(os.path.join(SKILL, "assets", "map", "map.html"), encoding="utf-8").read()
-        self.assertIn("xg-desk-outbox", desk)       # 改了 useDesk.js 要 npm run build 重建学习台
+        self.assertIn('"xg-desk-outbox:"', desk)    # 改了 useDesk.js 要 npm run build 重建学习台
         page = open(PRACTICE_HTML, encoding="utf-8").read()
-        self.assertLess(page.index('archive("before")'), page.index("return HOST.say(sendLine()"))
+        self.assertLess(page.index("keepInDesk();   // 新学习台"), page.index("return HOST.say(sendLine()"))
+        # 只有存档确认以后才说「收到了」
+        step = page[page.index("  function saveStep(t0) {"):page.index("  // ---------- 交互")]
+        self.assertLess(step.index("saveRecord(30000)"), step.index("小高老师收到了"))
+        self.assertNotIn("小高老师收到了", page[page.index("  function sendToTeacher() {"):page.index("  function saveStep(t0) {")])
         self.assertIn('"xg_save_practice"', page)    # 单独的练习面板：发完消息自己存
         # 消息里只带 MD 路径，不再塞几千个字符的压缩记录；路径规则和 practice.py 一致
         say = re.search(r'return HOST\.say\((.*?)\);', page).group(1)

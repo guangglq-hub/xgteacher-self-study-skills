@@ -108,23 +108,56 @@ export function useDesk(H, a, onProgress) {
   function resume() { if (pending) open(pending); }
 
   // 做完的完整记录：跟着轮询直接存进学习档案（不靠 AI 从消息里转抄那一长串，长记录最容易抄坏）。
-  // 服务回 savedRecord 才算存好；没存好就一直留着，下一次轮询接着带（AI 一开始回复，轮询就秒回）。
-  // 也放进 XGHost.store：学习台被重新打开也还能送到。
-  const OUTBOX = "xg-desk-outbox";
+  // 服务回 savedRecord.saved 才算存好；没存好（超时、写文件失败、正在别处存）就一直留着，隔一会儿接着带。
+  // 服务明确拒收（不是这个档案的练习、对不上题目、和已存的冲突）就挪到「拒收」里留着，不再送、也不丢。
+  // 都放进 XGHost.store，按学习档案分开存：换到另一个档案的学习台不会把这一个的记录送走，换回来也都还在。
+  const OUTBOX = "xg-desk-outbox:" + a.workspace, REJECTED = "xg-desk-rejected:" + a.workspace;
   const store = (H && H.store) || { get: () => null, set: () => {} };
-  let outbox = {};
-  try { outbox = JSON.parse(store.get(OUTBOX) || "{}") || {}; } catch (e) { outbox = {}; }
-  function keepOutbox() { try { store.set(OUTBOX, JSON.stringify(outbox)); } catch (e) { /* 存不下就只留在内存里 */ } }
+  const load = (k) => { try { return JSON.parse(store.get(k) || "{}") || {}; } catch (e) { return {}; } };
+  let outbox = load(OUTBOX);
+  const rejected = load(REJECTED);
+  function keepOutbox() {
+    try { store.set(OUTBOX, JSON.stringify(outbox)); store.set(REJECTED, JSON.stringify(rejected)); } catch (e) { /* 存不下就只留在内存里 */ }
+  }
+  const savedNow = {};   // 这一次打开学习台以来存好的：练习页再问就直接回
+  const waiters = {};    // 练习页在等存档确认的：session → [{ resolve, reject }]
+  function settle(session, err, res) {
+    (waiters[session] || []).forEach((w) => (err ? w.reject(err) : w.resolve(res)));
+    delete waiters[session];
+  }
+  function due() {
+    const now = Date.now(), list = Object.values(outbox).filter((b) => !b.nextAt || b.nextAt <= now);
+    list.sort((x, y) => (waiters[y.trace.session] ? 1 : 0) - (waiters[x.trace.session] ? 1 : 0) || x.at - y.at);
+    return list[0] || null;
+  }
+  function soon() { if (!inflight) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 300); } }
 
   window.XGDesk = {
     workspace: a.workspace,
     // 练习页点「发给小高老师」时先交给这里（同步，不等网络）
     keep(trace) {
       if (!trace || !trace.session) return;
-      outbox[trace.session] = { trace, at: Date.now() };
+      if (!outbox[trace.session]) outbox[trace.session] = { trace, at: Date.now() };
+      else outbox[trace.session].trace = trace;
       keepOutbox();
-      // 这里先不催轮询：消息还没发出去，AI 没在回复，这时的工具调用会挂着等家长确认。发出去以后 finished() 再催
+      // 这里先不催轮询：消息还没发出去，AI 没在回复，这时的工具调用会挂着等家长确认。发出去以后 flush() 再催
       H.log("学习台：收下练习记录 " + trace.session + "，消息发出去后跟着轮询存进档案");
+    },
+    // 消息发出去了：马上带记录去存。返回的 Promise 在服务确认存好时 resolve（{ saved, markdown }），明确拒收时 reject；
+    // 一时没存上就一直等（练习页自己掐时间，超时给孩子「再存一次」「复制学习记录」）
+    flush(session) {
+      if (savedNow[session]) return Promise.resolve(savedNow[session]);
+      if (rejected[session]) return Promise.reject(new Error(rejected[session].error || "存档拒收了这份记录"));
+      if (!outbox[session]) return Promise.reject(new Error("学习台没收到这份记录"));
+      outbox[session].nextAt = 0;
+      const p = new Promise((resolve, reject) => { (waiters[session] = waiters[session] || []).push({ resolve, reject }); });
+      soon();
+      return p;
+    },
+    // 拒收的记录重新排进去再送一次（孩子点「再存一次」）
+    retry(session) {
+      if (rejected[session] && !outbox[session]) { outbox[session] = { trace: rejected[session].trace, at: Date.now() }; delete rejected[session]; keepOutbox(); }
+      return this.flush(session);
     },
     finished(session) {
       finished[session] = true;
@@ -134,8 +167,7 @@ export function useDesk(H, a, onProgress) {
       if (loadedNode) desk.waiting = { id: loadedNode, session, at: Date.now(), passed: null };
       clearTimeout(autoBack);
       autoBack = setTimeout(hide, 1600);
-      // 发出去了，AI 开始回复，轮询会秒回：马上带记录去存
-      if (outbox[session] && !inflight) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 300); }
+      if (outbox[session]) soon();   // 还没存好（旧练习页不会先 flush）：马上带去存
     },
     close: hide,
   };
@@ -159,19 +191,32 @@ export function useDesk(H, a, onProgress) {
     const now = desk.demo, report = demoReport;
     const live = now && report && report.session === now.session && report.at === now.at;
     if (live) args.demoState = { ...report, sentAt: Date.now() };
-    // 一次带一份还没存好的记录（先做完的先带）
-    const box = Object.values(outbox).sort((x, y) => x.at - y.at)[0];
+    // 一次带一份还没存好的记录（练习页在等的先带，其次先做完的先带；刚失败过的隔一会儿再带）
+    const box = due();
     if (box) args.record = box.trace;
     H.callTool("xg_desk_poll", args, box ? 12000 : 8000, true).then((res) => {
       fast = true;
       if (live) demoDelivered = report;
       const s = res.structuredContent || {};
-      const sr = s.savedRecord;
-      if (box && sr && sr.session === box.trace.session) {
-        if (sr.saved) H.log("学习台：练习记录已存进档案 " + sr.saved);
-        // 服务明确说存不了（不是这个档案里的练习、记录不对）：重试也没用，丢掉，记进诊断日志
-        else H.log("学习台：练习记录存不进档案：" + sr.error);
-        delete outbox[box.trace.session];
+      const sr = s.savedRecord, sess = box && box.trace.session;
+      if (box && sr && sr.session === sess && sr.saved) {
+        H.log("学习台：练习记录已存进档案 " + sr.saved);
+        savedNow[sess] = { saved: sr.saved, markdown: sr.markdown };
+        delete outbox[sess];
+        keepOutbox();
+        settle(sess, null, savedNow[sess]);
+      } else if (box && sr && sr.session === sess && sr.retry === false) {
+        // 服务明确拒收：再送也没用。挪到「拒收」里留着（不丢），告诉在等的练习页
+        H.log("学习台：练习记录被存档拒收：" + sr.error);
+        rejected[sess] = { trace: box.trace, error: sr.error, at: Date.now() };
+        delete outbox[sess];
+        keepOutbox();
+        settle(sess, new Error(sr.error || "存档拒收了这份记录"));
+      } else if (box) {
+        // 没存上（正在别处存、写文件失败、服务没回 savedRecord）：留着，隔一会儿再带
+        if (sr && sr.error) H.log("学习台：练习记录这次没存上：" + sr.error);
+        box.tries = (box.tries || 0) + 1;
+        box.nextAt = Date.now() + Math.min(30000, 3000 * box.tries);
         keepOutbox();
       }
       pending = s.pending || null;
@@ -189,9 +234,10 @@ export function useDesk(H, a, onProgress) {
       syncDemo(s, newFocus || newPractice);
       if (hadDemo && !desk.demo) pushContext();
       if (newPractice) open(pending);
-      return Object.keys(outbox).length ? 300 : FAST;
+      return due() ? 300 : FAST;
     }, () => {
       fast = false;
+      if (box) { box.tries = (box.tries || 0) + 1; box.nextAt = Date.now() + Math.min(30000, 3000 * box.tries); }
       const unsent = (desk.demo && demoReport && demoReport !== demoDelivered) || Object.keys(outbox).length;
       return unsent ? DEMO_RETRY : SLOW;
     }).then((next) => { inflight = false; pollTimer = setTimeout(poll, next); });

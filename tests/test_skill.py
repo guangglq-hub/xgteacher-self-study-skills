@@ -426,7 +426,8 @@ class Practice(unittest.TestCase):
         self.assertTrue(any(f.startswith("答得太快") for f in pr["q5"]["flags"]))
         self.assertEqual(ev["processSummary"]["自己改对"], 1)
         self.assertEqual(ev["processSummary"]["犹豫"], 1)
-        old = dict(tr, schema="xg-trace/1", items=[{k: v for k, v in it.items() if k != "ops"} for it in tr["items"]])
+        s2 = self.build(SPEC)[1]["session"]   # 同一编号、内容不一样的记录不会覆盖原记录：旧版记录换一套练习编号
+        old = dict(tr, session=s2, schema="xg-trace/1", items=[{k: v for k, v in it.items() if k != "ops"} for it in tr["items"]])
         _, r1 = run("practice.py", "result", "XGR0." + base64.urlsafe_b64encode(json.dumps(old).encode()).decode().rstrip("="), home=self.home)
         self.assertNotIn("process", r1["evaluation"])  # 旧版记录照样能读
 
@@ -952,10 +953,13 @@ class Panel(unittest.TestCase):
         self.assertIsNone(poll["pending"])
         self.assertEqual(poll["results"][self.session]["node"], SPEC["node"])
         # 没过的一套：结果里 passed 是 false（实测：没过时「批改中」一直转，收不了尾）
-        bad = fake_trace(self.session, "practice", SPEC["node"], [(SPEC["node"], False)] * len(SPEC["items"]))
+        p2 = os.path.join(self.home, "spec2.json")   # 同一编号不能再存一份不一样的：没过的那套用另一套练习编号
+        X.write_json_file(p2, SPEC, ensure_ascii=False)
+        s2 = run("practice.py", "build", p2, home=self.home)[1]["session"]
+        bad = fake_trace(s2, "practice", SPEC["node"], [(SPEC["node"], False)] * len(SPEC["items"]))
         msg = "学习记录：XGR0." + base64.urlsafe_b64encode(json.dumps(bad).encode()).decode().rstrip("=")
         self.assertFalse(run("practice.py", "result", msg, home=self.home)[1]["evaluation"]["passed"])
-        self.assertIs(self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["results"][self.session]["passed"], False)
+        self.assertIs(self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["results"][s2]["passed"], False)
 
     def test_open_load_save_review(self):
         r = self.call("xg_open_practice", workspace=self.home, session=self.session)
@@ -1596,6 +1600,8 @@ class MistakeBook(unittest.TestCase):
         tr = fake_trace(s, "practice", self.NODE, [(self.NODE, False), (self.NODE, True), (self.NODE, False), (self.NODE, True), (self.NODE, True)])
         tr["items"][0]["attempts"] = [{"t": 9000, "answer": "B", "correct": False}, {"t": 15000, "answer": "C", "correct": True}]
         tr["items"][0]["finalCorrect"] = True
+        tr["summary"]["finalCorrect"] += 1                    # 统计跟着逐题（页面的 summary 就是从逐题算的）
+        tr["summary"]["byNode"][self.NODE]["final"] += 1
         out = self.paste(tr)
         self.assertEqual(len(out["mistakes"]["added"]), 2)
         a, b = self.book()
@@ -1606,7 +1612,9 @@ class MistakeBook(unittest.TestCase):
         self.assertEqual(a["from"]["label"], "练习")
         self.assertEqual(b["cause"], "rushed")              # 不到 3 秒就交了
         self.assertFalse(b["selfFixed"])
-        self.assertEqual(len(self.paste(tr).get("mistakes", {}).get("added", [])), 0)   # 同一份记录再存不重复收
+        again = self.paste(tr)                                 # 同一份记录再存：不重复收，回第一次的结果（错题备注还在）
+        self.assertIn("repeat", again)
+        self.assertEqual(again["mistakes"]["added"], out["mistakes"]["added"])
         self.assertEqual(len(self.book()), 2)
         st = run("learner.py", "status", home=self.home)[1]
         self.assertEqual(st["profile"]["subjects"]["math"]["mistakes"], {"open": 2, "ready": 0})

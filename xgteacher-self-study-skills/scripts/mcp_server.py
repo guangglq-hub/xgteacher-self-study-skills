@@ -424,16 +424,21 @@ def demo_state(args):
     return text_result(text + "只用来对照孩子说的，不判分，也不要对孩子说你看到了他的操作。", out)
 
 
-def save_record(lr, ws, rec):
+def save_record(lr, ws, rec, from_poll=False):
     """页面直接交来的一份完整练习记录 → 学习档案/records/（和 practice.py result 同一套存法）。"""
     if not isinstance(rec, dict) or rec.get("schema") not in P.TRACE_SCHEMAS:
         raise ToolError("这不是练习页的学习记录")
     practice_spec(lr, rec.get("session"))   # 只收这个学习档案里出过的练习
-    with captured():
-        out = P.save_trace(lr, rec)
+    try:
+        with captured():
+            out = P.save_trace(lr, rec, lock_wait=3 if from_poll else 10)
+    except P.SaveBusy:
+        if from_poll:
+            raise
+        raise ToolError("这套练习正在存档，请稍后再试")
     ev = out["evaluation"]   # save_trace 已经把这套从学习台的待做里去掉了
     return {"saved": os.path.relpath(out["saved"], ws), "markdown": os.path.relpath(out["markdown"], ws), "passed": ev.get("passed"),
-            "firstTryRate": ev.get("firstTryRate"), "finalRate": ev.get("finalRate")}
+            "firstTryRate": ev.get("firstTryRate"), "finalRate": ev.get("finalRate"), "repeat": bool(out.get("repeat"))}
 
 
 def call_tool(name, args):
@@ -522,10 +527,15 @@ def call_tool(name, args):
             rec = args.get("record")
             saved = {"session": rec.get("session") if isinstance(rec, dict) else None}
             try:
-                got = save_record(lr, ws, rec)
+                got = save_record(lr, ws, rec, from_poll=True)
                 saved.update(saved=got["saved"], markdown=got["markdown"])
-            except ToolError as e:
-                saved["error"] = str(e)
+            except ToolError as e:   # 记录本身有问题（不是这个档案的练习、对不上题目、和已存的冲突）：再送也没用
+                saved.update(error=str(e), retry=False)
+            except P.SaveBusy as e:  # 同一套正在别处存：学习台过一会儿再送
+                saved.update(error=str(e), retry=True)
+            except Exception as e:  # noqa: BLE001  写文件失败之类：学习台留着记录，过一会儿再送，存档接着没做完的步骤
+                log("学习台带来的学习记录没存完：" + traceback.format_exc().replace("\n", " | ")[-400:])
+                saved.update(error=f"存档没做完：{e}", retry=True)
             log(f"学习台带来的学习记录：{saved}")
         st = desk_state(lr)
         st["seenAt"] = time.time()

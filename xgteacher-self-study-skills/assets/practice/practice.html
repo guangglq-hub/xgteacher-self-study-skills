@@ -1100,7 +1100,8 @@ function XGPractice(D, PANEL) {
     if (it.type === "fill" || it.type === "solve") { trace.items[idx].keys = cur.keys; trace.items[idx].dels = cur.dels; }
     if (it.type === "solve") { clearTimeout(cur.workSettle); trace.items[idx].work = workLines(); trace.items[idx].workMath = workLines().map(mathify); }
     if (pending) trace.items[idx].pending = true;
-    if (it.part) { trace.items[idx].no = it.no; trace.items[idx].part = it.part; }
+    if (it.no) trace.items[idx].no = it.no;          // 第几大题：独立题也记，讲评 MD 按原题号分组（缺原题文件时也对得上）
+    if (it.part) trace.items[idx].part = it.part;
     if (cur.awayMs) trace.items[idx].awayMs = cur.awayMs;
     if (cur.opsCut) trace.items[idx].opsCut = true;
     saveLocal();
@@ -1161,23 +1162,38 @@ function XGPractice(D, PANEL) {
     return new Response(cs.readable).arrayBuffer().then(function (buf) { return wrap("XGR1.", new Uint8Array(buf)); },
       function () { return wrap("XGR0.", raw); });
   }
-  // 右侧面板：完整记录直接存进学习档案，不靠 AI 从消息里转抄。学习台里交给学习台（它跟着轮询一直送到存好为止，
-  // 练习页关掉也不影响）；单独的练习面板自己调 xg_save_practice，发完消息再调（AI 在回复时才秒回），没回音就再试几次。
-  var archived = false;
-  function archive(stage) {
-    if (archived || !PANEL) return;
-    var desk = PANEL.desk;
-    if (desk) { if (desk.keep) { desk.keep(JSON.parse(JSON.stringify(trace))); archived = true; } return; }
-    if (stage !== "sent" || !HOST.callTool) return;
-    archived = true;
-    (function attempt(n) {
-      HOST.callTool("xg_save_practice", { workspace: PANEL.workspace, record: trace }, 20000).then(function (r) {
-        HOST.log && HOST.log("练习记录已存进档案：" + ((r && r.structuredContent && r.structuredContent.saved) || ""));
-      }, function (e) {
-        HOST.log && HOST.log("练习记录没存进档案（第 " + n + " 次）：" + (e && e.message));
-        if (n < 4) setTimeout(function () { attempt(n + 1); }, 5000 * n);
-      });
-    })(1);
+  // 右侧面板：完整记录直接存进学习档案（服务写成 学习档案/练习记录/<练习编号>.md），不靠 AI 从消息里转抄。
+  // 先看学习台有什么本事再选路：新学习台有 keep + flush——记录先交给它（同步，不走网络），消息发出去后 flush，
+  // 它跟着轮询送去存，存好了回确认，练习页关掉也会接着送；旧学习台（没有 keep / flush）和单独的练习面板，
+  // 消息发出去后自己调 xg_save_practice（AI 在回复时才秒回）。只有拿到「存好了」才告诉孩子小高老师收到了。
+  var kept = false, savedRec = null, saveTries = 0;
+  function keepInDesk() {
+    var desk = PANEL && PANEL.desk;
+    if (kept || !desk || !desk.keep) return;
+    try { desk.keep(JSON.parse(JSON.stringify(trace))); kept = true; } catch (e) { /* 学习台不在了：走直接保存 */ }
+  }
+  function withTimeout(p, ms, what) {
+    return new Promise(function (resolve, reject) {
+      var t = setTimeout(function () { reject(new Error(what + "：" + Math.round(ms / 1000) + " 秒没有回音")); }, ms);
+      p.then(function (r) { clearTimeout(t); resolve(r); }, function (e) { clearTimeout(t); reject(e); });
+    });
+  }
+  function saveRecord(ms) {
+    if (savedRec) return Promise.resolve(savedRec);
+    if (!PANEL) return Promise.reject(new Error("不在右侧面板里"));
+    var desk = PANEL.desk, p, n = ++saveTries;
+    if (kept && desk && desk.flush) {
+      p = (n > 1 && desk.retry ? desk.retry(D.session) : desk.flush(D.session));
+    } else if (HOST.callTool) {
+      p = HOST.callTool("xg_save_practice", { workspace: PANEL.workspace || (desk && desk.workspace), record: trace }, ms)
+        .then(function (r) { return (r && r.structuredContent) || {}; });
+    } else return Promise.reject(new Error("这个面板存不了记录"));
+    return withTimeout(p, ms, "学习记录还没存好").then(function (r) {
+      if (!r || !r.saved) throw new Error("存档没有确认");
+      savedRec = r;
+      HOST.log && HOST.log("练习记录已存进档案：" + r.saved);
+      return r;
+    });
   }
   function copyText(text) {
     function fallback() {
@@ -1225,7 +1241,7 @@ function XGPractice(D, PANEL) {
   }
 
   // ---------- 右侧面板：做完自动存进学习档案，再在对话里告诉小高老师
-  var sent = false;
+  var msgSent = false;
   function sendLine() {
     var s = trace.summary;
     return "我做完练习了：「" + D.title + "」" + (challenge ? "，共 " + D.items.length + " 问" : "") +
@@ -1251,36 +1267,48 @@ function XGPractice(D, PANEL) {
   }
   function closeModal() { el("sendModal").hidden = true; }
   function sendToTeacher() {
-    if (sent) { closeModal(); return; }
+    if (msgSent && savedRec) { closeModal(); return; }
     var t0 = Date.now(), btn = el("sendRec");
     if (btn) btn.disabled = true;
     modal("sending", '正在发给小高老师<span class="dots"></span>', "把这次每道题是怎么做的交给小高老师");
-    HOST.log && HOST.log("点了「发给小高老师」：学习记录放进消息，发到对话（ui/message）");
-    var atLeast = function (ms) { return new Promise(function (r) { setTimeout(r, Math.max(0, ms - (Date.now() - t0))); }); };
-    archive("before");   // 学习台里：先把完整记录交给学习台（不等网络），消息一发出去它就带去存档
-    (RECORD ? Promise.resolve(RECORD) : recordText()).then(function (t) {
+    HOST.log && HOST.log("点了「发给小高老师」：消息带学习记录 MD 的路径发到对话（ui/message），完整记录存进档案");
+    keepInDesk();   // 新学习台：先把完整记录交给它（不等网络）
+    (msgSent ? Promise.resolve() : (RECORD ? Promise.resolve(RECORD) : recordText()).then(function (t) {
       RECORD = t;
-      // 消息里不再放几千个字符的压缩记录（太长，AI 转抄容易坏）：完整记录由学习台存进档案，写成一份 MD，消息只带它的路径
+      // 消息里不放几千个字符的压缩记录（太长，AI 转抄容易坏）：完整记录存进档案、写成 MD，消息只带它的路径
       return HOST.say(sendLine() + "（练习编号 " + D.session + "）\n学习记录：" + mdPath());
     }).then(function () {
-      sent = true;
-      archive("sent");
-      HOST.log && HOST.log("已经发到对话（" + (Date.now() - t0) + "ms）");
-      return atLeast(900);   // 太快的话动画一闪而过，孩子看不清
-    }).then(function () {
+      msgSent = true;
+      HOST.log && HOST.log("已经发到对话（" + (Date.now() - t0) + "ms），等存档确认");
+    })).then(function () { saveStep(t0); }, function (e) {
+      HOST.log && HOST.log("没发出去：" + (e && e.message));
+      if (btn) btn.disabled = false;
+      modal("fail", "没发出去", "再发一次试试；还不行就复制学习记录，回到对话里粘贴发送。",
+        '<button class="btn" id="mRetry">再发一次</button><button class="btn ghost" id="copyRec">复制学习记录</button><button class="btn ghost" id="mClose">关闭</button>',
+        '家长：<button class="link" id="copyDiag">复制诊断信息</button>发给技术支持');
+    });
+  }
+  // 消息发出去了：等存档确认（学习台或 xg_save_practice 回「存好了」）再说收到了
+  function saveStep(t0) {
+    var btn = el("sendRec"), desk = PANEL && PANEL.desk;
+    t0 = t0 || Date.now();
+    modal("sending", '正在存进学习档案<span class="dots"></span>', "小高老师要从学习档案里读这次的记录");
+    var atLeast = function (ms) { return new Promise(function (r) { setTimeout(r, Math.max(0, ms - (Date.now() - t0))); }); };
+    saveRecord(30000).then(function () { return atLeast(900); }).then(function () {   // 太快的话动画一闪而过，孩子看不清
       if (btn) btn.innerHTML = icon("i-check") + "已发给小高老师";
       // 学习台里：马上自动回到地图，那一关显示「批改中」，小高老师记好成绩后星星落上去
-      var desk = PANEL && PANEL.desk;
       modal("done", "小高老师收到了！",
         desk ? "马上回到地图，看小高老师批改" : "回到对话里，听听小高老师怎么说。",
         desk ? '<button class="btn" id="mBack">回到地图</button>' : '<button class="btn" id="mOk">好的</button>');
       if (desk) { try { desk.finished(D.session); } catch (e) { /* 学习台不在了 */ } }
       tone([784, 1046], .12);
     }, function (e) {
-      HOST.log && HOST.log("没发出去：" + (e && e.message));
+      HOST.log && HOST.log("学习记录没存进档案：" + (e && e.message));
       if (btn) btn.disabled = false;
-      modal("fail", "没发出去", "再发一次试试；还不行就复制学习记录，回到对话里粘贴发送。",
-        '<button class="btn" id="mRetry">再发一次</button><button class="btn ghost" id="copyRec">复制学习记录</button><button class="btn ghost" id="mClose">关闭</button>',
+      modal("fail", "消息发出去了，学习记录还没存好",
+        "小高老师现在还读不到这次每道题的作答。点「再存一次」；还不行就复制学习记录，回到对话里粘贴发送。" +
+          (kept ? "<br>学习台开着时也会自己接着存。" : ""),
+        '<button class="btn" id="mSave">再存一次</button><button class="btn ghost" id="copyRec">复制学习记录</button><button class="btn ghost" id="mClose">关闭</button>',
         '家长：<button class="link" id="copyDiag">复制诊断信息</button>发给技术支持');
     });
   }
@@ -1292,6 +1320,7 @@ function XGPractice(D, PANEL) {
     if (e.target.closest("#nextBtn")) { if (idx < D.items.length - 1) start(idx + 1); else finishAll(); return; }
     if (e.target.closest("#dlBtn")) { download(); return; }
     if (e.target.closest("#sendRec") || e.target.closest("#mRetry")) { sendToTeacher(); return; }
+    if (e.target.closest("#mSave")) { saveStep(); return; }
     if (e.target.closest("#mOk") || e.target.closest("#mClose")) { closeModal(); return; }
     if (e.target.closest("#mBack")) { try { PANEL.desk.close(); } catch (err) { closeModal(); } return; }
     if (e.target.closest("#copyDiag")) {
