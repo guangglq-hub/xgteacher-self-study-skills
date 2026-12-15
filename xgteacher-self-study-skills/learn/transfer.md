@@ -24,7 +24,7 @@
 
 ## 2. 生成、做题、回收
 
-和练习一样：`practice.py build` → [复审大题歧义](practice.md#大题再审一遍) → 孩子做 → 收到学习记录 → `practice.py result "XGR1.…"`。
+和练习一样：`practice.py build` → [复审大题歧义](practice.md#大题再审一遍) → 孩子做 → 收到记录（右侧学习台：`practice.py review <练习编号> --wait 30`；网页文件粘贴的：`practice.py result "XGR1.…"`）。
 
 ## 3. 评价和记状态
 

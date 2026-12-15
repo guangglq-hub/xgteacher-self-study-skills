@@ -1143,14 +1143,41 @@ function XGPractice(D, PANEL) {
     var bin = ""; for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   }
-  // 完整记录压缩成一段文字：XGR1.（压缩）或 XGR0.（不支持压缩的浏览器）
+  var CRC_T = null;
+  function crc32(bytes) {
+    if (!CRC_T) { CRC_T = []; for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CRC_T[n] = c >>> 0; } }
+    var x = 0xFFFFFFFF; for (var i = 0; i < bytes.length; i++) x = CRC_T[(x ^ bytes[i]) & 255] ^ (x >>> 8);
+    return ("0000000" + ((x ^ 0xFFFFFFFF) >>> 0).toString(16)).slice(-8);
+  }
+  // 完整记录压缩成一段文字：XGR1.（压缩）或 XGR0.（不支持压缩的浏览器），头上带练习编号、字符数和校验码：
+  // XGR1.<练习编号>~<后面的字符数>~<crc32(JSON)>~<base64url>。很长的一串转抄时被截断或抄错一个字，practice.py 都能说清楚，
+  // 并按练习编号去自动存档里找完整记录。
   function recordText() {
     var raw = new TextEncoder().encode(JSON.stringify(trace));
-    if (!window.CompressionStream) return Promise.resolve("XGR0." + b64url(raw));
+    function wrap(tag, bytes) { var b = b64url(bytes); return tag + D.session + "~" + b.length + "~" + crc32(raw) + "~" + b; }
+    if (!window.CompressionStream) return Promise.resolve(wrap("XGR0.", raw));
     var cs = new CompressionStream("deflate-raw"), w = cs.writable.getWriter();
     w.write(raw); w.close();
-    return new Response(cs.readable).arrayBuffer().then(function (buf) { return "XGR1." + b64url(new Uint8Array(buf)); },
-      function () { return "XGR0." + b64url(raw); });
+    return new Response(cs.readable).arrayBuffer().then(function (buf) { return wrap("XGR1.", new Uint8Array(buf)); },
+      function () { return wrap("XGR0.", raw); });
+  }
+  // 右侧面板：完整记录直接存进学习档案，不靠 AI 从消息里转抄。学习台里交给学习台（它跟着轮询一直送到存好为止，
+  // 练习页关掉也不影响）；单独的练习面板自己调 xg_save_practice，发完消息再调（AI 在回复时才秒回），没回音就再试几次。
+  var archived = false;
+  function archive(stage) {
+    if (archived || !PANEL) return;
+    var desk = PANEL.desk;
+    if (desk) { if (desk.keep) { desk.keep(JSON.parse(JSON.stringify(trace))); archived = true; } return; }
+    if (stage !== "sent" || !HOST.callTool) return;
+    archived = true;
+    (function attempt(n) {
+      HOST.callTool("xg_save_practice", { workspace: PANEL.workspace, record: trace }, 20000).then(function (r) {
+        HOST.log && HOST.log("练习记录已存进档案：" + ((r && r.structuredContent && r.structuredContent.saved) || ""));
+      }, function (e) {
+        HOST.log && HOST.log("练习记录没存进档案（第 " + n + " 次）：" + (e && e.message));
+        if (n < 4) setTimeout(function () { attempt(n + 1); }, 5000 * n);
+      });
+    })(1);
   }
   function copyText(text) {
     function fallback() {
@@ -1206,7 +1233,8 @@ function XGPractice(D, PANEL) {
       "，用了 " + Math.max(1, Math.round(s.durationMs / 60000)) + " 分钟，看了 " + s.hints + " 次提示。" +
       (s.teacher ? "有 " + s.teacher + (challenge ? " 问" : " 道解答题") + "请你看看我的过程。" : "");
   }
-  // 发给小高老师：点完成页的按钮，弹出小浮窗显示进度。学习记录压缩后直接放进消息里（AI 用 practice.py result 存档、讲评）。
+  // 发给小高老师：点完成页的按钮，弹出小浮窗显示进度。完整记录直接存进学习档案（archive，AI 用 practice.py review 读），
+  // 压缩的学习记录也放进消息里当备份（AI 存档等不到时用 practice.py result 解；抄坏了它会说清楚，不会给一段解不开的字）。
   // 不再先调 xg_save_practice：AI 没在回复时，WorkBuddy 要家长在对话里确认右侧页面的工具调用，确认框又显示不出来，会白等 30 秒。
   function modal(state, title, text, actions, diag) {
     var m = el("sendModal");
@@ -1227,11 +1255,13 @@ function XGPractice(D, PANEL) {
     modal("sending", '正在发给小高老师<span class="dots"></span>', "把这次每道题是怎么做的交给小高老师");
     HOST.log && HOST.log("点了「发给小高老师」：学习记录放进消息，发到对话（ui/message）");
     var atLeast = function (ms) { return new Promise(function (r) { setTimeout(r, Math.max(0, ms - (Date.now() - t0))); }); };
+    archive("before");   // 学习台里：先把完整记录交给学习台（不等网络），消息一发出去它就带去存档
     (RECORD ? Promise.resolve(RECORD) : recordText()).then(function (t) {
       RECORD = t;
       return HOST.say(sendLine() + "（练习编号 " + D.session + "）\n学习记录：" + RECORD);
     }).then(function () {
       sent = true;
+      archive("sent");
       HOST.log && HOST.log("已经发到对话（" + (Date.now() - t0) + "ms）");
       return atLeast(900);   // 太快的话动画一闪而过，孩子看不清
     }).then(function () {
@@ -1291,7 +1321,7 @@ function XGPractice(D, PANEL) {
     if (pad) {
       var f = el("fillIn");
       op("key", pad.dataset.pad);   // 每次按键都记（AI 讲评时看得到孩子是怎么一步步写出来的）
-      f.value = pad.dataset.pad === "del" ? f.value.slice(0, -1) : f.value + pad.dataset.pad; fillChanged(); tone([880], .05); return;
+      f.value = pad.dataset.pad === "del" ? Array.from(f.value).slice(0, -1).join("") : f.value + pad.dataset.pad; fillChanged(); tone([880], .05); return;
     }
     var o = e.target.closest("#area .opt");
     if (!o || o.disabled) return;

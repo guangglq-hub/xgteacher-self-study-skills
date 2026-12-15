@@ -107,8 +107,25 @@ export function useDesk(H, a, onProgress) {
   }
   function resume() { if (pending) open(pending); }
 
+  // 做完的完整记录：跟着轮询直接存进学习档案（不靠 AI 从消息里转抄那一长串，长记录最容易抄坏）。
+  // 服务回 savedRecord 才算存好；没存好就一直留着，下一次轮询接着带（AI 一开始回复，轮询就秒回）。
+  // 也放进 XGHost.store：学习台被重新打开也还能送到。
+  const OUTBOX = "xg-desk-outbox";
+  const store = (H && H.store) || { get: () => null, set: () => {} };
+  let outbox = {};
+  try { outbox = JSON.parse(store.get(OUTBOX) || "{}") || {}; } catch (e) { outbox = {}; }
+  function keepOutbox() { try { store.set(OUTBOX, JSON.stringify(outbox)); } catch (e) { /* 存不下就只留在内存里 */ } }
+
   window.XGDesk = {
     workspace: a.workspace,
+    // 练习页点「发给小高老师」时先交给这里（同步，不等网络）
+    keep(trace) {
+      if (!trace || !trace.session) return;
+      outbox[trace.session] = { trace, at: Date.now() };
+      keepOutbox();
+      // 这里先不催轮询：消息还没发出去，AI 没在回复，这时的工具调用会挂着等家长确认。发出去以后 finished() 再催
+      H.log("学习台：收下练习记录 " + trace.session + "，消息发出去后跟着轮询存进档案");
+    },
     finished(session) {
       finished[session] = true;
       desk.closeLabel = "回到地图"; desk.closeDone = true;
@@ -117,6 +134,8 @@ export function useDesk(H, a, onProgress) {
       if (loadedNode) desk.waiting = { id: loadedNode, session, at: Date.now(), passed: null };
       clearTimeout(autoBack);
       autoBack = setTimeout(hide, 1600);
+      // 发出去了，AI 开始回复，轮询会秒回：马上带记录去存
+      if (outbox[session] && !inflight) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 300); }
     },
     close: hide,
   };
@@ -130,7 +149,7 @@ export function useDesk(H, a, onProgress) {
   }
   // 轮询：AI 正在回复时 WorkBuddy 秒回；AI 没在回复时它要家长确认右侧页面的工具调用（确认框显示不出来，会一直挂着），
   // 所以没回音就放慢到 20 秒一次，别每 2.5 秒堆一个确认请求；一有回音就恢复。
-  // 画板有还没送到的变化时，没回音也只隔 6 秒再试（仍然一次只挂一个请求），AI 一开始回复就能尽快送到。
+  // 画板有还没送到的变化、或者有还没存进档案的练习记录时，没回音也只隔 6 秒再试（仍然一次只挂一个请求），AI 一开始回复就能尽快送到。
   const FAST = 2500, SLOW = 20000, DEMO_RETRY = 6000;
   let fast = false, inflight = false, pollTimer = 0;
   function poll() {
@@ -140,10 +159,21 @@ export function useDesk(H, a, onProgress) {
     const now = desk.demo, report = demoReport;
     const live = now && report && report.session === now.session && report.at === now.at;
     if (live) args.demoState = { ...report, sentAt: Date.now() };
-    H.callTool("xg_desk_poll", args, 8000, true).then((res) => {
+    // 一次带一份还没存好的记录（先做完的先带）
+    const box = Object.values(outbox).sort((x, y) => x.at - y.at)[0];
+    if (box) args.record = box.trace;
+    H.callTool("xg_desk_poll", args, box ? 12000 : 8000, true).then((res) => {
       fast = true;
       if (live) demoDelivered = report;
       const s = res.structuredContent || {};
+      const sr = s.savedRecord;
+      if (box && sr && sr.session === box.trace.session) {
+        if (sr.saved) H.log("学习台：练习记录已存进档案 " + sr.saved);
+        // 服务明确说存不了（不是这个档案里的练习、记录不对）：重试也没用，丢掉，记进诊断日志
+        else H.log("学习台：练习记录存不进档案：" + sr.error);
+        delete outbox[box.trace.session];
+        keepOutbox();
+      }
       pending = s.pending || null;
       if (version !== null && s.progressVersion !== version) refreshMap();
       version = s.progressVersion;
@@ -159,10 +189,10 @@ export function useDesk(H, a, onProgress) {
       syncDemo(s, newFocus || newPractice);
       if (hadDemo && !desk.demo) pushContext();
       if (newPractice) open(pending);
-      return FAST;
+      return Object.keys(outbox).length ? 300 : FAST;
     }, () => {
       fast = false;
-      const unsent = desk.demo && demoReport && demoReport !== demoDelivered;
+      const unsent = (desk.demo && demoReport && demoReport !== demoDelivered) || Object.keys(outbox).length;
       return unsent ? DEMO_RETRY : SLOW;
     }).then((next) => { inflight = false; pollTimer = setTimeout(poll, next); });
   }

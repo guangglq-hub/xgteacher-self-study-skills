@@ -2,9 +2,9 @@
 
     python3 practice.py build 题目.json        检查题目数据 → 生成练习网页（在 学习档案/练习/ 下）
     python3 practice.py collect <练习编号>      找回孩子做完导出的记录文件 → 存进 records/ → 给出评价
-    python3 practice.py result "XGR1.…"       孩子粘贴回来的「学习记录」（完整逐题记录，首选）→ 存进 records/ → 评价
+    python3 practice.py result "XGR1.…"       孩子粘贴回来的「学习记录」（完整逐题记录）→ 存进 records/ → 评价；抄坏了会说清楚并去自动存档找
     python3 practice.py result XG-7F3A-8-5-7-2 只有结果码时（只有汇总，没有逐题）
-    python3 practice.py review p2026…          右侧练习页做完自动发回、已经存好的记录 → 评价
+    python3 practice.py review p2026… --wait 30 学习台做完直接存进档案的记录 → 评价（右侧面板首选，不用转抄长串）
 
 题目数据格式见 build/practice-templates.md。阶段 step：practice 练习 / transfer 举一反三 / diagnose 摸底 / skip 跳关挑战 /
 review 单元复习 / explore 一道难题（后两个是单元小结里的，node 写单元编号）。
@@ -615,17 +615,80 @@ def cmd_collect(a, lr):
     X.emit(dict({"ok": True, "found": path, "saved": dest, "evaluation": evaluate(trace, spec)}, **mistake_notes(lr, trace, spec)))
 
 
+class RecordError(ValueError):
+    """学习记录解不开：message 是说给 AI 听的原因（被截断 / 有字符抄错 / 不是学习记录）。"""
+
+
+RECORD_RE = re.compile(r"XGR([01])\.(?:([A-Za-z0-9_-]{1,40})~(\d{1,7})~([0-9a-f]{8})~)?([A-Za-z0-9_\-\s]+)")
+
+
+def record_session(text):
+    """学习记录或消息里带的练习编号：新记录的头里有（XGR1.<编号>~…），消息里有「练习编号 p…」。"""
+    m = RECORD_RE.search(text or "")
+    if m and m.group(2):
+        return m.group(2)
+    m = re.search(r"练习编号\s*([A-Za-z0-9_-]{1,40})", text or "") or re.search(r"\b(p\d{12}[0-9a-f]{4})\b", text or "")
+    return m.group(1) if m else None
+
+
 def decode_record(text):
-    """XGR1.<base64url(deflate-raw(JSON))> 或 XGR0.<base64url(JSON)> → 逐题记录。"""
+    """学习记录 → 逐题记录。没有学习记录返回 None；解不开抛 RecordError（说清楚是截断还是抄错）。
+
+    XGR1.<编号>~<字符数>~<crc32>~<base64url(deflate-raw(JSON))>   现在的页面（带校验，能分出截断和抄错）
+    XGR0.<编号>~<字符数>~<crc32>~<base64url(JSON)>                 不支持压缩的浏览器
+    XGR1.<base64url(…)> / XGR0.<base64url(…)>                     旧页面（没有校验）
+    很长的一串在转抄时可能被折成几行：中间的空白、换行一律去掉。"""
     import base64
     import zlib
-    m = re.search(r"XGR([01])\.([A-Za-z0-9_\-]+)", text)
+    m = RECORD_RE.search(text or "")
     if not m:
         return None
-    raw = base64.urlsafe_b64decode(m.group(2) + "=" * (-len(m.group(2)) % 4))
-    if m.group(1) == "1":
-        raw = zlib.decompress(raw, -15)
-    return json.loads(raw.decode("utf-8"))
+    zipped, session, want_len, want_crc = m.group(1) == "1", m.group(2), m.group(3), m.group(4)
+    tries = [re.sub(r"\s+", "", m.group(5))]
+    if not want_len:
+        first = m.group(5).split()[0] if m.group(5).split() else ""
+        if first and first != tries[0]:
+            tries.append(first)   # 旧记录后面紧跟着别的英文字：只要第一段
+    if want_len:
+        got = len(tries[0])
+        if got < int(want_len):
+            raise RecordError(f"学习记录不完整：应该有 {want_len} 个字符，只收到 {got} 个（消息被截断，或者转抄时漏了）")
+        if got > int(want_len):
+            raise RecordError(f"学习记录多出了字符：应该有 {want_len} 个，收到 {got} 个（转抄时多抄了或者和别的字连在一起了）")
+    err = None
+    for body in tries:
+        try:
+            raw = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4))
+            if zipped:
+                raw = zlib.decompress(raw, -15)
+        except Exception as e:  # noqa: BLE001
+            err = e
+            continue
+        if want_crc and "%08x" % (zlib.crc32(raw) & 0xFFFFFFFF) != want_crc:
+            raise RecordError("学习记录校验不符：字符数对，但有字符在转抄时抄错了")
+        try:
+            trace = json.loads(raw.decode("utf-8"))
+        except Exception as e:  # noqa: BLE001
+            err = e
+            continue
+        if session and isinstance(trace, dict) and trace.get("session") != session:
+            raise RecordError("学习记录里的练习编号和记录头上的不一致")
+        return trace
+    raise RecordError(("学习记录有字符损坏" if want_crc else "学习记录解不开（被截断或者有字符抄错）") + f"：{err}")
+
+
+def find_saved(lr, session, wait=0.0):
+    """自动存档里这套练习的记录（学习台把完整记录直接存进 records/，不经过对话）。wait 秒内每半秒再找一次。"""
+    if not session or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", session):
+        return None
+    end = time.time() + max(0.0, wait)
+    while True:
+        hits = [h for h in glob.glob(os.path.join(lr.records_dir, f"*{session}.json")) if not h.endswith(".tmp")]
+        if hits:
+            return max(hits, key=os.path.getmtime)
+        if time.time() >= end:
+            return None
+        time.sleep(0.5)
 
 
 def cmd_result(a, lr):
@@ -633,8 +696,18 @@ def cmd_result(a, lr):
     if "XGR" in text:
         try:
             trace = decode_record(text)
-        except Exception as e:  # noqa: BLE001
-            X.fail(f"学习记录解不开（可能没复制完整）：{e}。请孩子再点一次「复制学习记录」重新粘贴")
+        except RecordError as e:
+            # 很长的记录让 AI 一个字一个字转抄，最容易抄坏：学习台已经把完整记录直接存进了档案，先去那里找
+            session = record_session(text)
+            path = find_saved(lr, session, a.wait)
+            if path:
+                X.emit({"ok": True, "source": "自动存档（逐题完整）", "saved": path,
+                        "note": f"消息里的学习记录在转抄时坏了（{e}），这份是学习台直接存进档案的完整记录，以它为准",
+                        "evaluation": evaluate(X.read_json(path), find_spec(lr, session))})
+                return
+            hint = (f"先用 practice.py review {session} --wait 30 从自动存档读（学习台会把完整记录直接存进档案，不用转抄）；"
+                    if session else "如果消息里有练习编号 p…，用 practice.py review <练习编号> --wait 30 从自动存档读；")
+            X.fail(f"{e}。不要再手抄这串字符。{hint}还没有的话，请孩子在完成页点「复制学习记录」，原样粘贴过来")
         if not trace or trace.get("schema") not in TRACE_SCHEMAS:
             X.fail("这不是练习网页的学习记录")
         X.emit(dict(save_trace(lr, trace), source="学习记录（逐题完整）"))
@@ -643,8 +716,20 @@ def cmd_result(a, lr):
     cmd_code(a, lr)
 
 
+def clean_text(v):
+    """记录里落单的半个 emoji（孩子删字只删了一半）写不进 UTF-8 文件：换成 �，别让整份存档失败。"""
+    if isinstance(v, str):
+        return v.encode("utf-16", "surrogatepass").decode("utf-16", "replace") if re.search("[\ud800-\udfff]", v) else v
+    if isinstance(v, list):
+        return [clean_text(x) for x in v]
+    if isinstance(v, dict):
+        return {clean_text(k): clean_text(x) for k, x in v.items()}
+    return v
+
+
 def save_trace(lr, trace):
     """把一份逐题记录存进 records/ 并评价。粘贴回来的（result）和右侧面板自动发回来的（mcp_server.py）都走这里。"""
+    trace = clean_text(trace)
     session = str(trace.get("session") or "unknown")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", session):
         X.fail("学习记录里的练习编号不对")
@@ -666,7 +751,20 @@ def save_trace(lr, trace):
     out = dict({"ok": True, "saved": dest, "evaluation": ev}, **mistake_notes(lr, trace, spec))
     if step == "diagnose" and first and lr.exists:
         out["diagnosisApplied"] = apply_diagnosis_from(lr, ev)
+    keep_save_notes(lr, session, {k: v for k, v in out.items() if k in ("mistakes", "diagnosisApplied")})
     return out
+
+
+def keep_save_notes(lr, session, notes):
+    """学习台直接存档时 AI 不在场：错题本收了哪几道、摸底写进档案的结果记在 .xg-desk.json，review 时一并给 AI。"""
+    path = os.path.join(lr.dir, ".xg-desk.json")
+    if not notes or not os.path.isdir(lr.dir):
+        return
+    st = X.load_json(path) or {}
+    r = (st.get("results") or {}).get(session)
+    if r is not None:
+        r["notes"] = dict(r.get("notes") or {}, **notes)
+        X.save_json(path, st)
 
 
 def mistake_notes(lr, trace, spec):
@@ -725,16 +823,18 @@ def apply_diagnosis_from(lr, ev):
 
 
 def cmd_review(a, lr):
-    """右侧面板做完后自动存好的记录：按练习编号找出来评价（孩子不用再粘贴）。"""
-    hits = [h for h in glob.glob(os.path.join(lr.records_dir, f"*{a.session}.json"))]
-    if not hits:
+    """学习台直接存进档案的记录：按练习编号找出来评价（不用转抄消息里那串学习记录）。
+    --wait：孩子刚点「发给小高老师」，学习台正在存，最多等这么多秒。"""
+    path = find_saved(lr, a.session, a.wait)
+    if not path:
         X.emit({"ok": False, "found": False,
-                "next": "还没收到这次练习的记录：请孩子在练习页完成页点「发给小高老师」，或者点「复制学习记录」粘贴过来"})
+                "next": ("自动存档里还没有这次练习的记录。消息里带着「学习记录：XGR1.…」就用 practice.py result 解开；"
+                         "没有或者解不开，请孩子在完成页点「复制学习记录」，原样粘贴过来")})
         sys.exit(3)
-    path = max(hits, key=os.path.getmtime)
     trace = X.read_json(path)
-    X.emit({"ok": True, "source": "右侧练习页自动发回的记录（逐题完整）", "saved": path,
-            "evaluation": evaluate(trace, find_spec(lr, a.session))})
+    notes = ((X.load_json(os.path.join(lr.dir, ".xg-desk.json")) or {}).get("results") or {}).get(a.session, {}).get("notes") or {}
+    X.emit(dict({"ok": True, "source": "学习台直接存进档案的记录（逐题完整）", "saved": path,
+                 "evaluation": evaluate(trace, find_spec(lr, a.session))}, **notes))
 
 
 def cmd_code(a, lr):
@@ -772,8 +872,10 @@ def main():
     k.add_argument("code")
     r = sub.add_parser("result")
     r.add_argument("text", help="孩子粘贴的学习记录（XGR1.…）或结果码（XG-…）；- 表示从标准输入读")
+    r.add_argument("--wait", type=float, default=5, help="记录抄坏了时，最多等几秒看学习台的自动存档")
     v = sub.add_parser("review")
     v.add_argument("session", help="练习编号 p…（右侧练习页做完会发「练习编号 p…」过来）")
+    v.add_argument("--wait", type=float, default=0, help="还没存好就最多等几秒（学习台刚发出时用 30）")
     for sp in (b, c, k, r, v):
         sp.add_argument("--home")
     a = p.parse_args()

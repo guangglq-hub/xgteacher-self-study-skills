@@ -46,7 +46,7 @@ python3 <skill>/scripts/learner.py init --nickname 小禾 --birth 2017-09 --grad
 
    告诉孩子："这不是考试，是帮我们知道从哪里开始。不会的就选你觉得最像的。"
 
-4. 孩子做完：右侧面板会自动发来带 `XGR1.` 学习记录的消息，网页文件是孩子粘贴一段 `XGR1.` 开头的学习记录，两种都用 `practice.py result "XGR1.…"`。评价里有 `knownNodes`（会）和 `failedNodes`（不会）。**摸底必须拿到这段完整记录**，只有结果码判断不了哪个知识点没会。
+4. 孩子做完：右侧面板会把完整记录直接存进档案并发来"我做完练习了……（练习编号 p…）"，用 `practice.py review <练习编号> --wait 30` 读（不要转抄消息里的 XGR1）；网页文件是孩子粘贴一段 `XGR1.` 开头的学习记录，用 `practice.py result "XGR1.…"`。评价里有 `knownNodes`（会）和 `failedNodes`（不会）。**摸底必须拿到这段完整记录**，只有结果码判断不了哪个知识点没会。
 
 5. **记录一存好就自动写进档案**（输出里的 `diagnosisApplied`）：已学单元整体算"默认已会"；答错的和本册里依赖它的算"没学"；`next` 就是接下来学哪几关。不用再手动跑 `apply-diagnosis`（它还在，给特殊情况手动改用）。把 `needLearn`、`next` 用孩子听得懂的话说一遍。
 

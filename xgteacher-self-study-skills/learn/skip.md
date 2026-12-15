@@ -15,7 +15,7 @@
 
 ## 2. 看结果
 
-孩子做完发来记录，`practice.py result` 读评价（`step` 是 `skip`）：
+孩子做完发来记录，读评价（`step` 是 `skip`）：右侧学习台发来的用 `practice.py review <练习编号> --wait 30`，网页文件粘贴的用 `practice.py result`：
 
 - **`passed` 为 true**（最终答对 ≥ 90%、一次答对 ≥ 80%、没看提示）：`learner.py set <知识点编号> mastered`，这一关直接三颗星。夸一句具体的（哪道难题做得漂亮），告诉他下一关是什么（`learner.py status` 的 `next`）。
 - **没过**：不记状态。不要说"你其实不会"，说"这几道还有点卡"，具体指出 `wrongOrSlow` 里的题错在哪，然后从讲解开始学这一关（[explain.md](explain.md)）。讲解可以快一点，重点放在他错的那几个要点上。

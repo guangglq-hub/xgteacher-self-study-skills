@@ -53,7 +53,7 @@ python3 <skill>/scripts/learner.py status
 | 消息以【xgteacher 自学闯关 · 消错题】开头（错题本里点了「再挑战」「再练一组」），或说"消错题""帮我把这道错题消掉" | [learn/mistakes.md](learn/mistakes.md) 第四节：`mistakes.py show` 看原题，每道错题出 2 道同类题（`step: redo`），全部一次做对才能消，消不消孩子决定 |
 | 消息以【xgteacher 自学闯关 · 错题本】开头（网页文件版里改错因、消掉） | `mistakes.py cause …` / `mistakes.py clear --id …` |
 | 带了一道题，想弄透、要多种解法、"这题怎么想" | [routes/deep-dive.md](routes/deep-dive.md) |
-| 消息是"我做完练习了……（练习编号 p…）"，带着"学习记录：XGR1.…"（右侧练习页自动发来的） | 回到刚才那一步，用 `practice.py result "XGR1.…"` 存档并读取记录（只写了"学习记录已经自动保存"、不带 XGR1 的老消息用 `practice.py review <练习编号>`）（[learn/practice.md](learn/practice.md) 第 4 步） |
+| 消息是"我做完练习了……（练习编号 p…）"，带着"学习记录：XGR1.…"（右侧练习页自动发来的） | 回到刚才那一步，用 `practice.py review <练习编号> --wait 30` 读学习台直接存进档案的完整记录。**不要转抄那一长串 XGR1**（很长，一个字抄错就解不开）；review 说没收到时才用 `practice.py result` 解它（[learn/practice.md](learn/practice.md) 第 4 步） |
 | 粘贴了一段以 `XGR1.` 开头的学习记录，或说"我做完了"、给了结果码 XG-… | 回到刚才那一步，用 `practice.py result` 读取记录（[learn/practice.md](learn/practice.md) 第 4 步） |
 | 说"我要学除法了""老师在讲分数""我们学到小数了"（说的是要学的**内容**，不是"继续"） | [routes/find-topic.md](routes/find-topic.md)：`kg.py locate` 按孩子年级找到单元 → **反问一句确认**（拿一道代表题问"是像这样的吗？"）→ 确认了用 `xg_focus` 把学习台带过去（没有就 `learner.py current`）。哪个版本的课本都行 |
 | 说"继续""接着学""今天学什么" | `status` 里的 `current`（正在学的）优先；没有就看 `next`，按 [routes/plan.md](routes/plan.md) 的"日常接续" |
@@ -100,7 +100,7 @@ python3 <skill>/scripts/learner.py status
   - 让孩子在原图上试。分数图直接点纸带或圆饼上的一份涂色，再点擦掉，可以隔着选或按住划过多份。分数图没有滑块；计数图点圆片，钟面拖分针，逐步图点方块。其他图可以拖动滑块。每次只问一个短问题，等孩子回答。
   - 从孩子的回答确认他理解了这张图要说明的变化，或孩子要求擦掉时，调用 `xg_clear_demo {workspace, session}`。同一张图还有疑问就保留。要对照孩子说的和图上做的，用 `xg_demo_state {workspace, session}` 只读地看一眼（不判分，不对孩子提）。不等交卷，擦图不加星。没接学习台或页面过旧时才用 `demo.py build` 的离线网页，独立网页由孩子自行关闭。
   - 出题：`practice.py build` 生成并复审后，用 `xg_open_practice`（参数用 build 输出里的 `panel.args`）把题**推到学习台**，题目会以遮罩盖在地图上弹出。结果里 `deskOpen` 是 false（学习台没开着）就调一次 `xg_open_map`，题目会自动弹出，不用再推一次。
-  - 孩子做完，学习台自动发来"我做完练习了……（练习编号 p…）"和"学习记录：XGR1.…"，你用 `practice.py result "XGR1.…"` 存档、读评价。**不用再让孩子复制粘贴。**
+  - 孩子做完，学习台把完整记录直接存进档案，并发来"我做完练习了……（练习编号 p…）"和"学习记录：XGR1.…"（备份）。你用 `practice.py review <练习编号> --wait 30` 读评价，不要转抄那串 XGR1。**不用再让孩子复制粘贴。**
   - 你用 `learner.py set` 记了新状态后，学习台上的地图会自己刷新，不用重新打开。
   - 孩子说要学某个内容、你反问确认过以后：`xg_focus {workspace, node}` 把学习台带到那一关（切单元、沿路亮过去、标「从这里开始」），见 [routes/find-topic.md](routes/find-topic.md)。
   - 孩子从地图发来的话里写着"练习请用 xg_open_practice 在右侧面板打开"时，一定这样推到学习台，不要只给网页路径。
@@ -134,7 +134,7 @@ python3 <skill>/scripts/learner.py status
 | 摸底挑题 | `kg.py diagnose --subject math` |
 | 版本 / 查新版本 / 更新 / 退回上一版 | `update.py version` / `update.py check` / `update.py apply` / `update.py rollback` |
 | 生成练习网页 / 读取孩子粘贴的学习记录 | `practice.py build 题目.json` / `practice.py result "XGR1.…"`（只有结果码时也用它） |
-| 读取右侧练习页自动存好的记录 | `practice.py review <练习编号>` |
+| 读取右侧练习页（学习台）直接存进档案的记录 | `practice.py review <练习编号> --wait 30` |
 | 错题本：看 / 看原题 / 登记卷子题 / 定错因 / 消掉 | `mistakes.py list [--subject] [--status open\|ready\|cleared\|all]` / `mistakes.py show --ids …` / `mistakes.py add --subject … --json '{…}'` / `mistakes.py cause --id … --cause … --why …` / `mistakes.py clear --id …` |
 | 右侧互动面板：接到 WorkBuddy / 看接好没有 / 拿掉 / 给别的 Agent 的配置 / 诊断报告 | `connect.py workbuddy` / `connect.py status` / `connect.py remove` / `connect.py show` / `connect.py diag` |
 

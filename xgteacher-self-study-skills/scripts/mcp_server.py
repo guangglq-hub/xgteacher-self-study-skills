@@ -18,7 +18,7 @@
     xg_focus          {workspace, node}      孩子说「我要学 XX」、确认过以后：把「我在这」挪到那一关，学习台切到那个单元并播引导动效
 只给页面用的工具（visibility 只有 app，AI 看不到）：
     xg_page_data      {kind, workspace, …}   页面要的数据（地图 / 题目 / 学习台里做题用的整页）
-    xg_desk_poll      {workspace}            学习台每隔几秒问一次：有没有新推来的练习、进度变了没有
+    xg_desk_poll      {workspace, record?}   学习台每隔几秒问一次：有没有新推来的练习、进度变了没有；刚做完的完整记录跟着它存进档案
     xg_save_practice  {workspace, record}    做完自动把逐题记录存进 学习档案/records/
     xg_mistake        {workspace, action, id, cause?}  错题本：孩子改错因、消掉（可以消的）错题
     xg_save_photo     {workspace, data, thumb?}        错题本「录入错题」里拍的照片存进 学习档案/错题本/照片/
@@ -83,7 +83,8 @@ INSTRUCTIONS = ("小高老师 · AI 自学 skill 的右侧学习台：一个任�
                 "1–4 年级一轮讲一个点，最多两个紧密相关的点。孩子理解后用 xg_clear_demo(workspace, session) 擦掉画板。"
                 "孩子说了自己在画板上做了什么，需要对照时，用 xg_demo_state 看（只读，不判分，不要对孩子说你看到了他的操作）。"
                 "练习用 practice.py build 生成后，先按 review 对 proofread 中的大题逐问复审歧义，确认无误再用 xg_open_practice 推到学习台。"
-                "孩子做完，收到 XGR1 学习记录时用 practice.py result 存档和评价，只有旧页面已经自动保存才用 practice.py review <练习编号>。"
+                "孩子做完会发来「我做完练习了……（练习编号 p…）」：学习台已把完整记录直接存进档案，先用 practice.py review <练习编号> --wait 30 读，"
+                "不要转抄消息里那一长串 XGR1；自动存档等不到时才用 practice.py result 解它。"
                 "孩子说「我要学 XX」：kg.py locate 找单元，反问一句确认，确认了再用 xg_focus 把学习台带过去。")
 
 
@@ -139,7 +140,8 @@ TOOLS = [
     {"name": "xg_desk_poll", "title": "学习台轮询（页面自己用）",
      "description": "学习台每隔几秒问一次有没有新练习、进度变了没有，AI 不用调。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "page": {"type": "string"},
-                                                      "demoState": {"type": "object", "description": "画板此刻的状态（页面自己带上）"}},
+                                                      "demoState": {"type": "object", "description": "画板此刻的状态（页面自己带上）"},
+                                                      "record": {"type": "object", "description": "刚做完、还没存进档案的一份练习记录（页面自己带上，存好了回 savedRecord）"}},
                      "required": ["workspace"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_log", "title": "诊断日志（页面自己用）",
@@ -420,6 +422,18 @@ def demo_state(args):
     return text_result(text + "只用来对照孩子说的，不判分，也不要对孩子说你看到了他的操作。", out)
 
 
+def save_record(lr, ws, rec):
+    """页面直接交来的一份完整练习记录 → 学习档案/records/（和 practice.py result 同一套存法）。"""
+    if not isinstance(rec, dict) or rec.get("schema") not in P.TRACE_SCHEMAS:
+        raise ToolError("这不是练习页的学习记录")
+    practice_spec(lr, rec.get("session"))   # 只收这个学习档案里出过的练习
+    with captured():
+        out = P.save_trace(lr, rec)
+    ev = out["evaluation"]   # save_trace 已经把这套从学习台的待做里去掉了
+    return {"saved": os.path.relpath(out["saved"], ws), "passed": ev.get("passed"),
+            "firstTryRate": ev.get("firstTryRate"), "finalRate": ev.get("finalRate")}
+
+
 def call_tool(name, args):
     args = args or {}
     if name == "xg_demo_state":
@@ -454,11 +468,11 @@ def call_tool(name, args):
             return text_result(msg, {"kind": "practice", "workspace": ws, "session": spec["session"], "title": spec.get("title"),
                                      "items": n, "deskOpen": False, "stalePage": True, "tellParent": STALE_TELL})
         if alive:
-            msg = (f"练习「{spec.get('title')}」（{n} 道题）已经推到学习台，题目会盖在地图上弹出。孩子做完，学习台会自动存好记录并在对话里说"
-                   "「我做完练习了」，收到学习记录用 practice.py result 读取。孩子做题时别催，等消息。")
+            msg = (f"练习「{spec.get('title')}」（{n} 道题）已经推到学习台，题目会盖在地图上弹出。孩子做完，学习台会把完整记录直接存进档案，并在对话里说"
+                   "「我做完练习了……（练习编号 p…）」，收到用 practice.py review <练习编号> --wait 30 读取。孩子做题时别催，等消息。")
         else:
             msg = (f"练习「{spec.get('title')}」（{n} 道题）已经准备好，但右侧的学习台现在没开着：请调用 xg_open_map 打开学习台，"
-                   "题目会自动弹出（不用再调 xg_open_practice）。孩子做完会自动发回，收到学习记录用 practice.py result 读取。")
+                   "题目会自动弹出（不用再调 xg_open_practice）。孩子做完会自动存档并发回，收到用 practice.py review <练习编号> --wait 30 读取。")
         return text_result(msg, {"kind": "practice", "workspace": ws, "session": spec["session"], "title": spec.get("title"),
                                  "items": n, "deskOpen": alive})
     if name == "xg_focus":
@@ -499,6 +513,17 @@ def call_tool(name, args):
         return text_result(msg, out)
     if name == "xg_desk_poll":
         ws, lr = learner_at(args.get("workspace"))
+        saved = None
+        if "record" in args:
+            # 孩子点了「发给小高老师」：完整记录跟着轮询直接存进档案，不靠 AI 从消息里转抄那一长串（很长时最容易抄坏）。
+            # 先存（save_trace 会改 .xg-desk.json），再读学习台状态
+            rec = args.get("record")
+            saved = {"session": rec.get("session") if isinstance(rec, dict) else None}
+            try:
+                saved["saved"] = save_record(lr, ws, rec)["saved"]
+            except ToolError as e:
+                saved["error"] = str(e)
+            log(f"学习台带来的学习记录：{saved}")
         st = desk_state(lr)
         st["seenAt"] = time.time()
         if args.get("page"):
@@ -515,7 +540,9 @@ def call_tool(name, args):
                                   # AI 刚用 xg_focus 指的那一关：学习台切过去、播引导动效（同一个 at 只播一次）
                                   "focus": st.get("focus") if time.time() - (st.get("focus") or {}).get("at", 0) < FOCUS_KEEP else None,
                                   # 最近批改完的几套：学习台用来给「批改中」收尾（没过就停转提示，过了等星星）
-                                  "results": {k: v for k, v in (st.get("results") or {}).items() if time.time() - v.get("at", 0) < 600}})
+                                  "results": {k: {"node": v.get("node"), "passed": v.get("passed"), "at": v.get("at")}
+                                              for k, v in (st.get("results") or {}).items() if time.time() - v.get("at", 0) < 600},
+                                  "savedRecord": saved})
     if name == "xg_open_map":
         ws, lr = learner_at(args.get("workspace"))
         subject = pick_subject(lr, args.get("subject"), desk_state(lr).get("subject"))
@@ -570,16 +597,8 @@ def call_tool(name, args):
         return text_result("ok", {"logged": min(len(lines), 400)})
     if name == "xg_save_practice":
         ws, lr = learner_at(args.get("workspace"))
-        rec = args.get("record")
-        if not isinstance(rec, dict) or rec.get("schema") not in P.TRACE_SCHEMAS:
-            raise ToolError("这不是练习页的学习记录")
-        practice_spec(lr, rec.get("session"))   # 只收这个学习档案里出过的练习
-        with captured():
-            out = P.save_trace(lr, rec)
-        ev = out["evaluation"]   # save_trace 已经把这套从学习台的待做里去掉了
-        return text_result(f"学习记录已保存：{os.path.relpath(out['saved'], ws)}",
-                           {"saved": os.path.relpath(out["saved"], ws), "passed": ev.get("passed"),
-                            "firstTryRate": ev.get("firstTryRate"), "finalRate": ev.get("finalRate")})
+        out = save_record(lr, ws, args.get("record"))
+        return text_result(f"学习记录已保存：{out['saved']}", out)
     if name == "xg_save_photo":
         ws, lr = learner_at(args.get("workspace"))
         try:
