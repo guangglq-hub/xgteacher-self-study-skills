@@ -37,7 +37,7 @@ import update as U  # noqa: E402
 import connect as C  # noqa: E402
 import mistakes as M  # noqa: E402
 
-DIAG_ALGO = 1        # 摸底结果怎么算成知识点进度的算法版本（记在 diagnosisByBook 里）
+DIAG_ALGO = 2        # 摸底结果怎么算成知识点进度的算法版本（记在 diagnosisByBook 里）。2：按单元合并几份摸底（parts）
 DIAG_MIGRATION = 1   # progress.json 里 diagnosisByBook（每册现在采用哪一份摸底）的版本：新建的档直接是这个版本，旧档存档时补算一次
 GRADE_CN = "零一二三四五六七八九十"
 
@@ -437,20 +437,30 @@ def learned_in_book(g, book, unit, from_unit=1):
     return [s["id"] for ch in m["chapters"] if from_unit <= ch["order"] <= unit for s in ch["stages"] if X.book_of(s["id"]) == book]
 
 
-def counts_for_subject(lr, g, book):
-    """这一册的摸底算不算这一科「摸过底」：是这一科现在学的这一册；或者这一册还一个单元都没学（刚开学），往前探的上一册。
+def counts_for_subject(lr, g, book, covered=None):
+    """这一册的摸底算不算这一科「摸过底」。covered：摸底合起来测过这一册的哪几个单元（None = 不按单元看，learner.py apply-diagnosis 手动写的）。
+    - 这一科现在学的这一册：测过的单元要盖住第 1 到现在学到的单元。只测了第 1 单元、现在学到第 8 单元，第 2–8 单元还是预估，不算摸过底；
+    - 这一册还一个单元都没学（刚开学）：往前探的紧挨着的上一册（四上刚开学探三下）。隔了两个学期的旧卷（三上）不算；
     别的册（换学期以前的旧卷、从头学以后补交的旧卷）只更新那一册的进度，不让这一科显示「已摸底」。"""
     info = (lr.profile or {}).get("subjects", {}).get(g.subject) or {}
     cur = info.get("book")
-    if not cur or cur == book:
+    if not cur:
         return True
-    return not info.get("unit") and cur in g.book and g.order(book) < g.order(cur) and info.get("diagnosed") != "notNeeded"
+    if cur == book:
+        if covered is None:
+            return True
+        upto = min(int(info.get("unit") or 0), len(g.book_map(book)["chapters"]))
+        return set(range(1, upto + 1)) <= set(covered)
+    if info.get("unit") or cur not in g.book or book not in g.book or info.get("diagnosed") == "notNeeded":
+        return False
+    earlier = [b for b in g.book if g.order(b) < g.order(cur)]
+    return bool(earlier) and book == max(earlier, key=g.order) and (covered is None or bool(covered))
 
 
-def mark_subject_diagnosed(lr, g, book):
+def mark_subject_diagnosed(lr, g, book, covered=None):
     """这一册的摸底算这一科摸过底时，补上「已摸底」的标记（中途断过、标记没写上的也补）。改了返回 True（不写盘）。"""
     info = (lr.profile or {}).get("subjects", {}).get(g.subject)
-    if info is None or not counts_for_subject(lr, g, book) or (info.get("diagnosed") and info["diagnosed"] != "notNeeded"):
+    if info is None or not counts_for_subject(lr, g, book, covered) or (info.get("diagnosed") and info["diagnosed"] != "notNeeded"):
         return False
     info["diagnosed"] = X.today()
     return True
@@ -497,7 +507,7 @@ def node_source(it):
     if not hist:
         return "enrollment" if it.get("provisional") else "manual"
     last = str((hist[-1] or {}).get("note") or "")
-    if last.startswith("摸底"):
+    if re.match(r"摸底：.*(单元|答错)", last):   # 摸底自己写的「摸底：三年级上册 第 1–8 单元」；家长写的「摸底后确认……」是人工的
         return "diagnosis"
     if last.startswith("建档") or last.startswith("换到"):
         return "enrollment"
@@ -520,58 +530,97 @@ def merge_node(old, proposed, note):
     return item, "changed"
 
 
-def apply_diagnosis(lr, book, unit, failed, asked=0, receipt=None, from_unit=1):
-    """摸底结果写进档案，返回结果（不打印）。practice.py 存摸底记录时也直接调它（带上 receipt：这一册现在采用的是哪一份摸底，
-    和知识点进度一起写进 progress.json 的 diagnosisByBook，一次写盘）。
-    已学单元整体算「默认已会」；答错的、以及本册里依赖它的算「没学」。每个知识点都经过 merge_node：真学过的、人工设的不改，
-    真学过的这次答错了放进 reviewSuggested（建议复习），也不从它往下推断别的知识点没学。"""
-    g = X.Graph(X.subject_of(book))
-    if book not in g.book:
-        X.fail(f"没有这一册：{book}")
-    for n in failed:
-        if n not in g.nodes:
-            X.fail(f"图谱里没有这个编号：{n}")
+def diagnosis_note(g, book, lo, hi):
+    """摸底写进历史的那一句：测的是这一册第几到第几单元。"""
+    upto = min(hi, len(g.book_map(book)["chapters"]))
+    return f"摸底：{g.book[book]['name']} " + (f"第 {lo} 单元" if lo == upto else f"第 {lo}–{upto} 单元"
+                                               if lo < upto else "（这一册还没有学过的单元，只记答错的）")
+
+
+def book_units(m, book):
+    """这一册每个知识点在第几单元。同一个知识点可能出现在两个单元里（比如第 6 单元学、第 10 单元总复习又出现），都算。"""
+    out = {}
+    for ch in m["chapters"]:
+        for st in ch["stages"]:
+            if X.book_of(st["id"]) == book:
+                out.setdefault(st["id"], set()).add(ch["order"])
+    return out
+
+
+def apply_parts(lr, g, book, parts):
+    """把几份摸底按单元合并进这一册的进度（不写盘）。parts 每份 {"units": 这份管的单元, "failed": 答错的知识点, "note": 历史里写的}，
+    一个单元只归一份（practice.py 按作答时间定：每个单元取测过它的、做得最晚的那份），所以先后交哪份结果都一样。
+    这份管的单元整体算「默认已会」，答错的、以及这些单元里依赖它的算「没学」；答错的知识点在谁都没测过的单元里，也记「没学」。
+    每个知识点都经过 merge_node：真学过的、人工设的不改，真学过的这次答错了列进建议复习，也不从它往下推断别的知识点没学。
+    返回 {"changed", "needLearn", "reviewSuggested", "parts": [每份的 needLearn / reviewSuggested]}。"""
     m = g.book_map(book)
     items = lr.progress["items"]
-    from_unit = max(1, int(from_unit or 1))
-    learned = learned_in_book(g, book, unit, from_unit)
+    units_of = book_units(m, book)
+    won = {u for p in parts for u in p["units"]}
     protected = lambda n: node_source(items.get(n)) in ("learning", "manual")  # noqa: E731
-    # 依赖答错知识点的（本册内，沿解锁方向）也不能算会；真学过、人工设的知识点不往下推，也不被推成没学
-    weak, stack = set(failed), [n for n in failed if not protected(n)]
-    while stack:
-        for t in g.unlocks(stack.pop()):
-            if t in learned and t not in weak and not protected(t):
-                weak.add(t)
-                stack.append(t)
-    upto = min(unit, len(m["chapters"]))
-    note = f"摸底：{g.book[book]['name']} " + (f"第 {from_unit} 单元" if from_unit == upto else f"第 {from_unit}–{upto} 单元"
-                                               if from_unit < upto else "（这一册还没有学过的单元，只记答错的）")
-    proposals = {n: ("none" if n in weak else "default", note) for n in learned}
-    for n in failed:
-        if n not in proposals:
-            proposals[n] = ("none", note + "（答错）")
-    review, changed = [], 0
+    order = lambda x: (g.nodes[x].get("chapter", ""), x)  # noqa: E731
+    proposals, per = {}, []
+    for p in parts:
+        learned = {n for n, us in units_of.items() if us & set(p["units"])}
+        # 答错的只在这份管的单元里、或者谁都没测过的单元里算数：别的单元有更晚的摸底，按那份
+        fail = [n for n in p["failed"] if n in learned or not units_of.get(n, set()) & won]
+        weak, stack = set(fail), [n for n in fail if not protected(n)]
+        while stack:
+            for t in g.unlocks(stack.pop()):
+                if t in learned and t not in weak and not protected(t):
+                    weak.add(t)
+                    stack.append(t)
+        for n in learned:
+            proposals[n] = ("none" if n in weak else "default", p["note"])
+        for n in fail:
+            proposals.setdefault(n, ("none", p["note"] + "（答错）"))
+        per.append({"weak": weak, "fail": set(fail)})
+    review, changed = set(), 0
     for n, (st, why) in proposals.items():
         item, act = merge_node(items.get(n), st, why)
         if act == "changed":
             items[n] = item
             changed += 1
         elif act == "review":
-            review.append(n)
+            review.add(n)
+    for x in per:
+        x["needLearn"] = sorted((n for n in x.pop("weak") if not protected(n)), key=order)
+        x["reviewSuggested"] = sorted(review & x.pop("fail"), key=order)
+    return {"changed": changed, "parts": per,
+            "needLearn": sorted({n for x in per for n in x["needLearn"]}, key=order),
+            "reviewSuggested": sorted(review, key=order)}
+
+
+def apply_diagnosis(lr, book, unit, failed, asked=0, receipt=None, from_unit=1):
+    """一份摸底结果写进档案，返回结果（不打印）。learner.py apply-diagnosis 手动写摸底时用；
+    practice.py 存摸底记录时按单元合并几份（apply_parts），自己写凭据。
+    第 from_unit–unit 单元整体算「默认已会」；答错的、以及本册里依赖它的算「没学」（见 apply_parts）。"""
+    g = X.Graph(X.subject_of(book))
+    if book not in g.book:
+        X.fail(f"没有这一册：{book}")
+    for n in failed:
+        if n not in g.nodes:
+            X.fail(f"图谱里没有这个编号：{n}")
+    from_unit = max(1, int(from_unit or 1))
+    units = sorted(ch["order"] for ch in g.book_map(book)["chapters"] if from_unit <= ch["order"] <= unit)
+    r = apply_parts(lr, g, book, [{"units": units, "failed": list(failed),
+                                   "note": diagnosis_note(g, book, from_unit, unit)}])
     mark_subject_diagnosed(lr, g, book)
-    order = lambda x: (g.nodes[x].get("chapter", ""), x)  # noqa: E731
-    need = sorted((n for n in weak if not protected(n)), key=order)
-    review = sorted(review, key=order)
     known = known_in_book(lr, book)   # 合并以后实际算会的（人工设的「没学」、建议复习以外的不多算）
     if receipt is not None:
         lr.progress.setdefault("diagnosisByBook", {})[book] = dict(
             receipt, scope={"kind": "units", "fromUnit": from_unit, "uptoUnit": unit}, algorithmVersion=DIAG_ALGO,
-            result={"markedKnown": known, "needLearn": need, "reviewSuggested": review})
+            result={"markedKnown": known, "needLearn": r["needLearn"], "reviewSuggested": r["reviewSuggested"]})
     lr.save()
-    return {"ok": True, "book": book, "uptoUnit": unit, "markedKnown": known, "changed": changed,
-            "needLearn": [g.brief(n, lr) for n in need],
-            "reviewSuggested": [g.brief(n, lr) for n in review],
-            "failRate": round(len(failed) / max(1, asked), 2) if asked else None,
+    return diagnosis_result(lr, g, book, unit, r, known, len(failed), asked)
+
+
+def diagnosis_result(lr, g, book, unit, r, known, failed_count, asked):
+    """回给 AI 的摸底结果。"""
+    return {"ok": True, "book": book, "uptoUnit": unit, "markedKnown": known, "changed": r["changed"],
+            "needLearn": [g.brief(n, lr) for n in r["needLearn"]],
+            "reviewSuggested": [g.brief(n, lr) for n in r["reviewSuggested"]],
+            "failRate": round(failed_count / max(1, asked), 2) if asked else None,
             "next": X.frontier(g, lr, lr.current_book(g.subject) or book, 3),
             "maps": refresh_maps(lr, [g.subject])}
 

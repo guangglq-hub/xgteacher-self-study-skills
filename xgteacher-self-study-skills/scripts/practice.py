@@ -43,6 +43,41 @@ APPLY_TYPES = ("apply", "solve")
 TRIES = {"truefalse": 1}
 
 
+# 题目问的是哪个字母：「解出 x」「求 m 的值」「a 应等于多少」「x =（　）」
+VAR_ASK = re.compile(r"(?:求|求出|解出|解得|算出)\s*([a-z])(?![A-Za-z])"
+                     r"|(?<![A-Za-z])([a-z])\s*(?:的值|应该?等于|等于多少|是多少|为多少|[=＝]\s*[（(]\s*[）)])")
+OPS = r"=＝+\-−×÷*/<>≤≥"
+
+
+def answer_var(it):
+    """所求的未知数。孩子写 x=11、x＝11 和 11 一样算对（页面判分用 var），写 y=11 不算。
+    答案得是一个数（不含字母，可以带 x= 前缀），题目只问一个小写字母：「解出 x」「求 m 的值」「a 应等于多少」，
+    或者题干里只有一个字母并且在式子里（2x、x + 1、= x）。认不出返回 None，「长 5 m」这类单位不算。
+    题目 JSON 写了 var 就用它（"var": "" 表示不认）。"""
+    if it.get("type") not in ("fill", "solve"):
+        return None
+    if "var" in it:
+        return it["var"] or None
+    ans = it.get("answer")
+    answers = [str(a) for a in (ans if isinstance(ans, list) else [ans]) if a is not None and str(a).strip()]
+    lead = re.compile(r"^\s*([a-z])\s*[=＝]\s*(?=\S)")
+    if not answers or any(re.search(r"[A-Za-z]", lead.sub("", a)) for a in answers):
+        return None
+    named = {m.group(1) for a in answers for m in [lead.match(a)] if m}
+    if len(named) == 1:
+        return named.pop()
+    q = str(it.get("q") or "")
+    asked = {m.group(1) or m.group(2) for m in VAR_ASK.finditer(q)}
+    if len(asked) == 1:
+        return asked.pop()
+    letters = set(re.findall(r"(?<![A-Za-z])[a-z](?![A-Za-z])", q))
+    if len(letters) == 1:
+        x = letters.pop()
+        if re.search(rf"\d{x}(?![A-Za-z])|(?<![A-Za-z]){x}\s*[{OPS})）]|[{OPS}(（]\s*{x}(?![A-Za-z])", q):
+            return x
+    return None
+
+
 def tries_of(it):
     t = it.get("tries")
     base = TRIES.get(it.get("type"), 2)
@@ -103,6 +138,10 @@ def check_one(it, where, step, errs):
             errs.append(f"{where}：解答题要写 answer（最后的结果，页面自动判对错）；单元复习和一道难题里的证明题、说理题可以不写，由 AI 看过程批改")
     if it.get("tries") is not None and not (isinstance(it.get("tries"), int) and 1 <= it["tries"] <= 3):
         errs.append(f"{where}：tries（机会次数）只能是 1–3")
+    if it.get("var") is not None and not (isinstance(it["var"], str) and re.fullmatch(r"[a-z]?", it["var"])):
+        errs.append(f"{where}：var（所求的未知数）写一个小写字母，比如 \"x\"；写 \"\" 表示不认 x=… 的写法")
+    if it.get("case") is not None and not isinstance(it["case"], bool):
+        errs.append(f"{where}：case（是否分大小写）是 true / false")
 
 
 def expand(items):
@@ -348,6 +387,9 @@ def cmd_build(a, lr):
         it["svg"] = clean_svg(it.get("svg"))
         it.setdefault("level", lv)
         it["tries"] = tries_of(it)
+        x = answer_var(it)
+        if x:
+            it["var"] = x
         items.append(it)
     short = re.sub(r"^[a-z]+_", "", node)
     # 归属在出题时定：记下出题的学习档案身份（题目 JSON 里自己写的不算）。页面、作答记录都带着它，存档时先核对
@@ -1461,50 +1503,114 @@ def _scope_of(lr, spec, book):
     return 1, _learned_unit(lr, book)
 
 
-def _apply_from(lr, c, book, cur):
-    """按候选记录 c 把这一册的摸底结果合并进进度，同时记下这一册现在采用的就是它（diagnosisByBook，同一次写盘）。"""
-    import learner as L  # noqa: E402  learner 会 import 别的脚本，用到时再导入
+def _with_scope(lr, c, book):
+    """候选摸底在这一册的范围（第几到第几单元）、答错的知识点、问了几个知识点。"""
+    if "failed" in c:   # 凭据里记着、记录文件已经不在的那份
+        return c
     ev = evaluate(c["trace"], c["spec"])
-    failed = set(ev.get("failedNodes") or [])
-    ns = [n for n in list(ev.get("knownNodes") or []) + list(failed) if X.book_of(n) == book]
-    lo, unit = _scope_of(lr, c["spec"], book)
-    receipt = {"archiveId": cur, "session": c["session"], "startedAt": c["trace"].get("startedAt") or c["at"].isoformat(), "fingerprint": c["fp"]}
-    r = L.apply_diagnosis(lr, book, unit, [n for n in ns if n in failed], len(ns), receipt=receipt, from_unit=lo)
-    return {"book": book, "fromUnit": lo, "uptoUnit": unit, "changed": r["changed"], "markedKnown": r["markedKnown"], "failRate": r["failRate"],
-            "needLearn": [d["id"] for d in r["needLearn"]], "reviewSuggested": [d["id"] for d in r["reviewSuggested"]],
-            "next": r["next"]}
+    failed = sorted({n for n in ev.get("failedNodes") or [] if X.book_of(n) == book})
+    asked = {n for n in list(ev.get("knownNodes") or []) + failed if X.book_of(n) == book}
+    lo, hi = _scope_of(lr, c["spec"], book)
+    return dict(c, failed=failed, asked=len(asked), lo=lo, hi=hi)
 
 
-def _repair_subject(lr, book):
+def _stored_parts(now, book):
+    """progress.json 里这一册记着的几份摸底（diagnosisByBook[book].parts）。1.7.1 测试版只记一份（没有 parts），按它的范围补成一份。"""
+    if isinstance(now.get("parts"), list):
+        return now["parts"]
+    if not now.get("session"):
+        return []
+    sc, res = now.get("scope") or {}, now.get("result") or {}
+    return [{"session": now["session"], "startedAt": now.get("startedAt"), "fingerprint": now.get("fingerprint"),
+             "fromUnit": int(sc.get("fromUnit") or 1), "uptoUnit": int(sc.get("uptoUnit") or 0), "units": None,
+             "failed": list(res.get("needLearn") or []) + list(res.get("reviewSuggested") or []), "result": res}]
+
+
+def _book_plan(g, book, cs):
+    """每个单元归测过它的、开始作答最晚的那份摸底；返回 [(摸底, 它管的单元)]，按作答先后排。
+    没有单元可管、但在谁都没测过的单元里答错了的那份也留着（那几个答错的记「没学」）。只看作答时间，先后交哪份结果都一样。"""
+    import learner as L  # noqa: E402
+    m = g.book_map(book)
+    units_of = L.book_units(m, book)
+    order = sorted(cs, key=lambda c: (c["at"], c["session"]))
+    winner = {}
+    for u in sorted({ch["order"] for ch in m["chapters"]}):
+        for c in order:
+            if c["lo"] <= u <= c["hi"]:
+                winner[u] = c
+    plan = []
+    for c in order:
+        units = sorted(u for u, w in winner.items() if w is c)
+        if units or any(not units_of.get(n, set()) & set(winner) for n in c["failed"]):
+            plan.append((c, units))
+    return plan
+
+
+def _sig(parts):
+    return [(p[0], p[1], list(p[2]) if p[2] is not None else None) for p in parts]
+
+
+def _apply_plan(lr, g, book, plan, cur):
+    """按计划把这一册的几份摸底合并进进度，同时记下这一册现在采用的是哪几份、各管哪几个单元（diagnosisByBook，同一次写盘）。"""
+    import learner as L  # noqa: E402  learner 会 import 别的脚本，用到时再导入
+    r = L.apply_parts(lr, g, book, [{"units": units, "failed": c["failed"], "note": L.diagnosis_note(g, book, c["lo"], c["hi"])}
+                                    for c, units in plan])
+    covered = sorted({u for _, units in plan for u in units})
+    L.mark_subject_diagnosed(lr, g, book, covered)
+    known = L.known_in_book(lr, book)
+    parts = [{"session": c["session"], "startedAt": c.get("startedAt") or (c.get("trace") or {}).get("startedAt") or c["at"].isoformat(),
+              "fingerprint": c["fp"],
+              "archiveId": cur, "fromUnit": c["lo"], "uptoUnit": c["hi"], "units": units, "failed": c["failed"],
+              "result": {"needLearn": x["needLearn"], "reviewSuggested": x["reviewSuggested"]}}
+             for (c, units), x in zip(plan, r["parts"])]
+    last = parts[-1] if parts else {}
+    lr.progress.setdefault("diagnosisByBook", {})[book] = {
+        "archiveId": cur, "session": last.get("session"), "startedAt": last.get("startedAt"), "fingerprint": last.get("fingerprint"),
+        "scope": {"kind": "units", "fromUnit": last.get("fromUnit"), "uptoUnit": last.get("uptoUnit")},
+        "algorithmVersion": L.DIAG_ALGO, "covered": covered, "parts": parts,
+        "result": {"markedKnown": known, "needLearn": r["needLearn"], "reviewSuggested": r["reviewSuggested"]}}
+    lr.save()
+    L.refresh_maps(lr, [g.subject])
+    return r, parts, known
+
+
+def _row(lr, g, book, c, part, known, changed=None, unchanged=False):
+    """这一份摸底在这一册的结果。part：凭据里它那一份（管的单元、需要学、建议复习）。"""
+    units = part.get("units") if part else []
+    tested = sorted(ch["order"] for ch in g.book_map(book)["chapters"] if c["lo"] <= ch["order"] <= c["hi"])
+    res = (part or {}).get("result") or {}
+    row = {"book": book, "fromUnit": c["lo"], "uptoUnit": c["hi"], "units": units, "markedKnown": known,
+           "needLearn": res.get("needLearn") or [], "reviewSuggested": res.get("reviewSuggested") or []}
+    if changed is not None:
+        row.update(changed=changed, failRate=round(len(c["failed"]) / max(1, c["asked"]), 2) if c.get("asked") else None,
+                   next=X.frontier(g, lr, lr.current_book(g.subject) or book, 3))
+    if unchanged:
+        row["unchanged"] = "这一册现在采用的就是这份摸底，进度没有变"
+    later = [u for u in tested if units is not None and u not in units]
+    if later:
+        row["supersededUnits"] = later
+        row["note"] = "第 " + "、".join(map(str, later)) + " 单元有更晚做的摸底，按那次算；别的单元按这一份"
+    return row
+
+
+def _repair_subject(lr, g, book, covered):
     """这一册现在采用的摸底已经写进进度（凭据对得上），但上次写到一半断了、这一科「已摸底」的标记没写上：按凭据补上，刷新地图。
     不重写知识点、不加历史。补了返回 True。"""
     import learner as L  # noqa: E402
-    g = X.Graph(X.subject_of(book))
-    if not L.mark_subject_diagnosed(lr, g, book):
+    if not L.mark_subject_diagnosed(lr, g, book, covered):
         return False
     lr.save()
     L.refresh_maps(lr, [g.subject])
     return True
 
 
-def _receipt_row(now, book, repaired):
-    """同一份摸底再交：按已存的凭据回结果（第一次算出来的需要学、建议复习、算会的数），不重算、不改进度。"""
-    res, scope = now.get("result") or {}, now.get("scope") or {}
-    row = {"book": book, "fromUnit": scope.get("fromUnit"), "uptoUnit": scope.get("uptoUnit"),
-           "markedKnown": res.get("markedKnown"), "needLearn": res.get("needLearn") or [],
-           "reviewSuggested": res.get("reviewSuggested") or [],
-           "unchanged": "这一册现在采用的就是这份摸底，进度没有变"}
-    if book in repaired:
-        row["repaired"] = "上次存到一半断了：这一科「已摸底」的标记按这份摸底补上了，地图也刷新了"
-    return row
-
-
 def reconcile_diagnosis_locked(lr, incoming=None):
-    """每一册只采用作答时间最晚的那份有效摸底（不按到达顺序）。常规存摸底和升级校正共用这一个入口，在档案锁里调用。
-    1. 找出这个档案里每册最晚的有效摸底（_diag_candidates）；
-    2. 和这一册现在采用的那份比（progress.json 的 diagnosisByBook：编号 + 内容指纹）；
+    """按单元合并这一册的几份有效摸底：每个单元取测过它的、开始作答最晚的那份（不按到达顺序）；
+    互不重叠的专项摸底（只测第 1 单元、只测第 8 单元）都算数，重叠的单元才比作答时间。常规存摸底和升级校正共用这一个入口，在档案锁里调用。
+    1. 找出这个档案里的有效摸底（_diag_candidates），加上凭据里记着、记录文件已经不在的；
+    2. 排出每个单元归哪一份（_book_plan），和 progress.json 的 diagnosisByBook 里记着的比（编号 + 内容指纹 + 管的单元）；
     3. 不一样才合并：只改建档预估和以前摸底推断的知识点（learner.merge_node），真学过的、人工设的不动；
-    4. 知识点进度和「这一册现在采用哪一份」一起写进 progress.json，一次写盘。中途断了，再来时按凭据判断，不会重复改。
+    4. 知识点进度和「这一册现在采用哪几份、各管哪几个单元」一起写进 progress.json，一次写盘。中途断了，再来时按凭据判断，不会重复改。
     还没校正过的旧档（diagnosisMigrationVersion 不对）一次把所有册都对一遍，之后只对正在存的这一份涉及的册。
     返回 (这一份每册的结果, 顺带校正了的别的册)。"""
     import learner as L  # noqa: E402
@@ -1517,30 +1623,57 @@ def reconcile_diagnosis_locked(lr, incoming=None):
     mine = next((c for c in cands if incoming is not None and c["session"] == str(incoming.get("session"))), None)
     books = sorted({b for c in cands for b in c["books"]}) if migrate else (mine["books"] if mine else [])
     live = lr.progress.get("diagnosisByBook") or {}
-    rows, others, repaired = [], [], set()
+    rows, others = [], []
     for book in books:
-        cs = [c for c in cands if book in c["books"]]
+        g = X.Graph(X.subject_of(book))
+        cs = [_with_scope(lr, c, book) for c in cands if book in c["books"]]
         if not cs:
             continue
-        newest = max(cs, key=lambda c: (c["at"], c["session"]))
         now = live.get(book) or {}
-        in_use = now.get("session") == newest["session"] and now.get("fingerprint") == newest["fp"]
-        if not in_use and now.get("startedAt") and _utc(now["startedAt"]) and _utc(now["startedAt"]) > newest["at"]:
-            in_use, newest = True, next((c for c in cs if c["session"] == now.get("session")), newest)   # 现在采用的更晚（记录文件不在了）：不动
-        row = None if in_use else _apply_from(lr, newest, book, cur)
-        if in_use and _repair_subject(lr, book):
-            repaired.add(book)
-        if mine is None or book not in mine["books"]:
-            if row:
-                others.append(row)
+        stored = _stored_parts(now, book)
+        known_ids = {c["session"] for c in cs} | set(doubtful)
+        for p in stored:   # 凭据里记着、记录文件已经不在的那份照样算数
+            at = _utc(p.get("startedAt"))
+            if p.get("session") and p["session"] not in known_ids and at:
+                cs.append({"session": p["session"], "fp": p.get("fingerprint"), "at": at, "startedAt": p.get("startedAt"),
+                           "failed": list(p.get("failed") or []), "lo": int(p.get("fromUnit") or 1),
+                           "hi": int(p.get("uptoUnit") or 0), "books": [book]})
+        plan = _book_plan(g, book, cs)
+        orders = sorted(ch["order"] for ch in g.book_map(book)["chapters"])
+        stored_sig = _sig([(p.get("session"), p.get("fingerprint"), p["units"] if p.get("units") is not None else
+                            [u for u in orders if int(p.get("fromUnit") or 1) <= u <= int(p.get("uptoUnit") or 0)])
+                           for p in stored])
+        in_use = bool(stored) and stored_sig == _sig([(c["session"], c["fp"], units) for c, units in plan])
+        me = next((c for c in cs if mine is not None and c["session"] == mine["session"]), None)
+        newest = max(cs, key=lambda c: (c["at"], c["session"]))
+        mine_part = next((i for i, (c, _) in enumerate(plan) if c is me), None)
+        counts = me is not None and (mine_part is not None or (not plan and me is newest))
+        if in_use:
+            covered = sorted({u for _, units in plan for u in units})
+            repaired = _repair_subject(lr, g, book, covered)
+            if me is None:
+                continue
+            if counts:
+                part = stored[mine_part] if mine_part is not None else None
+                row = _row(lr, g, book, me, dict(part or {}, units=plan[mine_part][1] if mine_part is not None else []),
+                           (now.get("result") or {}).get("markedKnown"), unchanged=True)
+                if repaired:
+                    row["repaired"] = "上次存到一半断了：这一科「已摸底」的标记按这份摸底补上了，地图也刷新了"
+                rows.append(row)
+            else:
+                rows.append({"book": book, "skipped": "这一次摸底测的单元都有更晚做的摸底（练习编号 " + plan[-1][0]["session"]
+                             + " 等），是晚到的旧记录：只留作历史，没有改进度" if plan else "这一次摸底没有可用的结果：只留作历史"})
             continue
-        if newest is mine:
-            rows.append(row or _receipt_row(now, book, repaired))
-        elif row and row.get("changed"):
-            rows.append(dict(row, appliedFrom=newest["session"],
-                             note=f"这一次摸底比练习编号 {newest['session']} 那次做得早，只留作历史；那次之前没算进进度，现在按它补上了"))
+        r, parts, known = _apply_plan(lr, g, book, plan, cur)
+        if me is None:
+            others.append({"book": book, "changed": r["changed"], "markedKnown": known, "parts": [p["session"] for p in parts]})
+        elif counts:
+            rows.append(_row(lr, g, book, me, parts[mine_part] if mine_part is not None else None, known, changed=r["changed"]))
+        elif r["changed"]:
+            rows.append({"book": book, "appliedFrom": plan[-1][0]["session"], "changed": r["changed"], "markedKnown": known,
+                         "note": f"这一次摸底测的单元都有更晚做的摸底，只留作历史；练习编号 {plan[-1][0]['session']} 那次之前没算进进度，现在按它补上了"})
         else:
-            rows.append({"book": book, "skipped": f"这一次摸底比现在采用的那次（练习编号 {newest['session']}）做得早，"
+            rows.append({"book": book, "skipped": f"这一次摸底测的单元都有更晚做的摸底（练习编号 {plan[-1][0]['session'] if plan else newest['session']}），"
                                                   "是晚到的旧记录：只留作历史，没有改进度"})
     if mine is None and incoming is not None:
         rows.append({"skipped": "这份摸底对不上原题或者说不清是不是这个档案的：只存了记录，没有改进度"})

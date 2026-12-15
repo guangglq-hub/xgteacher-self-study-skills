@@ -418,8 +418,9 @@ class Learner:
 
     def __init__(self, home=None):
         base = home or os.environ.get("XG_HOME") or os.getcwd()
-        self.dir = base if os.path.basename(os.path.normpath(base)) == "学习档案" else os.path.join(base, "学习档案")
-        _finish_switch(os.path.dirname(os.path.abspath(self.dir)))
+        # 一律用绝对路径：--home . 时交给右侧面板的工作区、网页路径也是完整的
+        self.dir = os.path.abspath(base if os.path.basename(os.path.normpath(base)) == "学习档案" else os.path.join(base, "学习档案"))
+        _finish_switch(os.path.dirname(self.dir))
         self.profile_path = os.path.join(self.dir, "profile.json")
         self.progress_path = os.path.join(self.dir, "progress.json")
         self.records_dir = os.path.join(self.dir, "records")

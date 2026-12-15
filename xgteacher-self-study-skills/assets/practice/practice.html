@@ -559,7 +559,7 @@ function XGPractice(D, PANEL) {
     senior: ["+", "-", "×", "/", "(", ")", "x", "y", "²", "³", "^", "√", "π"]
   };
   function fillPad(it, answers) {
-    var all = answers.join(""), stage = it.stage || D.stage;
+    var all = answers.join(""), stage = it.stage || D.stage, cs = caseOn(it);
     var numeric = /^[\d\s.\/:+\-−×÷=]*$/.test(all), exprOk = /^[\d\sa-zA-Z.\/+\-−×÷=()²³√π^*:]*$/.test(all);
     if (it.pad === false || !(numeric || exprOk)) return { numeric: false, expr: false, keys: null };
     var expr = !numeric;
@@ -570,7 +570,9 @@ function XGPractice(D, PANEL) {
     all.replace(/\s/g, "").replace(/−/g, "-").replace(/\*\*/g, "^").split("").forEach(function (c) {
       if (/\d/.test(c) || c === "*") return;
       if (c === "=" && numeric) return;
-      if (base.indexOf(c) < 0 && need.indexOf(c) < 0) need.push(/[A-Z]/.test(c) ? c.toLowerCase() : c);
+      // 分大小写的题（元素符号、化学式）大小写两个键都给，先大写后小写，不从键的顺序看出答案
+      var ks = cs && /[a-zA-Z]/.test(c) ? [c.toUpperCase(), c.toLowerCase()] : [cs ? c : c.toLowerCase()];
+      ks.forEach(function (k) { if (base.indexOf(k) < 0 && need.indexOf(k) < 0) need.push(k); });
     });
     var syms = base.concat(need.filter(function (c) { return base.indexOf(c) < 0; }));
     // 键盘只负责输入。0 占两格，提交一律用操作栏里的「确定」。
@@ -589,19 +591,30 @@ function XGPractice(D, PANEL) {
   }
 
   // ---------- 判分
-  function normAns(s) {
-    // 代数式：x^2、x**2 都当 x²；8*x、8×x 都当 8x；减号各种写法统一
-    return String(s).trim().toLowerCase().replace(/[！-～]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xfee0); })
-      .replace(/\s+/g, "").replace(/[。．]$/, "").replace(/[−–—]/g, "-").replace(/×/g, "*").replace(/÷/g, "/")
-      .replace(/(\^|\*\*)2/g, "²").replace(/(\^|\*\*)3/g, "³").replace(/(\d|[²³)])\*(?=[a-z(√π])/g, "$1");
+  // 大小写：答案里有大写字母（元素符号 Co、化学式 CO、单位 N、点 A）就分大小写，CO 不能当 Co；
+  // 答案全是小写的不分（孩子打成 X 也认）。题目写 "case": true / false 可以强制
+  function caseOn(item) {
+    if (typeof item["case"] === "boolean") return item["case"];
+    return [].concat(item.answer).some(function (a) { return /[A-Z]/.test(String(a)); });
+  }
+  function normAns(s, keepCase) {
+    // 全角转半角（x＝11 → x=11），化学下标转普通数字（H₂O → H2O）；代数式：x^2、x**2 都当 x²；8*x、8×x 都当 8x；减号各种写法统一
+    var t = String(s).trim().replace(/[！-～]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xfee0); })
+      .replace(/[₀-₉]/g, function (c) { return String(c.charCodeAt(0) - 0x2080); });
+    if (!keepCase) t = t.toLowerCase();
+    return t.replace(/\s+/g, "").replace(/[。．]$/, "").replace(/[−–—]/g, "-").replace(/×/g, "*").replace(/÷/g, "/")
+      .replace(/(\^|\*\*)2/g, "²").replace(/(\^|\*\*)3/g, "³").replace(/(\d|[²³)])\*(?=[a-zA-Z(√π])/g, "$1");
   }
   function toNum(s) {
     var m = /^(-?\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/.exec(s); if (m) return parseFloat(m[1]) / parseFloat(m[2]);
     return /^-?\d+(?:\.\d+)?$/.test(s) ? parseFloat(s) : null;
   }
   function fillCorrect(item, val) {
-    var v = normAns(val); if (item.unit) v = v.replace(new RegExp(normAns(item.unit).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "");
-    var answers = [].concat(item.answer).map(normAns);
+    var cs = caseOn(item), x = item["var"] ? normAns(item["var"], cs) : "";
+    // 所求的未知数（var，出题时 build 认出来的）：x=11、x＝11 和 11 一样算对；写成 y=11 不算
+    function bare(s) { return x && s.indexOf(x + "=") === 0 && s.length > x.length + 1 ? s.slice(x.length + 1) : s; }
+    var v = bare(normAns(val, cs)); if (item.unit) v = v.replace(new RegExp(normAns(item.unit, cs).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "");
+    var answers = [].concat(item.answer).map(function (a) { return bare(normAns(a, cs)); });
     if (answers.indexOf(v) >= 0) return true;
     var nv = toNum(v); if (nv === null) return false;
     return answers.some(function (a) { var na = toNum(a); return na !== null && Math.abs(na - nv) < 1e-9; });
@@ -963,7 +976,7 @@ function XGPractice(D, PANEL) {
       ok.style.display = "none";
     } else if (it.type === "fill") {
       var answers = [].concat(it.answer).map(String), pad = fillPad(it, answers), numeric = pad.numeric, expr = pad.expr, keys = pad.keys;
-      a.innerHTML = '<div class="fill"><div class="fill-box"><input id="fillIn" autocomplete="off" inputmode="' + (numeric ? "decimal" : "text") + '" placeholder="' +
+      a.innerHTML = '<div class="fill"><div class="fill-box"><input id="fillIn" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="' + (numeric ? "decimal" : "text") + '" placeholder="' +
         esc(it.placeholder || (expr ? "用下面的键盘写算式" : "写答案")) + '">' + (it.unit ? '<span class="unit">' + esc(it.unit) + "</span>" : "") + "</div>" +
         (keys ? padHtml(pad) : "") + "</div>";
       setTimeout(function () { var f = el("fillIn"); if (f) f.focus({ preventScroll: true }); }, 60);
@@ -973,7 +986,7 @@ function XGPractice(D, PANEL) {
         '<textarea id="workIn" rows="4" placeholder="一行写一步，写出你是怎么想的"></textarea>' +
         '<div class="symbar">' + keysS.map(function (k) { return '<button type="button" data-sym="' + esc(k) + '">' + esc(k) + "</button>"; }).join("") + "</div>" +
         '<div class="work-view" id="workView"></div>' +
-        (hasAns ? '<div class="solve-final"><b>最后结果</b><div class="fill-box"><input id="fillIn" autocomplete="off" placeholder="写最后的答案">' +
+        (hasAns ? '<div class="solve-final"><b>最后结果</b><div class="fill-box"><input id="fillIn" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="写最后的答案">' +
           (it.unit ? '<span class="unit">' + esc(it.unit) + "</span>" : "") + "</div></div>" : '<div class="solve-final note">写好后点「记下过程」。做完全部题目，一起发给小高老师批改。</div>') + "</div>";
       ok.style.display = ""; ok.textContent = hasAns ? "确定" : "记下过程";
       renderWork(); lastField = "workIn";

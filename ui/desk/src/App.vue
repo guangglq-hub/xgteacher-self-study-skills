@@ -138,14 +138,19 @@ watch(() => props.boot.desk && props.boot.desk.state.focus, async (f) => {
 const STAR_TEXT = ["讲过了 · 第 1 颗星", "练习通过 · 第 2 颗星", "举一反三通过 · 点亮这一关！"];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const calm = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-let playing = false, queued = null;
-watch(() => props.boot.xg, (next) => {
+// epoch：换科、换档案时加一。正在放的得星动效发现它变了就停下，不再把上一科的地图写回来，排着的更新也作废
+let playing = false, queued = null, epoch = 0;
+function take(next) {
   if (!next) return;
-  if (!shown.value || next.subject !== shown.value.subject || next.archive !== shown.value.archive) { shown.value = next; return; }   // 换科、换档案：直接换，不比星星
+  if (!shown.value || next.subject !== shown.value.subject || next.archive !== shown.value.archive) {   // 换科、换档案：直接换，不比星星
+    epoch++; queued = null; shown.value = next; return;
+  }
   if (playing) { queued = next; return; }
   celebrate(next);
-});
+}
+watch(() => props.boot.xg, take);
 async function celebrate(next) {
+  const mine = epoch, gone = () => epoch !== mine;
   const old = core.value, nc = makeCore(next, props.boot.inPanel), gains = [];
   for (const id of Object.keys(nc.P.items || {})) {
     const a = starCount(old.state(id)), b = starCount(nc.state(id));
@@ -160,20 +165,28 @@ async function celebrate(next) {
   playing = true;
   try {
     for (const g of gains.slice(0, 3)) {
+      if (gone()) break;
       const hit = old.findStage(g.id), bookId = bookOf(hit.ch.id);
       if (view.book !== bookId || view.chapter !== hit.ch.id) {   // 先切到那一关所在的单元
         view.book = bookId; view.chapter = hit.ch.id; view.sel = null;
         await nextTick(); await sleep(380);
+        if (gone()) break;
       }
       await board.value.reveal(g.id);                               // 把那一关滑到中间
       if (g.id === waitingId.value) { stopWaiting(); await nextTick(); }   // 批改完了：停掉转圈，星星落下来
-      for (let k = g.from; k < g.to; k++) {
+      for (let k = g.from; k < g.to && !gone(); k++) {
         await fly.value.play({ target: () => board.value && board.value.starRect(g.id, k), text: STAR_TEXT[k], first: k === g.from });
+        if (gone()) break;
         board.value.lightStar(g.id, k);
         await sleep(160);
       }
     }
   } catch (e) { /* 动效出错也不能卡住：直接换上新进度 */ }
+  if (gone()) {   // 放的时候孩子换了科目（或换了档案）：地图已经是新的那一科，这一科的进度下次打开时直接显示
+    playing = false;
+    if (queued) { const q = queued; queued = null; take(q); }
+    return;
+  }
   // 星星都落下了：这次刚点亮（变成「完成」）的关卡，路上的黄色从路口慢慢铺过去
   const lit = Object.keys(nc.P.items || {}).filter((id) => !isDone(old.state(id)) && isDone(nc.state(id)) && nc.state(id) !== "default");
   if (lit.length) { grow.value = new Set(lit); setTimeout(() => { grow.value = null; }, 2600); }
@@ -184,7 +197,7 @@ async function celebrate(next) {
     if (el) { el.classList.add("earned"); setTimeout(() => el.classList.remove("earned"), 1600); }
   });
   playing = false;
-  if (queued) { const q = queued; queued = null; celebrate(q); }
+  if (queued) { const q = queued; queued = null; take(q); }
 }
 
 // ---------- 科目 tab（顶栏里） ----------

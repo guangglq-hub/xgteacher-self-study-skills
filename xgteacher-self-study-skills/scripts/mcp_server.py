@@ -36,6 +36,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 import traceback
 from datetime import datetime
@@ -485,9 +486,15 @@ def call_tool(name, args):
     try:
         with X.workspace_guard(os.path.realpath(ws), wait=8):
             changed = archive_mismatch(name, args)
-            return changed if changed is not None else _call_tool(name, args)
+            if changed is not None or name not in WAIT_OUTSIDE:
+                return changed if changed is not None else _call_tool(name, args)
     except X.LockBusy as e:
         raise ToolError(str(e)) from None
+    # 读画板只读文件，还可能等学习台下一次轮询带来新样子：在锁外面等，轮询才能进来写
+    return _call_tool(name, args)
+
+
+WAIT_OUTSIDE = {"xg_demo_state"}   # 只读、会等一会儿的工具：不占工作区锁；同一个服务里另开线程，等的时候照样处理轮询
 
 
 def current_archive(lr):
@@ -836,6 +843,13 @@ def serve():
     log(f"服务启动：版本 {server_info()['version']}，Python {sys.version.split()[0]}，pid {os.getpid()}")
     wire = sys.stdout.buffer
     sys.stdout = sys.stderr   # 任何零散 print 都去标准错误，通信线路只走 JSON-RPC
+    lock, waiting = threading.Lock(), []
+
+    def send(out):
+        with lock:
+            wire.write(json.dumps(out, ensure_ascii=False).encode("utf-8") + b"\n")
+            wire.flush()
+
     for raw in sys.stdin.buffer:
         line = raw.strip()
         if not line:
@@ -843,36 +857,50 @@ def serve():
         try:
             msg = json.loads(line.decode("utf-8"))
         except ValueError:
-            out = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "不是 JSON"}}
-        else:
-            if not isinstance(msg, dict) or "method" not in msg:
-                continue   # 回复或者乱码：服务端不发请求，忽略
-            if "id" not in msg:
-                log(f"通知 {msg.get('method')}")
-                continue   # 通知（notifications/initialized、cancelled…）不用回
-            method, params, t0 = msg.get("method"), msg.get("params") or {}, time.time()
-            what = method + (f" {params.get('name')} {brief(params.get('arguments'))}" if method == "tools/call" else
-                             f" {params.get('uri')}" if method == "resources/read" else "")
-            quiet = method == "tools/call" and params.get("name") in ("xg_log", "xg_desk_poll")   # 轮询、日志本身不记，免得刷屏
-            if not quiet:
-                log(f"→ {what}" + (f"（客户端 {json.dumps(params.get('clientInfo'), ensure_ascii=False)[:120]}，"
-                                    f"能力 {','.join((params.get('capabilities') or {}).keys())}）" if method == "initialize" else ""))
-            try:
-                out = {"jsonrpc": "2.0", "id": msg["id"], "result": handle(msg)}
-                res = out["result"]
-                if method == "tools/call" and res.get("isError"):
-                    log(f"✗ {params.get('name')} 工具报错：{res['content'][0]['text'][:200]}")
-                elif not quiet:
-                    log(f"✓ {method} {int((time.time() - t0) * 1000)}ms")
-            except RpcError as e:
-                log(f"✗ {what}：{e}")
-                out = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": e.code, "message": str(e)}}
-            except Exception as e:  # noqa: BLE001
-                traceback.print_exc(file=sys.stderr)
-                log(f"✗ {what} 内部错误：{e!r}")
-                out = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": f"内部错误：{e}"}}
-        wire.write(json.dumps(out, ensure_ascii=False).encode("utf-8") + b"\n")
-        wire.flush()
+            send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "不是 JSON"}})
+            continue
+        if not isinstance(msg, dict) or "method" not in msg:
+            continue   # 回复或者乱码：服务端不发请求，忽略
+        if "id" not in msg:
+            log(f"通知 {msg.get('method')}")
+            continue   # 通知（notifications/initialized、cancelled…）不用回
+        params = msg.get("params") or {}
+        if msg.get("method") == "tools/call" and params.get("name") in WAIT_OUTSIDE:
+            # 读画板最多等几秒：另开线程回，这几秒里学习台的轮询（带着新画板状态）照样处理，不排在它后面
+            t = threading.Thread(target=lambda m=msg: send(respond(m)), daemon=True)
+            t.start()
+            waiting.append(t)
+            waiting[:] = [x for x in waiting if x.is_alive()]
+            continue
+        send(respond(msg))
+    for t in waiting:
+        t.join(timeout=DEMO_STATE_WAIT + 5)
+
+
+def respond(msg):
+    """一条请求的 JSON-RPC 回复（带 id）。"""
+    method, params, t0 = msg.get("method"), msg.get("params") or {}, time.time()
+    what = method + (f" {params.get('name')} {brief(params.get('arguments'))}" if method == "tools/call" else
+                     f" {params.get('uri')}" if method == "resources/read" else "")
+    quiet = method == "tools/call" and params.get("name") in ("xg_log", "xg_desk_poll")   # 轮询、日志本身不记，免得刷屏
+    if not quiet:
+        log(f"→ {what}" + (f"（客户端 {json.dumps(params.get('clientInfo'), ensure_ascii=False)[:120]}，"
+                            f"能力 {','.join((params.get('capabilities') or {}).keys())}）" if method == "initialize" else ""))
+    try:
+        out = {"jsonrpc": "2.0", "id": msg["id"], "result": handle(msg)}
+        res = out["result"]
+        if method == "tools/call" and res.get("isError"):
+            log(f"✗ {params.get('name')} 工具报错：{res['content'][0]['text'][:200]}")
+        elif not quiet:
+            log(f"✓ {method} {int((time.time() - t0) * 1000)}ms")
+    except RpcError as e:
+        log(f"✗ {what}：{e}")
+        out = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": e.code, "message": str(e)}}
+    except Exception as e:  # noqa: BLE001
+        traceback.print_exc(file=sys.stderr)
+        log(f"✗ {what} 内部错误：{e!r}")
+        out = {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": f"内部错误：{e}"}}
+    return out
 
 
 def selftest():
