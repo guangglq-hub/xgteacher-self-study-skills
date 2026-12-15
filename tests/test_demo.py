@@ -760,14 +760,15 @@ class BoardMath(unittest.TestCase):
         self.assertEqual(ks, [0, 0, 0, 0, 0, 1, 2, 3, 3, 3, 4, 4])
         self.assertIn("x = 4", r[-1]["value"])
 
-    def _clicks(self, spec, *steps):
+    def _clicks(self, spec, *steps, size=None):
         spec = dict(dict(title="试一试"), **spec)
         demo.validate(spec)
+        env = dict(os.environ, DEMO_BOARD=",".join(map(str, size))) if size else None
         with tempfile.TemporaryDirectory() as d:
             page = Path(d) / "board.html"
             page.write_text(demo.render(spec))
             r = subprocess.run(["node", str(Path(__file__).with_name("demo_dom.js")), str(page)],
-                               input=json.dumps(list(steps)), text=True, capture_output=True)
+                               input=json.dumps(list(steps)), text=True, capture_output=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr[-800:])
         return json.loads(r.stdout)
 
@@ -848,6 +849,31 @@ class BoardMath(unittest.TestCase):
             shafts = [l for l in sol["lines"] if l[4] == "#a53b32" and abs(l[2] - l[0]) < 10 and abs(l[3] - l[1]) > 10]
             self.assertTrue(shafts)
             self.assertTrue(all((l[3] > l[1]) == down for l in shafts), shafts)
+
+    def test_solenoid_inside_points_from_s_to_n(self):
+        """螺线管内部磁感线从 S 极指向 N 极（和外部相反）；把小磁针拖到线圈正中间看读数。"""
+        sol = dict(type="magnet", mode="solenoid", node="physics_9_rjb_cpt133")
+        r = self._clicks(sol, {"drag": {"knob": "px", "to": [310, 342]}}, {"set": {"dir": 1}})
+        self.assertEqual(r[1]["value"].split("：")[1], "向右")   # 右端是 N
+        self.assertEqual(r[2]["value"].split("：")[1], "向左")   # 调换电流，左端是 N
+
+    def test_tiny_unit_conversions_are_not_zero(self):
+        r = self._clicks(dict(type="measure", mode="convert", family="area", node="math_5a_rjb_cpt1"), {"set": {"u": 4, "v": 3}})
+        texts = [t for _, _, t in r[1]["texts"]]
+        self.assertIn("0.00000003", texts)       # 公顷
+        self.assertIn("0.0000000003", texts)     # 平方千米
+        self.assertNotIn("0", texts)
+
+    def test_column_answer_fits_short_boards(self):
+        """矮窗口（画板只有 160 多像素高）里竖式算完，最后一行答案也在画板里。"""
+        for spec, size in [(dict(op="sub", a=8.5, b=2.76), (279, 161)), (dict(op="mul", a=23, b=15), (600, 183)),
+                           (dict(op="mul", a=1234, b=56), (279, 182)), (dict(op="add", a=47, b=38), (829, 156))]:
+            spec = dict(type="column", node="math_5a_rjb_cpt1", **spec)
+            r = self._clicks(spec, {"set": {"step": 9}}, size=size)[-1]
+            ys = [y for _, y, t in r["texts"] if t.strip() and t != "."]
+            self.assertLessEqual(max(ys), size[1] - 2, (spec, size))
+            self.assertGreaterEqual(min(ys), 10, (spec, size))
+            self.assertNotIn("？", r["value"], spec)
 
     def test_counting_board_for_first_grade(self):
         r = self._clicks(dict(type="counters", mode="count", count=5, n=0, node="math_1a_rjb_cpt7"),

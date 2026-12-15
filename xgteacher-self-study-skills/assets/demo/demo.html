@@ -1704,6 +1704,8 @@
     const B=(x,y)=>{
       // 屏幕坐标 y 向下：电流垂直纸面向外时，右手定则给出逆时针的磁感线，导线正右边的磁场向上（y 变小）
       if (mode==="wire") { const dx=x-cx, dy=y-cy, r2=dx*dx+dy*dy+400, s=flip?-1:1; return [dy*s/r2*900,-dx*s/r2*900]; }
+      // 螺线管内部：磁感线从 S 极指向 N 极，近似匀强（不能照搬磁荷模型，那样内部会反过来）
+      if (mode==="solenoid" && Math.abs(x-cx)<half && Math.abs(y-cy)<thick) return [(flip?-1:1)*16000/(half*half),0];
       let bx=0, by=0;
       for (const [px,py,q] of poles) { const dx=x-px, dy=y-py, r=Math.hypot(dx,dy)+8; bx+=q*dx/r**3*8000; by+=q*dy/r**3*8000; }
       return [bx,by];
@@ -1715,6 +1717,7 @@
         const [nx,ny]=poles.find(p=>p[2]>0);
         for (let i=0;i<14;i++) {
           const a=i/14*2*Math.PI+.11; let x=nx+10*Math.cos(a), y=ny+10*Math.sin(a); const pts=[[x,y]];
+          if (mode==="solenoid" && Math.abs(x-cx)<half && Math.abs(y-cy)<thick) continue;   // 内部的磁感线另外画
           for (let s=0;s<600;s++) { const [bx,by]=B(x,y), m=Math.hypot(bx,by)||1; x+=bx/m*4; y+=by/m*4; pts.push([x,y]);
             if (x<-40||x>w+40||y<-40||y>h+40) break; if (poles.some(([px,py,q])=>q<0&&Math.hypot(x-px,y-py)<10)) break; }
           svg("polyline",{points:pts.map(p=>p.join(",")).join(" "),fill:"none",stroke:"#9db7c9","stroke-width":1.4});
@@ -1735,6 +1738,8 @@
       label(cx-half/2,cy+6,l,18,"middle","#fff"); label(cx+half/2,cy+6,r,18,"middle","#fff");
     } else if (mode==="solenoid") {
       svg("rect",{x:cx-half,y:cy-thick,width:2*half,height:2*thick,fill:"#f3ead8",stroke:"#b59b6a","stroke-width":1.5,rx:6});
+      // 内部磁感线：从 S 端指向 N 端，和外部的磁感线接成闭合曲线
+      if (state.lines===1) for (const f of [-.55,0,.55]) { const y=cy+f*thick, a=cx-half+8, b=cx+half-8; flip ? arrow(b,y,a,y,"#7f9fb5",1.4) : arrow(a,y,b,y,"#7f9fb5",1.4); }
       const turns=8;
       for (let i=0;i<turns;i++) { const x=cx-half+(i+.5)*2*half/turns; line(x-6,cy+thick,x+6,cy-thick,"#c47a2c",3); }
       // 电流方向：线圈正面导线上的小箭头
@@ -1762,7 +1767,7 @@
     const [bx,by]=B(px,py), deg=Math.round((Math.atan2(-by,bx)*180/Math.PI+360)%360);
     const dirText=["向右","右上","向上","左上","向左","左下","向下","右下"][Math.round(deg/45)%8];
     const note={bar:"磁体外部，磁感线从 N 极出来回到 S 极；小磁针静止时 N 极所指的方向就是该点的磁场方向",
-      solenoid:"安培定则：右手握住螺线管，四指指向电流方向，大拇指所指的那端就是 N 极。调换电流方向，N、S 极也调换",
+      solenoid:"安培定则：右手握住螺线管，四指指向电流方向，大拇指所指的那端就是 N 极。外部磁感线从 N 极回到 S 极，内部从 S 极指向 N 极。调换电流方向，N、S 极也调换",
       wire:"通电直导线周围的磁感线是一圈圈同心圆：右手握导线，大拇指指电流方向，四指弯曲的方向就是磁感线方向"}[mode];
     result(["小磁针 N 极指向："+dirText],note);
     return (x,y)=>({px:x/w*100,py:(y-(gap*.42))/h*100});
@@ -2521,7 +2526,7 @@
       // 去掉前面多余的 0
       let firstNon=res.findIndex(c=>c.trim() && c!=="0"); if (step>=steps) for (let i=0;i<len-1;i++) { if (i<firstNon && res[i]==="0" && i<len-1-dec) res[i]=" "; }
       rows=[da,db.map((c,i)=>c),res]; resultRows=[2];
-      var width=len, opRow=1;
+      var width=len, opRow=1, maxRows=3;
     } else {
       const sb=String(B).split("").reverse(), la=String(A).length;
       const parts=sb.map((d,i)=>A*+d*10**i);
@@ -2532,9 +2537,12 @@
       sb.forEach((d,i)=>{ if (i<step) { const s=String(A*+d); const r=Array(len).fill(" "); for (let k=0;k<s.length;k++) r[len-1-i-(s.length-1-k)]=s[k]; rows.push(r); } });
       if (sb.length>1 && step>sb.length) rows.push(digitsOf(total,len));
       resultRows=sb.length>1?[rows.length-1]:[2];
-      var width=len, opRow=1;
+      var width=len, opRow=1, maxRows=2+sb.length+(sb.length>1?1:0);
     }
-    const cw=Math.min(44,(w-60)/(width+1)), fs=Math.min(30,cw*.8), rh=fs*1.55, L=(w-cw*width)/2+cw*.3, T=Math.max(30,(h-rh*(rows.length+1))/2);
+    // 字号同时看宽和高：按算完时的总行数（乘法的部分积和积、横线下多出的空隙）留够高度，矮窗口里最后一行也不被遮住
+    const extra=op==="mul"&&maxRows>3?20:10;
+    const fs=Math.max(11,Math.min(30,(w-60)/(width+1)*.8,(h-16-extra)/(maxRows*1.55))), cw=Math.min(44,(w-60)/(width+1),fs*1.25), rh=fs*1.55;
+    const L=(w-cw*width)/2+cw*.3, T=Math.max(8,(h-rh*maxRows-extra)/2);   // 按算完时的高度居中，一步步算下去竖式不跳动
     rows.forEach((r,k)=>{
       const y=T+k*rh+rh*.75+(k>=2?10:0)+(op==="mul"&&k===rows.length-1&&rows.length>3?10:0);
       r.forEach((c,i)=>{ if (!c.trim()) return;
@@ -2699,7 +2707,8 @@
     drawView(vx+Math.max(C,2)*g+28,24,left,"从左面看");   // 左视图：左边是后排，右边是前排
     // 从上面看：也是点这里加减小正方体
     const ty=24+3*g+40;
-    label(vx,ty-6,"从上面看（点格子加一层）",12,"start",ink);
+    // 窄画板放不下整句提示，就只写「从上面看」（下面的说明里写了点格子加一层）
+    label(vx,ty-6,w-vx>12*13?"从上面看（点格子加一层）":"从上面看",12,"start",ink);
     const cells=[];
     for (let r=0;r<R;r++) for (let c=0;c<C;c++) {
       const x=vx+c*(g+6), y=ty+r*(g+6), n=ht(r,c);
@@ -2709,7 +2718,7 @@
     }
     label(vx,ty+R*(g+6)+14,"↑ 正面",11,"start","#6b7b8c");
     const total=H.reduce((s,row,r)=>s+row.reduce((t,_,c)=>t+ht(r,c),0),0);
-    result(["一共 "+total+" 个小正方体"],"从正面看，每一列只看到最高的那一摞；从左面看，前后排着的只看到一个；从上面看，只看到每一摞最上面的那个面。格子里的数是这一摞有几层");
+    result(["一共 "+total+" 个小正方体"],"从正面看，每一列只看到最高的那一摞；从左面看，前后排着的只看到一个；从上面看，只看到每一摞最上面的那个面。格子里的数是这一摞有几层。点格子加一层");
     return (px,py,first)=>{
       if (!first) return {};
       const hit=cells.find(([r,c,x,y])=>px>=x-2&&px<=x+g+6&&py>=y-2&&py<=y+g+6);
@@ -2968,7 +2977,8 @@
     money:[["元",1],["角",.1],["分",.01]],
     time:[["时",3600],["分",60],["秒",1]]};
   const UNIT_ALIAS={"立方分米":"（升）","立方厘米":"（毫升）"};
-  const plain=n=>{ const r=Number(n.toPrecision(12)); return r.toLocaleString("en",{maximumFractionDigits:6,useGrouping:false}); };
+  // 最多保留 20 位小数：3 平方厘米 = 0.0000000003 平方千米，不能显示成 0（toPrecision 先消掉 0.1 + 0.2 这类误差）
+  const plain=n=>{ const r=Number(n.toPrecision(12)); return r.toLocaleString("en",{maximumFractionDigits:20,useGrouping:false}); };
   function measure(w,h) {
     if ((spec.mode||"ruler")==="convert") {
       const fam=spec.family||"length", U=UNITS[fam], k=state.u, v=state.v, n=U.length;

@@ -7,6 +7,9 @@ const fs = require("fs");
 const html = fs.readFileSync(process.argv[2], "utf8");
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
 
+// 画板大小：默认 620 × 600；环境变量 DEMO_BOARD="宽,高" 可以模拟矮窗口
+const [BW, BH] = (process.env.DEMO_BOARD || "620,600").split(",").map(Number);
+
 class ClassList {
   constructor() { this.set = new Set(); }
   add(...c) { c.forEach(x => this.set.add(x)); }
@@ -69,9 +72,9 @@ class Node_ {
   setPointerCapture() {}
   releasePointerCapture() {}
   dispatchEvent() { return true; }
-  getBoundingClientRect() { return { left: 0, top: 0, right: 620, bottom: 600, width: 620, height: 600, x: 0, y: 0 }; }
-  get clientWidth() { return 620; }
-  get clientHeight() { return 600; }
+  getBoundingClientRect() { return { left: 0, top: 0, right: BW, bottom: BH, width: BW, height: BH, x: 0, y: 0 }; }
+  get clientWidth() { return BW; }
+  get clientHeight() { return BH; }
   get textContent() { return this.tagName === "#TEXT" ? this._text : this._text + this.children.map(c => c.textContent).join(""); }
   set textContent(v) { this.replaceChildren(); this._text = v == null ? "" : String(v); }
   set innerHTML(v) { this.replaceChildren(); this._text = String(v).replace(/<[^>]*>/g, ""); }
