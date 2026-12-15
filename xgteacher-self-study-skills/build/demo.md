@@ -106,6 +106,9 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 | `solid` | `shape`：`cube`、`cuboid`（默认）、`cylinder`、`cone`、`truncone`（圆台）、`sphere`、`prism`、`pyramid`、`frustum`（棱台）；尺寸 `a`、`b`、`c`（长宽高，圆的是 `a` 半径、`b` 高），棱柱类用 `sides` 3–6 和 `c`；`unfold: true` 一开始就看展开图（正方体、长方体、圆柱、圆锥） | 立体图形能拖着转，看不见的棱画虚线；写出体积、表面积公式和结果；展开图画出长方体的 6 个面、圆柱的长方形和两个圆、圆锥的扇形 |
 | `transform` | `mode` 为 `reflect`（默认：轴对称，`axis` 0–14）、`translate`（平移，`dx` −4–8、`dy` −2–4）或 `rotate`（旋转，`angle` −180–180，每格 15°，正数逆时针）；`shape` 为 `flag`、`arrow`、`triangle`、`L`、`house` | 方格纸上画出原图形和运动后的图形；拖对称轴、平移格数、旋转角度，说出对应点和不变的量；旋转 180° 是中心对称 |
 | `space` | `mode` 为 `lines`（默认：`lines` 两条直线，如 `["AB", "CC1"]`）或 `plane`（`line` 一条直线、`plane` 一个平面，如 `"ABCD"`、`"AA1C1C"`、`"A1BD"`） | 正方体 ABCD-A₁B₁C₁D₁ 里选直线和平面，说出平行、相交、异面（或在平面内、平行、相交、垂直），算出所成的角 |
+| `balance` | `a`、`b`、`c`：方程 ax + b = c（a 1–5，b 0–20，c 1–40，要能解出正整数 x） | 天平左边 a 个 x 盒子和 b 个砝码，右边 c 个砝码；两边同时去掉砝码、同时平均分，天平一直平衡，最后得到 x；只去一边天平就歪了 |
+| `measure` | `mode` 为 `ruler`（默认：刻度尺，`unit` 为 `cm` 或 `mm`，`start`、`end` 是铅笔两端在几厘米，`max` 尺子长 10–20 厘米）或 `convert`（单位换算，`family` 为 `length`、`mass`、`area`、`volume`、`money`、`time`，`from` 一开始的单位，`value` 1–100） | 刻度尺上拖铅笔两端量长度，读终点减起点；单位换算画成从大到小的台阶，写出进率，点格子换单位 |
+| `venn` | `a`、`b`：两个集合的元素（数或 1–4 个字，各 1–12 个），`universe` 全集（可省），`nameA`、`nameB` 圈的名字，`show` 一开始看 `a`、`b`、`intersection`、`union`、`complement`（要有全集） | 两个圈的维恩图，选中的部分涂色、元素加粗，写出集合和个数；并集提醒重叠的只算一次 |
 | `concept` | 只写 `node`、`title`，卡片由图谱自动填。可选 `with`：最多 4 个同一学科的知识点编号，排在最前面做「对比」 | 知识关系图：中间是这一关，下面是它属于什么、同类、包括什么、组成部分、相关、先学后学（都没有时用同一节的知识点）。点卡片看定义、公式、例子和它与这一关的关系。**每一关都有这张图**：`kg.py node` 没有别的现成画板时就给它 |
 
 `kg.py node` 给的现成画板里，消化、血液循环、尿的形成、有丝分裂、减数分裂、基因表达、制取氧气、过滤、电解水这类过程已经按教材写好了逐步标注图；溶解度、种群增长、酶和温度、光照强度这类规律写好了数据图（内容见 `scripts/demo_presets.py`），可以直接用，也可以按要讲的内容改。
@@ -341,6 +344,30 @@ python3 <skill>/scripts/demo.py build --json '{"node":"math_3a_rjb_cpt26","type"
 
 ```json
 {"node":"physics_8a_rjb_cpt23","type":"magnet","title":"电磁感应","mode":"induction"}
+```
+
+**五年级数学 · 解方程**。在左侧问“两边同时拿掉 3 个砝码，天平还平衡吗？只拿左边的呢？”
+
+```json
+{"node":"math_4a_rjb_cpt1","type":"balance","title":"用天平解方程","a":2,"b":3,"c":11}
+```
+
+**三年级数学 · 毫米的认识**。在左侧问“铅笔从 1 厘米量到 8 厘米 4 毫米，它有多长？”
+
+```json
+{"node":"math_4a_rjb_cpt1","type":"measure","title":"量铅笔","mode":"ruler","unit":"mm","start":1,"end":8.4}
+```
+
+**四年级数学 · 面积单位的换算**。在左侧问“3 公顷是多少平方米？为什么要乘 10000？”
+
+```json
+{"node":"math_4a_rjb_cpt1","type":"measure","title":"面积单位","mode":"convert","family":"area","from":"公顷","value":3}
+```
+
+**三年级数学 · 集合（重叠问题）**。在左侧问“跳绳 5 人、踢毽子 4 人，一共是 9 人吗？”
+
+```json
+{"node":"math_4a_rjb_cpt1","type":"venn","title":"两项都参加的同学","nameA":"跳绳","nameB":"踢毽子","a":["小明","小红","小刚","小丽","小军"],"b":["小红","小丽","小华","小强"],"show":"union"}
 ```
 
 **五年级数学 · 观察物体**。在左侧问“从正面看和从左面看，为什么看到的不一样？再加一个小正方体，哪个视图会变？”

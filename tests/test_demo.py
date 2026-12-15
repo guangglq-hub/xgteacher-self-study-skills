@@ -471,6 +471,24 @@ class Demo(unittest.TestCase):
                          dict(type="space", lines=["AB", "XY"]), dict(type="space", plane="ABCD")):
             with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
                 demo.validate(dict({"node": "math_4a_rjb_cpt1", "title": "试一试"}, **bad_spec))
+        # 天平和方程、测量和单位、集合；已有的画板接上更多知识点
+        for subject, name, kind, field, want in (("math", "等式的性质", "balance", "type", "balance"), ("math", "使用尺子测量长度", "measure", "mode", "ruler"),
+                                                 ("math", "质量单位换算", "measure", "family", "mass"), ("math", "人民币单位换算技能", "measure", "family", "money"),
+                                                 ("math", "交集", "venn", "show", "intersection"), ("math", "补集", "venn", "show", "complement"),
+                                                 ("math", "正比例", "function", "form", "linear"), ("math", "判别式", "function", "form", "quadratic"),
+                                                 ("physics", "使用刻度尺测量长度", "measure", "unit", "mm"), ("physics", "平行四边形定则", "vector", "mode", "add"),
+                                                 ("physics", "开普勒第一定律", "conic", "mode", "ellipse"), ("physics", "位移", "numberline", "type", "numberline")):
+            g = demo.graph(subject)
+            node = next((i for i, n in g.nodes.items() if n["name"] == name and n["kind"] in ("concept", "skill")), None)
+            self.assertIsNotNone(node, name)
+            spec = demo.suggest(g, node)[0]["spec"]
+            self.assertEqual((spec["type"], spec.get(field)), (kind, want), name)
+        for bad_spec in (dict(type="balance", a=2, b=3, c=10), dict(type="balance", b=12, c=11), dict(type="measure", unit="m"),
+                         dict(type="measure", start=1.5), dict(type="measure", start=6, end=6), dict(type="measure", family="mass"),
+                         dict(type="measure", mode="convert", family="mass", **{"from": "米"}), dict(type="measure", mode="convert", value=0),
+                         dict(type="venn", a=[1, 1]), dict(type="venn", a=[1, 2], b=[2], universe=[1]), dict(type="venn", show="complement")):
+            with self.subTest(bad=bad_spec), self.assertRaises(ValueError):
+                demo.validate(dict({"node": "math_4a_rjb_cpt1", "title": "试一试"}, **bad_spec))
         # 过程类现成的逐步标注图、规律类现成的数据图
         for node, kind, title in (("biology_bx1_rjb_cpt212", "steps", "有丝分裂"), ("chemistry_9a_rjb_cpt3", "concept", None)):
             got = [s["spec"] for s in demo.suggest(demo.graph(X.subject_of(node)), node) if s["spec"]]

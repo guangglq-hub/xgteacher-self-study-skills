@@ -2870,6 +2870,142 @@
     return null;
   }
 
+  // ---------- 天平和方程：ax + b = c，两边同时去掉同样多的砝码、同时平均分，天平保持平衡 ----------
+  function balance(w,h) {
+    const A=spec.a ?? 2, B=spec.b ?? 3, C=spec.c ?? 11, X=(C-B)/A;
+    const sub=state.sub||0, both=state.both!==0, divOn=A>1 && state.div===1 && sub===B;
+    const boxes=divOn?1:A, leftW=B-sub, rightW=divOn?(both?X:C):(both?C-sub:C);
+    const leftM=boxes*X+leftW, rightM=rightW;
+    const t=Math.max(-.2,Math.min(.2,(rightM-leftM)/Math.max(C,1)*.6));   // 正数：右边重，右边往下
+    const cx=w/2, py=Math.max(70,h*.32), pw=Math.min(w*.38,230), L=Math.min(w-pw-16,560);
+    // 底座和横梁
+    svg("polygon",{points:`${cx},${py} ${cx-34},${h-14} ${cx+34},${h-14}`,fill:"#e8eef0",stroke:ink,"stroke-width":2});
+    const ends=[-1,1].map(s=>[cx+s*L/2*Math.cos(t),py+s*L/2*Math.sin(t)]);
+    line(...ends[0],...ends[1],ink,5); dot(cx,py,6,gold,ink,2);
+    const pans=ends.map(([x,y])=>{ const pyy=y+46; line(x,y,x-pw/2+8,pyy,"#8a9aa8",1.2); line(x,y,x+pw/2-8,pyy,"#8a9aa8",1.2);
+      svg("path",{d:`M${x-pw/2},${pyy} Q${x},${pyy+16} ${x+pw/2},${pyy} Z`,fill:"#d7e3e8",stroke:ink,"stroke-width":2}); return [x,pyy]; });
+    const pile=([x,y],items)=>{   // 物品从盘子往上一排排放
+      const sz=Math.max(12,Math.min(22,pw/8)), per=Math.max(1,Math.floor((pw-10)/(sz+3)));
+      items.forEach((k,i)=>{ const row=Math.floor(i/per), inRow=Math.min(per,items.length-row*per), col=i%per;
+        const ix=x+(col-(inRow-1)/2)*(sz+3), iy=y-4-row*(sz+3)-sz/2;
+        if (k==="x") { svg("rect",{x:ix-sz/2-2,y:iy-sz/2-2,width:sz+4,height:sz+4,rx:3,fill:"#9fd3c7",stroke:ink,"stroke-width":1.5}); label(ix,iy+sz*.3,"x",sz*.8,"middle",ink); }
+        else { dot(ix,iy,sz/2,gold,ink,1.2); label(ix,iy+sz*.25,"1",sz*.6,"middle",ink); } });
+    };
+    pile(pans[0],Array(boxes).fill("x").concat(Array(leftW).fill(1)));
+    pile(pans[1],Array(rightW).fill(1));
+    const lhs=(boxes===1?"":boxes)+"x"+(leftW?" + "+leftW:""), rel=Math.abs(leftM-rightM)<1e-9?"=":leftM>rightM?">":"<";
+    const vals=[lhs+" "+rel+" "+fmt(rightW)];
+    if (rel!=="=") vals.push("只动了一边，天平不平衡了");
+    else if (divOn&&both) vals.push("检验："+(A===1?"":A)+"×"+fmt(X)+(B?" + "+B:"")+" = "+C);
+    else if (sub) vals.push("两边同时去掉 "+sub+" 个，天平还平衡");
+    const hint=A>1&&state.div===1&&sub<B?"先把左边的 "+B+" 个砝码去掉，再把两边平均分成 "+A+" 份。":"";
+    result(vals,hint+"等式的性质：等式两边同时加上（或减去）同一个数，同时乘（或除以）同一个不为 0 的数，等式仍然成立。点左盘的砝码可以两边同时拿掉一个");
+    return (px,py,first)=>{
+      if (!first || sub>=B) return {};
+      const [x,y]=pans[0];
+      return Math.abs(px-x)<pw/2 && py<y+10 && py>y-140 ? {sub:sub+1} : {};
+    };
+  }
+
+  // ---------- 测量和单位：用刻度尺量长度；单位换算的阶梯 ----------
+  const UNITS={
+    length:[["千米",1000],["米",1],["分米",.1],["厘米",.01],["毫米",.001]],
+    mass:[["吨",1e6],["千克",1e3],["克",1]],
+    area:[["平方千米",1e6],["公顷",1e4],["平方米",1],["平方分米",.01],["平方厘米",1e-4]],
+    volume:[["立方米",1],["立方分米",1e-3],["立方厘米",1e-6]],
+    money:[["元",1],["角",.1],["分",.01]],
+    time:[["时",3600],["分",60],["秒",1]]};
+  const UNIT_ALIAS={"立方分米":"（升）","立方厘米":"（毫升）"};
+  const plain=n=>{ const r=Number(n.toPrecision(12)); return r.toLocaleString("en",{maximumFractionDigits:6,useGrouping:false}); };
+  function measure(w,h) {
+    if ((spec.mode||"ruler")==="convert") {
+      const fam=spec.family||"length", U=UNITS[fam], k=state.u, v=state.v, n=U.length;
+      // 从大单位到小单位一级级往下排成台阶，右边写“× 进率”，左边写“÷ 进率”
+      const rh=38, gap=Math.min(22,Math.max(12,(h-20-n*rh)/Math.max(1,n-1))), ind=14, bw=Math.min(250,w-130-ind*(n-1));
+      const x0=(w-bw-ind*(n-1))/2, y0=Math.max(10,(h-n*rh-(n-1)*gap)/2);
+      const boxes=U.map(([name,f],i)=>{
+        const x=x0+i*ind, y=y0+i*(rh+gap), on=i===k, val=plain(v*U[k][1]/f), nm=name+(UNIT_ALIAS[name]||"");
+        svg("rect",{x,y,width:bw,height:rh,rx:8,fill:on?gold:"#eef6f3",stroke:on?ink:"#9fb7b0","stroke-width":on?2.5:1.5,"data-handle":""});
+        label(x+10,y+rh/2+5,nm,13,"start",ink);
+        label(x+bw-10,y+rh/2+6,val,Math.min(17,(bw-nm.length*13-24)/val.length*1.7),"end",on?ink:"#0f6e60");
+        if (i<n-1) { const r=Math.round(f/U[i+1][1]), my=y+rh+gap/2+4;
+          label(x+bw+ind/2+8,my,"↓ ×"+r,11,"start","#b5541a"); label(x-4,my,"÷"+r+" ↑",11,"end","#6b7b8c"); }
+        return {id:i,x:x+bw/2,y:y+rh/2};
+      });
+      const big=k>0?U[k-1]:null, small=k<n-1?U[k+1]:null, out=[];
+      if (small) out.push(fmt(v)+" "+U[k][0]+" = "+plain(v*U[k][1]/small[1])+" "+small[0]);
+      if (big) out.push(fmt(v)+" "+U[k][0]+" = "+plain(v*U[k][1]/big[1])+" "+big[0]);
+      const note={length:"千米和米之间进率是 1000，米、分米、厘米、毫米相邻两个之间进率是 10",mass:"吨和千克、千克和克之间进率都是 1000",
+        area:"平方千米和公顷、公顷和平方米之间进率是 100、10000；平方米、平方分米、平方厘米相邻两个之间进率是 100（1 亩约等于 666.7 平方米）",
+        volume:"立方米、立方分米、立方厘米相邻两个之间进率是 1000；1 立方分米 = 1 升，1 立方厘米 = 1 毫升",
+        money:"1 元 = 10 角，1 角 = 10 分",time:"1 时 = 60 分，1 分 = 60 秒"}[fam];
+      result(out,note+"。大单位换成小单位乘进率，小单位换成大单位除以进率。点一个格子换单位");
+      return (px,py,first)=>{ if (!first) return {}; const hit=boxes.find(b=>Math.abs(px-b.x)<bw/2&&Math.abs(py-b.y)<rh/2+2); return hit?{u:hit.id}:{}; };
+    }
+    // 刻度尺：拖铅笔两端，读终点减起点
+    const mm=spec.unit==="mm", max=(spec.max||15)*10, x0=24, x1=w-24, k=(x1-x0)/max, X=v=>x0+v*k;
+    const ry=Math.max(110,h*.55), s=state.s, e=state.e;
+    svg("rect",{x:x0-12,y:ry,width:x1-x0+24,height:50,rx:4,fill:"#f6e7b8",stroke:ink,"stroke-width":1.5});
+    for (let v=0;v<=max;v++) {
+      const cm=v%10===0, half=v%5===0;
+      if (!cm && !half && k<2.4) continue;
+      line(X(v),ry,X(v),ry+(cm?18:half?12:7),ink,cm?1.5:1);
+      if (cm && (k*10>=22 || v%20===0)) label(X(v),ry+34,String(v/10),12,"middle",ink);
+    }
+    label(x1+6,ry+46,"cm",10,"end","#6b7b8c");
+    const by=ry-34;
+    svg("rect",{x:X(s),y:by,width:Math.max(0,X(e)-X(s)-14),height:22,fill:"#7fb8d6",stroke:ink,"stroke-width":1.5});
+    svg("polygon",{points:`${X(e)-14},${by} ${X(e)},${by+11} ${X(e)-14},${by+22}`,fill:"#f3d9a8",stroke:ink,"stroke-width":1.5});
+    line(X(s),by+22,X(s),ry,"#b5541a",1.2,"4 3"); line(X(e),by+11,X(e),ry,"#b5541a",1.2,"4 3");
+    knob(X(s),by+11,"s","铅笔的左端",(s/10)+" 厘米",false,8); knob(X(e),by+11,"e","铅笔尖",(e/10)+" 厘米",false,8);
+    const len=e-s, cmT=Math.floor(len/10), mmT=len%10;
+    const vals=mm?["长 "+(cmT?cmT+" 厘米 ":"")+(mmT?mmT+" 毫米":"")+(cmT&&!mmT?"":"")+" = "+len+" 毫米","= "+fmt(len/10)+" 厘米"]
+      :["读数：终点 "+fmt(e/10)+" − 起点 "+fmt(s/10)+" = "+fmt(len/10)+" 厘米"];
+    if (!mm && s===0) vals[0]="从 0 量起，铅笔尖对着 "+fmt(e/10)+"，长 "+fmt(len/10)+" 厘米";
+    result(vals,mm?"尺子上 1 大格是 1 厘米，1 厘米平均分成 10 小格，每小格 1 毫米。1 厘米 = 10 毫米":"量长度：物体的一端对准 0 刻度，另一端对着几就是几厘米；不从 0 开始量，就用终点的数减去起点的数。拖两端试试");
+    return (px,py,first)=>{
+      const id=nearest(px,py,first,[{id:"s",x:X(s),y:by+11},{id:"e",x:X(e),y:by+11}]);
+      const v=Math.round((px-x0)/k/(mm?1:10))*(mm?1:10);
+      return id==="s"?{s:Math.min(v,e-(mm?5:10))}:{e:Math.max(v,s+(mm?5:10))};
+    };
+  }
+
+  // ---------- 集合和维恩图：交集、并集、补集，重叠部分只算一次 ----------
+  function venn(w,h) {
+    const A=(spec.a||[2,4,6,8,10,12]).map(String), B=(spec.b||[3,6,9,12]).map(String);
+    const U=spec.universe?spec.universe.map(String):null, nA=spec.nameA||"A", nB=spec.nameB||"B";
+    const ops=[nA,nB,nA+" ∩ "+nB,nA+" ∪ "+nB].concat(U?[nA+" 的补集"]:[]), op=state.op;
+    const sp=Math.max(26,Math.max(...A.concat(B,U||[]).map(t=>t.length))*15+10);   // 元素之间的距离按最长的名字定
+    const inA=x=>A.includes(x), inB=x=>B.includes(x);
+    const all=U||[...new Set(A.concat(B))];
+    const pickSet=[x=>inA(x),x=>inB(x),x=>inA(x)&&inB(x),x=>inA(x)||inB(x),x=>!inA(x)][op];
+    const top=U?34:14, bot=U?h-40:h-10, r=Math.min(w*.25,(bot-top)/2-4), cy=(top+bot)/2, c1=w/2-r*.62, c2=w/2+r*.62;
+    if (U) { svg("rect",{x:12,y:10,width:w-24,height:h-20,rx:10,fill:op===4?"#f3d9a8":"#fbfaf6",stroke:ink,"stroke-width":1.5}); label(24,28,"U",14,"start",ink); }
+    const shade=op===4?paper:"#f3d9a8";
+    const clip=svg("clipPath",{id:"vennA"}); svg("circle",{cx:c1,cy,r},null,clip);
+    const fillA=op===0||op===3||op===4, fillB=op===1||op===3;
+    if (fillA) svg("circle",{cx:c1,cy,r,fill:shade});
+    if (fillB) svg("circle",{cx:c2,cy,r,fill:shade});
+    if (op===2) svg("circle",{cx:c2,cy,r,fill:shade,"clip-path":"url(#vennA)"});
+    svg("circle",{cx:c1,cy,r,fill:"none",stroke:teal,"stroke-width":2.5}); svg("circle",{cx:c2,cy,r,fill:"none",stroke:"#b5541a","stroke-width":2.5});
+    label(c1-r*.7,cy-r*.78,nA,15,"middle",teal); label(c2+r*.7,cy-r*.78,nB,15,"middle","#b5541a");
+    const place=(items,x,y,cols)=>items.forEach((t,i)=>{ const row=Math.floor(i/cols), col=i%cols, n=Math.min(cols,items.length-row*cols);
+      const rows=Math.ceil(items.length/cols), ix=x+(col-(n-1)/2)*sp, iy=y+(row-(rows-1)/2)*24+5, on=pickSet(t);
+      label(ix,iy,t,on?15:13,"middle",on?ink:"#9aa8b2"); });
+    place(all.filter(x=>inA(x)&&!inB(x)),c1-r*.48,cy,2);
+    place(all.filter(x=>inA(x)&&inB(x)),w/2,cy,r*.75>2*sp?2:1);
+    place(all.filter(x=>!inA(x)&&inB(x)),c2+r*.48,cy,2);
+    const out=all.filter(x=>!inA(x)&&!inB(x));
+    out.forEach((t,i)=>{ const on=pickSet(t); label(30+(i+.5)*Math.min(sp,(w-60)/out.length),h-20,t,on?15:13,"middle",on?ink:"#9aa8b2"); });
+    const chosen=all.filter(pickSet), both=A.filter(inB).length;
+    const vals=[ops[op]+" = {"+chosen.join(", ")+"}","共 "+chosen.length+" 个"];
+    const note=[nA+" 里的元素都在左边的圈里",nB+" 里的元素都在右边的圈里","交集：既在 "+nA+" 里、又在 "+nB+" 里的元素，在两个圈重叠的地方",
+      "并集：在 "+nA+" 里或在 "+nB+" 里的元素。"+A.length+" + "+B.length+" − "+both+" = "+(A.length+B.length-both)+"，重叠的部分只能算一次",
+      "补集：在 U 里、但不在 "+nA+" 里的元素"][op];
+    result(vals,note+"。用下面的滑块换一种看法");
+    return null;
+  }
+
   // ---------- 杠杆：两边挂钩码，看 钩码数 × 格数 谁大，杠杆往哪边沉 ----------
   const LEVER = {lw:["left","weight","左边钩码"],la:["left","arm","左边力臂（格）"],rw:["right","weight","右边钩码"],ra:["right","arm","右边力臂（格）"]};
   const leverVal = k => k in state ? state[k] : spec[LEVER[k][0]][LEVER[k][1]];
@@ -3517,7 +3653,7 @@
 
   // 其余演示通过图形或滑块改变一个或多个参数。
   const render = {array:grid,rectangle:grid,numberline,motion,series,clock,groups,bars,function:fn,steps,lever,
-    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field,genetics,ph,solution,organic,circle,quad,vector,conic,chance,stats,scatter,placevalue,column,position,angle:anglebd,views,solid,transform,space}[spec.type];
+    spring,friction,pressure,liquid,buoyancy,pulley,optics,lens,ohm,energy,concept,cell,particles,atom,reaction,wave,magnet,field,genetics,ph,solution,organic,circle,quad,vector,conic,chance,stats,scatter,placevalue,column,position,angle:anglebd,views,solid,transform,space,balance,measure,venn}[spec.type];
   switch (spec.type) {
     case "array":
       control("rows","排数",1,10,spec.rows);
@@ -3705,6 +3841,31 @@
         control("t","截线和 a 的夹角",30,150,spec.angle ?? 60,n=>n+"°",5);
         control("tilt","把 b 转一转",-20,20,0,n=>(n>0?"+":"")+n+"°",5);
       }
+      break;
+    }
+    case "balance": {
+      const A=spec.a ?? 2, B=spec.b ?? 3;
+      if (B>0) control("sub","两边同时去掉",0,B,0,n=>n+" 个砝码"); else param("sub",0,1,0);
+      control("both","怎么去",0,1,1,i=>i?"两边同时去":"只去左边");
+      if (A>1) control("div","两边平均分成 "+A+" 份",0,1,0,i=>i?"分了":"还没分");
+      break;
+    }
+    case "measure": {
+      if (spec.mode==="convert") {
+        const U=UNITS[spec.family||"length"], k=Math.max(0,U.findIndex(u=>u[0]===spec.from));
+        control("u","单位",0,U.length-1,spec.from?k:Math.min(1,U.length-1),i=>U[i][0]);
+        control("v","数量",1,100,spec.value ?? 3);
+      } else {
+        const mm=spec.unit==="mm", st=mm?1:10, mx=(spec.max||15)*10;
+        param("s",0,mx,Math.round((spec.start ?? 0)*10),st);
+        param("e",0,mx,Math.round((spec.end ?? (mm?7.4:6))*10),st);
+      }
+      break;
+    }
+    case "venn": {
+      const a=spec.nameA||"A", b=spec.nameB||"B", names=[a,b,a+" ∩ "+b,a+" ∪ "+b,a+" 的补集"];
+      const show=["a","b","intersection","union","complement"].indexOf(spec.show||"intersection");
+      control("op","看",0,spec.universe?4:3,Math.max(0,show),i=>names[i]);
       break;
     }
     case "views":

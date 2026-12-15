@@ -73,7 +73,13 @@ FIELDS = {
     "solid": {"shape", "a", "b", "c", "sides", "unfold"},
     "transform": {"mode", "shape", "axis", "dx", "dy", "angle"},
     "space": {"mode", "lines", "line", "plane"},
+    "balance": {"a", "b", "c"},
+    "measure": {"mode", "unit", "start", "end", "max", "family", "from", "value"},
+    "venn": {"a", "b", "universe", "nameA", "nameB", "show"},
 }
+UNIT_FAMILIES = {"length": ("千米", "米", "分米", "厘米", "毫米"), "mass": ("吨", "千克", "克"),
+                 "area": ("平方千米", "公顷", "平方米", "平方分米", "平方厘米"), "volume": ("立方米", "立方分米", "立方厘米"),
+                 "money": ("元", "角", "分"), "time": ("时", "分", "秒")}
 CUBE_LINES = ("AB", "BC", "CD", "DA", "A1B1", "B1C1", "C1D1", "D1A1", "AA1", "BB1", "CC1", "DD1", "AC", "BD", "A1C1", "B1D1",
               "AB1", "A1B", "BC1", "B1C", "AD1", "A1D", "CD1", "AC1", "BD1")
 CUBE_PLANES = ("ABCD", "A1B1C1D1", "ABB1A1", "BCC1B1", "CDD1C1", "ADD1A1", "AA1C1C", "BB1D1D", "A1BD")
@@ -91,6 +97,9 @@ MODE_WORDS = {
     "transform": [("平移", "translate"), ("旋转|中心对称", "rotate")],
     "space": [("直线与平面|直线和平面|线面|斜线|射影|平面的垂线|垂直于平面|平面.*平行|二面角|平面与平面|面面", "plane")],
 }
+# 知识点名字里的关键词 → 换算哪一类单位
+UNIT_WORDS = [("平方|公顷|亩|面积单位", "area"), ("立方|升|容积单位|体积单位", "volume"), ("吨|克|质量|净含量", "mass"),
+              ("人民币|元、角|角、分|元角分", "money"), ("秒|时、分、秒", "time"), ("千米|米|长度单位", "length")]
 # 知识点名字里的关键词 → 画哪种立体图形
 SOLID_WORDS = [("圆台", "truncone"), ("圆柱", "cylinder"), ("圆锥", "cone"), ("棱台", "frustum"), ("棱锥", "pyramid"),
                ("棱柱|平行六面体|多面体", "prism"), ("(?<!摸)球", "sphere"), ("正方体", "cube")]
@@ -634,6 +643,58 @@ def validate(spec):
             raise ValueError("line 可用 " + "、".join(CUBE_LINES))
         if "plane" in spec and spec["plane"] not in CUBE_PLANES:
             raise ValueError("plane 可用 " + "、".join(CUBE_PLANES))
+    elif kind == "balance":
+        for key, low, high in (("a", 1, 5), ("b", 0, 20), ("c", 1, 40)):
+            if key in spec:
+                integer(key, low, high)
+        a, b, c = spec.get("a", 2), spec.get("b", 3), spec.get("c", 11)
+        if c <= b or (c - b) % a:
+            raise ValueError("要能解出正整数 x：c 比 b 大，并且 c − b 能被 a 整除（ax + b = c）")
+    elif kind == "measure":
+        option("mode", ("ruler", "convert"))
+        if spec.get("mode", "ruler") == "ruler":
+            if any(k in spec for k in ("family", "from", "value")):
+                raise ValueError("family、from、value 用在 mode: convert")
+            option("unit", ("cm", "mm"))
+            mm = spec.get("unit") == "mm"
+            if "max" in spec:
+                integer("max", 10, 20)
+            top = spec.get("max", 15)
+            for key in ("start", "end"):
+                v = spec.get(key)
+                if v is not None and (type(v) not in (int, float) or not 0 <= v <= top or abs(v * (10 if mm else 1) - round(v * (10 if mm else 1))) > 1e-9):
+                    raise ValueError(f"{key} 写 0 到 {top} 厘米" + ("，可以到 0.1（毫米）" if mm else "的整数"))
+            if spec.get("end", 7.4 if mm else 6) - spec.get("start", 0) < (0.5 if mm else 1):
+                raise ValueError("end 要比 start 长一些")
+        else:
+            if any(k in spec for k in ("unit", "start", "end", "max")):
+                raise ValueError("unit、start、end、max 用在 mode: ruler")
+            option("family", tuple(UNIT_FAMILIES))
+            units = UNIT_FAMILIES[spec.get("family", "length")]
+            if "from" in spec and spec["from"] not in units:
+                raise ValueError("from 可用 " + "、".join(units))
+            if "value" in spec:
+                integer("value", 1, 100)
+    elif kind == "venn":
+        sets = {}
+        for key in ("a", "b", "universe"):
+            if key in spec:
+                v = spec[key]
+                if (not isinstance(v, list) or not 1 <= len(v) <= 12 or len(set(map(str, v))) != len(v)
+                        or any(type(x) not in (int, str) or not 1 <= len(str(x)) <= 4 for x in v)):
+                    raise ValueError(f"{key} 写 1–12 个不重复的元素（数或 1–4 个字）")
+                sets[key] = set(map(str, v))
+        a, b = sets.get("a", set(map(str, (2, 4, 6, 8, 10, 12)))), sets.get("b", set(map(str, (3, 6, 9, 12))))
+        if len(a - b) > 8 or len(b - a) > 8 or len(a & b) > 6:
+            raise ValueError("每块地方的元素别太多：只在一个圈里的最多 8 个，重叠部分最多 6 个")
+        if "universe" in sets and not (a | b) <= sets["universe"]:
+            raise ValueError("universe 要包含 a 和 b 的所有元素")
+        for key in ("nameA", "nameB"):
+            if key in spec:
+                text(spec, key, 6)
+        option("show", ("a", "b", "intersection", "union", "complement"))
+        if spec.get("show") == "complement" and "universe" not in spec:
+            raise ValueError("show: complement 要给 universe")
     elif kind == "energy":
         if type(spec.get("height", 2)) is not int or spec.get("height", 2) not in (1, 2, 3):
             raise ValueError("height（释放高度，米）写 1、2 或 3")
@@ -724,6 +785,13 @@ SERIES_BOIL = {"title": "给水加热（示例）", "xLabel": "时间（分）",
 SERIES_DENSITY = {"title": "不同体积的铝块", "xLabel": "体积（cm³）", "yLabel": "质量（g）", "index": 1,
                   "points": [{"x": 0, "y": 0}, {"x": 10, "y": 27}, {"x": 20, "y": 54}, {"x": 30, "y": 81}, {"x": 40, "y": 108}]}
 SUGGEST = [
+    ("physics", (), r"长度的测量|刻度尺|长度单位|误差|测量错误|分度值", "measure", "拖物体两端，用刻度尺量长度，读到分度值的下一位"),
+    ("physics", (), r"力的合成|力的分解|合力|分力|平行四边形定则|共点力|矢量", "vector", "拖两个力的箭头，看合力怎样按平行四边形定则变化",
+     {"title": "力的合成", "mode": "add"}),
+    ("physics", (), r"开普勒|行星的运动|椭圆轨道|日心说|地心说", "conic", "拖行星，看它到两个焦点的距离之和不变，太阳在一个焦点上",
+     {"title": "行星的椭圆轨道", "mode": "ellipse"}),
+    ("physics", ("physics_bx1",), r"^位移$|^位置|一维坐标系|用坐标系描述位置|^时刻|时间间隔|^路程|^标量|^矢量$", "numberline", "在坐标轴上走一走，看位置、位移和路程",
+     {"title": "位置和位移", "from": -6, "to": 6, "start": -2, "end": 4}),
     ("physics", (), r"浮力|阿基米德|排开|浮沉|排水量|漂浮|悬浮", "buoyancy", "测力计吊着铝块慢慢放进液体，看浮力怎么变、浸没后和深度无关"),
     ("physics", (), r"液体.*压强|液体压强|连通器|ρ ?g ?h|压强计", "liquid", "压强计探头往下放，看深度、液体密度和压强的关系"),
     ("physics", (), r"压强|压力|受力面积|帕斯卡", "pressure", "砖块平放、侧放、竖放压海绵，看压力和受力面积怎样影响压强"),
@@ -773,13 +841,23 @@ SUGGEST = [
     ("chemistry", (), r"溶液|溶质|溶剂|质量分数|饱和|稀释|浓溶液|稀溶液|溶解性|溶解|配制|乳化|乳浊液|悬浊液", "solution",
      "改溶质和水的质量，看质量分数和饱和"),
     ("biology", (), r"酸雨|pH", "ph", "改 pH，看酸碱性"),
+    ("math", ("math_1", "math_2", "math_3", "math_4", "math_5", "math_6"), r"单位换算|进率|千米|厘米|毫米|分米|^米$|吨|千克|^克$|克与千克|公顷|平方千米|^亩$|面积单位|体积单位|容积单位|^升|毫升|"
+     r"人民币|元、角|角、分|^秒$|时、分、秒|质量单位|长度单位|净含量|测量长度|尺子|估测长度|量长度", "measure", "拖铅笔量一量，点单位格子看换算"),
+    ("math", ("math_4", "math_5", "math_7"), r"等式|方程|天平|等量", "balance", "两边同时去掉、同时平均分，看天平怎样保持平衡"),
+    ("math", ("math_3", "math_bx1"), r"集合|交集|并集|补集|维恩|韦恩|子集|全集|重叠", "venn", "换着看交集、并集、补集"),
+    ("math", ("math_6",), r"正比例", "function", "改 k，看正比例的图像是过原点的直线",
+     {"title": "正比例", "form": "linear", "params": {"k": 2, "b": 0}, "fixed": ["b"]}),
+    ("math", ("math_6",), r"反比例", "function", "改 k，看 xy 的积不变、图像是曲线", {"title": "反比例", "form": "inverse", "params": {"k": 12}}),
+    ("math", ("math_9",), r"一元二次方程|配方|求根公式|判别式|根与系数|因式分解法|降次", "function", "改 a、b、c，看抛物线和 x 轴有几个交点（就是方程有几个根）",
+     {"title": "一元二次方程和抛物线", "form": "quadratic", "params": {"a": 1, "b": -2, "c": -3}}),
+    ("math", ("math_3", "math_6"), r"^比$|比的|比值|化简比|按比|^倍|倍的|几倍", "bars", "拖线段，看两个量的比、几倍"),
     ("math", ("math_2", "math_4", "math_5", "math_9"), r"观察物体|从.*面看|三视图|视图|主视图|俯视图|左视图|搭|从不同方向观察|不同方向观察", "views",
      "加减小正方体，看从三个方向看到的形状"),
     ("math", ("math_1", "math_5", "math_6", "math_bx2"), r"长方体|正方体|圆柱|圆锥|棱柱|棱锥|棱台|圆台|(?<!摸)球|立体图形|多面体|旋转体|展开图|表面积|体积|容积|几何体",
      "solid", "转一转立体图形，看展开图、表面积和体积"),
     ("math", ("math_2", "math_4", "math_5", "math_8", "math_9"), r"轴对称|对称轴|平移|旋转|中心对称|图形的运动|对折|翻折", "transform",
      "拖对称轴、平移、旋转，看图形怎么动"),
-    ("math", ("math_bx2",), r"异面|空间.*直线|直线与平面|直线和平面|平面与平面|线面|面面|二面角|空间点|位置关系|平行公理|基本事实|斜线|射影|平面的垂线|直线与直线", "space",
+    ("math", ("math_bx2", "math_xzxbx1"), r"空间向量|法向量|方向向量|向量共面|异面|空间.*直线|直线与平面|直线和平面|平面与平面|线面|面面|二面角|空间点|位置关系|平行公理|基本事实|斜线|射影|平面的垂线|直线与直线", "space",
      "在正方体里选两条直线，看位置关系和所成的角"),
     ("math", ("math_9",), r"圆周角|圆心角|垂径|弦|弧|圆内接|切线|切点|相切|相交|相离|直线和圆|点和圆|圆的有关性质|外接圆|内切圆|等圆|半径|直径|圆心", "circle",
      "拖圆上的点，看圆周角、圆心角、弦"),
@@ -824,7 +902,8 @@ LABELS = {"fraction": "分数", "array": "点阵", "numberline": "数轴", "moti
           "circle": "圆的性质", "quad": "平行四边形", "vector": "平面向量", "conic": "圆锥曲线",
           "chance": "概率和频率", "stats": "统计图表", "scatter": "散点图和回归",
           "placevalue": "计数器和数位", "column": "竖式计算", "position": "位置和方向", "angle": "角和平行线",
-          "views": "观察物体", "solid": "立体图形", "transform": "图形的运动", "space": "空间的线和面"}
+          "views": "观察物体", "solid": "立体图形", "transform": "图形的运动", "space": "空间的线和面",
+          "balance": "天平和方程", "measure": "测量和单位", "venn": "集合和维恩图"}
 # 能直接用的参数（换上这一关的 node，数值按要讲的内容改）。steps、series 要按这一关的内容写，不给现成的。
 EXAMPLES = {
     "fraction": {"type": "fraction", "title": "平均分成八份", "parts": 8, "shade": 1, "shape": "bar"},
@@ -877,6 +956,9 @@ EXAMPLES = {
     "solid": {"type": "solid", "title": "长方体", "shape": "cuboid"},
     "transform": {"type": "transform", "title": "轴对称图形", "mode": "reflect"},
     "space": {"type": "space", "title": "空间两条直线的位置关系", "mode": "lines", "lines": ["AB", "CC1"]},
+    "balance": {"type": "balance", "title": "用天平解方程", "a": 2, "b": 3, "c": 11},
+    "measure": {"type": "measure", "title": "量一量", "mode": "ruler"},
+    "venn": {"type": "venn", "title": "两个圈的重叠", "a": [2, 4, 6, 8, 10, 12], "b": [3, 6, 9, 12]},
 }
 
 
@@ -974,7 +1056,7 @@ def suggest(graph, node):
                 elif kind == "reaction":
                     word = next((r for w, r in REACTION_WORDS if re.search(w, n.get("name", ""))), "h2o")
                     example["reaction"] = word
-                elif kind in MODE_WORDS:
+                elif kind in MODE_WORDS and not (kind == "vector" and graph.subject == "physics"):
                     word = next((m for w, m in MODE_WORDS[kind] if re.search(w, n.get("name", ""))), None)
                     if word:
                         example["mode"] = word
@@ -1005,6 +1087,24 @@ def suggest(graph, node):
                     example = {"type": "solid", "title": name[:20] or "立体图形", "shape": shape}
                     if shape in ("cube", "cuboid", "cylinder", "cone") and re.search(r"展开|表面积|侧面", name):
                         example["unfold"] = True
+                elif kind == "measure":
+                    name = n.get("name", "")
+                    fam = next((f for w, f in UNIT_WORDS if re.search(w, name)), None)
+                    if graph.subject == "physics" or fam is None or re.search(r"测量|尺|估测|估计|量长|^厘米$|^毫米$", name):
+                        example = {"type": "measure", "title": name[:20] or "量一量", "mode": "ruler"}
+                        if graph.subject == "physics" or "毫米" in name or node.split("_")[1][:1] in "3456":
+                            example.update(unit="mm", end=7.4)
+                    else:
+                        example = {"type": "measure", "title": name[:20], "mode": "convert", "family": fam}
+                elif kind == "venn":
+                    name = n.get("name", "")
+                    show = next((m for w, m in (("补集|全集", "complement"), ("并集", "union"), ("交集", "intersection")) if re.search(w, name)), None)
+                    if node.split("_")[1].startswith(("bx", "xzx")):
+                        example = {"type": "venn", "title": name[:20] or "集合", "a": [1, 2, 3, 4], "b": [3, 4, 5, 6], "universe": [1, 2, 3, 4, 5, 6, 7, 8],
+                                   "show": show or "intersection"}
+                    else:
+                        example = {"type": "venn", "title": "两项都参加的同学", "nameA": "跳绳", "nameB": "踢毽子", "a": ["小明", "小红", "小刚", "小丽", "小军"],
+                                   "b": ["小红", "小丽", "小华", "小强"], "show": "union" if show == "union" or "重叠" in name else show or "intersection"}
                 elif kind == "placevalue":
                     name, book = n.get("name", ""), node.split("_")[1][:1]
                     if "小数" in name or book == "5":
@@ -1127,6 +1227,9 @@ ACTIONS = {
     "solid": "拖黄点转一转，下面的滑块改尺寸、换成展开图，看表面积和体积",
     "transform": "拖对称轴（或用下面的滑块平移、旋转），看图形怎么动、哪些不变",
     "space": "用下面的滑块在正方体里选两条直线（或一条直线和一个平面），看位置关系和所成的角",
+    "balance": "两边同时去掉砝码、同时平均分，看天平怎样一直保持平衡，解出 x",
+    "measure": "拖铅笔两端量长度（或点单位格子），看读数和单位换算",
+    "venn": "换着看交集、并集、补集，看哪些元素被选中",
 }
 
 
