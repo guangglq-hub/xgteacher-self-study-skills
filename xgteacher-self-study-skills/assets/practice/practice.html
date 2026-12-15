@@ -1152,7 +1152,11 @@ function XGPractice(D, PANEL) {
     });
     return s;
   }
-  function shortCode(s) { return "XG-" + D.session.slice(-4).toUpperCase() + "-" + s.total + "-" + s.firstTryCorrect + "-" + s.finalCorrect + "-" + s.hints; }
+  // 结果码：原编号的后四位；重做的一遍（p…-2）后面加 R 和第几遍，比如 XG-7F3AR2-8-5-7-2（practice.py code 认得）
+  function shortCode(s) {
+    var m = /^(.*)-(\d{1,3})$/.exec(D.session), base = m ? m[1] : D.session;
+    return "XG-" + base.slice(-4).toUpperCase() + (m ? "R" + m[2] : "") + "-" + s.total + "-" + s.firstTryCorrect + "-" + s.finalCorrect + "-" + s.hints;
+  }
   function b64url(bytes) {
     var bin = ""; for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -1256,7 +1260,7 @@ function XGPractice(D, PANEL) {
   }
 
   // ---------- 右侧面板：做完自动存进学习档案，再在对话里告诉小高老师
-  var msgSent = false;
+  var msgSent = false, corrected = false;
   function sendLine() {
     var s = trace.summary;
     return "我做完练习了：「" + D.title + "」" + (challenge ? "，共 " + D.items.length + " 问" : "") +
@@ -1309,7 +1313,15 @@ function XGPractice(D, PANEL) {
     t0 = t0 || Date.now();
     modal("sending", '正在存进学习档案<span class="dots"></span>', "小高老师要从学习档案里读这次的记录");
     var atLeast = function (ms) { return new Promise(function (r) { setTimeout(r, Math.max(0, ms - (Date.now() - t0))); }); };
-    saveRecord(30000).then(function () { return atLeast(900); }).then(function () {   // 太快的话动画一闪而过，孩子看不清
+    saveRecord(30000).then(function (r) {
+      // 存档另起了编号（这一份到得晚、编号被别的作答占了）：消息里的路径不对了，补一句更正，小高老师读对那一份
+      var real = r && (r.savedAs || r.session);
+      if (real && real !== D.session && !corrected) {
+        corrected = true;
+        HOST.say("更正：刚才这次练习存成了练习编号 " + real + "，学习记录：学习档案/练习记录/" + real + ".md").catch(function () {});
+      }
+      return atLeast(900);
+    }).then(function () {   // 太快的话动画一闪而过，孩子看不清
       if (btn) btn.innerHTML = icon("i-check") + "已发给小高老师";
       // 学习台里：马上自动回到地图，那一关显示「批改中」，小高老师记好成绩后星星落上去
       modal("done", "小高老师收到了！",

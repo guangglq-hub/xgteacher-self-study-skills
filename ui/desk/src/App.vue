@@ -11,6 +11,7 @@ import SubjectGate from "./components/SubjectGate.vue";
 import MistakeBook from "./components/MistakeBook.vue";
 import NarrowGuard from "./components/NarrowGuard.vue";
 import DeskSheet from "./components/DeskSheet.vue";
+import RecordRescue from "./components/RecordRescue.vue";
 
 const props = defineProps({ boot: Object });   // main.js 里的启动状态：{ status, message, xg, inPanel, desk }
 // 页面上显示的数据：新进度到了先播得星动效，星星落下以后才换上（不是一刷新就突然有了）
@@ -60,14 +61,6 @@ const WAIT_MAX = 3 * 60 * 1000, AFTER_PASS = 60 * 1000;
 const waitObj = () => props.boot.desk && props.boot.desk.state.waiting;
 const waitingId = computed(() => { const w = waitObj(); return w && core.value.findStage(w.id) ? w.id : null; });
 const waitPhase = ref("grading");   // grading 批改中 / failed 这次没过 / checked 已批改
-// 学习记录没存进档案：复制出来，孩子回到对话里粘贴发送（practice.py result 能解）
-const copiedNote = ref("");
-function copyUnsaved() {
-  props.boot.desk.copyUnsaved().then((ok) => {
-    copiedNote.value = ok ? "已复制，回到对话里粘贴发送" : "复制没成功，请家长帮忙";
-    setTimeout(() => { copiedNote.value = ""; }, 4000);
-  });
-}
 function stopWaiting() { if (props.boot.desk) props.boot.desk.state.waiting = null; waitPhase.value = "grading"; }
 watch(() => { const w = waitObj(); return w ? w.at + ":" + w.passed : ""; }, () => {
   const w = waitObj();
@@ -226,10 +219,7 @@ function onKey(e) {
       <div v-if="boot.desk && !sheetOpen" class="desk-actions">
         <button v-if="demo" class="desk-chip" type="button" @click="demo.open = true">再看演示 · {{ demo.title }}</button>
         <button v-if="boot.desk.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">{{ boot.desk.state.chip }}</button>
-        <template v-if="boot.desk.state.unsaved">
-          <button class="desk-chip" type="button" :title="boot.desk.state.unsaved" @click="boot.desk.saveNow()">{{ boot.desk.state.unsaved }} · 再存一次</button>
-          <button class="desk-chip" type="button" @click="copyUnsaved">{{ copiedNote || "复制学习记录" }}</button>
-        </template>
+        <RecordRescue v-if="boot.desk.state.unsaved" :desk="boot.desk" />
       </div>
       <div v-if="toast" class="map-toast">{{ toast }}</div>
       <MistakeBook v-if="mistakesOpen" :core="core" :act="boot.mistake" :save-photo="boot.savePhoto" @close="mistakesOpen = false" />
@@ -242,7 +232,7 @@ function onKey(e) {
   <NarrowGuard v-if="!sheetOpen" :in-panel="!!boot.inPanel">
     <button v-if="demo" class="desk-chip" type="button" @click="demo.open = true">再看演示</button>
     <button v-if="boot.desk?.state.chip" class="desk-chip" type="button" @click="boot.desk.resume()">接着做练习</button>
-    <button v-if="boot.desk?.state.unsaved" class="desk-chip" type="button" @click="boot.desk.saveNow()">记录没存好 · 再存一次</button>
+    <RecordRescue v-if="boot.desk?.state.unsaved" :desk="boot.desk" />
   </NarrowGuard>
 
   <DeskSheet v-if="boot.desk" :open="boot.desk.state.open" :inert="demo?.open"

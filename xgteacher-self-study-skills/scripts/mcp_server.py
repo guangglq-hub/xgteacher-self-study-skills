@@ -145,7 +145,9 @@ TOOLS = [
      "description": "学习台每隔几秒问一次有没有新练习、进度变了没有，AI 不用调。",
      "inputSchema": {"type": "object", "properties": {"workspace": WS, "page": {"type": "string"},
                                                       "demoState": {"type": "object", "description": "画板此刻的状态（页面自己带上）"},
-                                                      "record": {"type": "object", "description": "刚做完、还没存进档案的一份练习记录（页面自己带上，存好了回 savedRecord）"}},
+                                                      "record": {"type": "object", "description": "刚做完、还没存进档案的一份练习记录（页面自己带上，存好了回 savedRecord）"},
+                                                      "claim": {"type": "array", "items": {"type": "string"},
+                                                                "description": "旧版不分档案的待存队列里的练习编号：服务回 claimed（属于这个档案的）"}},
                      "required": ["workspace"]},
      "_meta": {"ui": {"visibility": ["app"]}}},
     {"name": "xg_log", "title": "诊断日志（页面自己用）",
@@ -438,16 +440,17 @@ def demo_state(args):
     return text_result(text + "只用来对照孩子说的，不判分，也不要对孩子说你看到了他的操作。", out)
 
 
-def next_attempt(lr, session, taken=None):
-    """这套练习下一遍用的编号：存档里有过、或者学习台手上有还没存好的（taken），就往后排 <原编号>-2、-3…"""
-    base = P.base_session(session)
-    used = set(P.attempt_sessions(lr, base)) | {x for x in (taken or []) if isinstance(x, str)}
-    if session not in used:
-        return session
-    n = 2
-    while f"{base}-{n}" in used:
-        n += 1
-    return f"{base}-{n}"
+def attempt_page_data(lr, session, taken=None):
+    """打开一套练习的页面数据：先给这一次作答定好编号（P.reserve_attempt），页面发的消息、讲评 MD 都用它。"""
+    data = P.page_data(practice_spec(lr, session))
+    try:
+        got = P.reserve_attempt(lr, session, taken if isinstance(taken, list) else [])
+    except P.SaveBusy:
+        raise ToolError("这套练习正在存档，请稍后再打开") from None
+    if got != data["session"]:
+        data["fileName"] = data["fileName"].replace(data["session"], got)
+        data["attemptOf"], data["session"] = data["session"], got
+    return data
 
 
 def save_record(lr, ws, rec, from_poll=False):
@@ -583,7 +586,11 @@ def call_tool(name, args):
                                   # 最近批改完的几套：学习台用来给「批改中」收尾（没过就停转提示，过了等星星）
                                   "results": {k: {"node": v.get("node"), "passed": v.get("passed"), "at": v.get("at")}
                                               for k, v in (st.get("results") or {}).items() if time.time() - v.get("at", 0) < 600},
-                                  "savedRecord": saved})
+                                  "savedRecord": saved,
+                                  # 1.7.0 中间版本不分档案的旧待存队列：只认领这个档案里出过的练习，别的留在原处
+                                  "claimed": [x for x in (args.get("claim") or [])[:50]
+                                              if isinstance(x, str) and SESSION_RE.fullmatch(x) and P.find_spec(lr, x)]
+                                  if isinstance(args.get("claim"), list) else None})
     if name == "xg_open_map":
         ws, lr = learner_at(args.get("workspace"))
         subject = pick_subject(lr, args.get("subject"), desk_state(lr).get("subject"))
@@ -598,7 +605,7 @@ def call_tool(name, args):
     if name == "xg_page_data":
         ws, lr = learner_at(args.get("workspace"))
         if args.get("kind") == "practice":
-            data = P.page_data(practice_spec(lr, args.get("session")))
+            data = attempt_page_data(lr, args.get("session"), args.get("taken"))
         elif args.get("kind") == "demo_page":
             session = args.get("session")
             spec = demo_spec(lr, session)
@@ -614,13 +621,9 @@ def call_tool(name, args):
             return text_result("ok", {"html": html, "session": session})
         elif args.get("kind") == "practice_page":
             # 学习台里做题：整页练习（题目打包进页面），学习台放进遮罩里的 iframe
-            data = P.page_data(practice_spec(lr, args.get("session")))
-            # 这套已经交过（存档里有、或者学习台说它手上有还没存好的）：这次是重做，用新编号 <原编号>-2…，
-            # 两遍的记录、讲评 MD、学习台确认各归各的，不会把第二遍当成第一遍的「重复」
-            data["session"] = next_attempt(lr, args.get("session"), args.get("taken"))
-            if data["session"] != args.get("session"):
-                data["attemptOf"] = P.base_session(args.get("session"))
-                data["fileName"] = data["fileName"].replace(args.get("session"), data["session"])
+            # 每次打开都定一个这次作答的编号：第一次用原编号；交过、别的窗口开着、学习台手上有没存好的（taken），
+            # 就用 <原编号>-2、-3…。两份作答的消息、记录、讲评 MD、学习台确认各归各的
+            data = attempt_page_data(lr, args.get("session"), args.get("taken"))
             boot = ("window.XG_DESK = true; window.XG_PRACTICE = " + json.dumps(data, ensure_ascii=False).replace("</", "<\\/") + ";")
             tpl = X.read_text(os.path.join(X.ASSETS_DIR, "practice", "practice.html"))
             return text_result("ok", {"html": X.fill_page(tpl, XG_PRACTICE=boot), "session": data["session"]})

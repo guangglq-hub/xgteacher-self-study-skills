@@ -14,7 +14,8 @@ export function useDesk(H, a, onProgress) {
     title: "",            // 遮罩顶栏上的练习名
     waiting: null,        // 做完发出去了、等小高老师批改的那一关（地图上显示「批改中」，星星落下或超时后清掉）
     focus: null,          // 小高老师用 xg_focus 指的那一关 {node, chapter, book, at}：地图切过去、播引导动效
-    unsaved: "",          // 有做完却还没存进档案的记录（或被拒收的）：地图上「再存一次」「复制学习记录」
+    unsaved: "",          // 有做完却还没存进档案的记录（或被拒收的）：地图上的提示
+    records: [],          // 这些记录逐份列出来 {key, session, state: "waiting" | "rejected", error, at}：每份可以再存一次、复制
   });
   let pending = null, loaded = null, loadedNode = null, version = null, autoBack = 0, focusAt = null;
   const finished = {};
@@ -94,10 +95,12 @@ export function useDesk(H, a, onProgress) {
     // 没做完就先回地图：题目留着（不重新加载），地图上一个按钮可以接着做
     if (loaded && !finished[loaded]) desk.chip = "「" + ((pending && pending.title) || "练习") + "」还没做完 · 接着做";
   }
+  // 一次推送用「编号@推送时间」认：同一套做完后小高老师再推一次（at 变了），要再弹出来做第二遍
+  const pushKey = (p) => p.session + "@" + (p.at || "");
   function open(p) {
-    if (loaded === p.session) { show(); return; }
+    if (loaded === pushKey(p)) { show(); return; }
     H.log("学习台：打开推过来的练习 " + p.session);
-    loaded = p.session; loadedNode = p.node || null;
+    loaded = pushKey(p); loadedNode = p.node || null;
     desk.title = p.title || "练习";
     desk.waiting = null;   // 新的一套来了，上一套的「批改中」就不等了
     // 手上还有这套没存好的记录：告诉服务，这次重做换新编号（两遍的记录、确认各归各的）
@@ -126,22 +129,34 @@ export function useDesk(H, a, onProgress) {
     Object.values(raw).forEach((b) => { if (b && b.trace && b.trace.session) out[keyOf(b.trace)] = { ...b, stale: true }; });   // 以前按编号存的也换成按这份作答存
     return out;
   };
-  let outbox = load(OUTBOX);
+  const outbox = load(OUTBOX);
   const rejected = load(REJECTED);
-  // 1.7.0 中间版本的待存记录放在不分档案的 xg-desk-outbox 里：接过来接着送（不是这个档案的，服务会拒收，留在「拒收」里）
-  try {
-    const old = load("xg-desk-outbox");
-    if (Object.keys(old).length) { outbox = { ...old, ...outbox }; store.set("xg-desk-outbox", "{}"); }
-  } catch (e) { /* 读不到旧队列就算了 */ }
+  // 1.7.0 中间版本的待存记录放在不分档案的 xg-desk-outbox 里，看不出是谁的：先问服务哪些是这个档案出过的练习（claim），
+  // 只把那几份接过来送；别的原样留在旧队列里，不在这个档案里显示、复制或提交（可能是另一个孩子的）
+  const LEGACY = "xg-desk-outbox";
+  let legacyAsk = Object.values(load(LEGACY)).map((b) => b.trace.session);
+  function adoptLegacy(mine) {
+    const left = load(LEGACY), take = new Set(mine);
+    Object.entries(left).forEach(([k, b]) => {
+      if (!take.has(b.trace.session)) return;
+      if (!outbox[k]) outbox[k] = b;
+      delete left[k];
+    });
+    try { store.set(LEGACY, JSON.stringify(left)); } catch (e) { /* 写不回去就下次再认领 */ }
+    legacyAsk = [];
+    keepOutbox();
+  }
   const savedNow = {};   // 这一次打开学习台以来存好的：key → { session, saved, markdown }
   const waiters = {};    // 练习页在等存档确认的：key → [{ resolve, reject }]
   function keepOutbox() {
     try { store.set(OUTBOX, JSON.stringify(outbox)); store.set(REJECTED, JSON.stringify(rejected)); } catch (e) { /* 存不下就只留在内存里 */ }
     // 地图上的提示：只算练习页没在等的（练习页自己弹「再存一次」）——上次没送成的、刷新前留下的、被拒收的
-    const left = Object.entries(outbox).filter(([k, b]) => !waiters[k] && (b.stale || b.tries)).length;
-    const bad = Object.keys(rejected).length;
-    desk.unsaved = left || bad ? (left ? "有 " + left + " 份学习记录还没存进档案" : "") + (left && bad ? "，" : "") +
-      (bad ? bad + " 份被存档拒收" : "") : "";
+    const list = Object.entries(outbox).filter(([k, b]) => !waiters[k] && (b.stale || b.tries))
+      .map(([k, b]) => ({ key: k, session: b.trace.session, state: "waiting", error: b.error || "", at: b.at }))
+      .concat(Object.entries(rejected).map(([k, b]) => ({ key: k, session: b.trace.session, state: "rejected", error: b.error || "", at: b.at })))
+      .sort((x, y) => x.at - y.at);
+    desk.records = list;
+    desk.unsaved = list.length ? list.length + " 份学习记录没存好" : "";
   }
   keepOutbox();
   function settle(key, err, res) {
@@ -226,23 +241,27 @@ export function useDesk(H, a, onProgress) {
     },
     close: hide,
   };
-  // 地图上「再存一次」：没存好的马上再送（拒收的不再送，留着给「复制学习记录」）
-  function saveNow() {
-    Object.values(outbox).forEach((b) => { b.nextAt = 0; });
+  // 地图上逐份恢复：「再存一次」——等着存的马上再送，被拒收的重新排进去再送一次（比如家长处理好以后）
+  function saveOne(key) {
+    if (rejected[key] && !outbox[key]) { outbox[key] = { trace: rejected[key].trace, at: rejected[key].at || Date.now() }; delete rejected[key]; }
+    if (outbox[key]) outbox[key].nextAt = 0;
     keepOutbox();
     soon();
   }
-  // 地图上「复制学习记录」：最早那份没存好（或被拒收）的，孩子回到对话里粘贴发送
-  function copyUnsaved() {
-    const list = [...Object.values(outbox), ...Object.values(rejected)].sort((x, y) => x.at - y.at);
-    if (!list.length) return Promise.resolve(false);
-    return copyText(recordText(list[0].trace)).then((ok) => {
-      H.log("学习台：复制没存好的学习记录 " + list[0].trace.session + (ok ? "" : "（没复制成功）"));
+  function saveNow() { Object.keys(outbox).forEach(saveOne); }
+  // 「复制学习记录」：选中的那一份（只有这个档案自己的待存、拒收记录），孩子回到对话里粘贴发送
+  function copyOne(key) {
+    const b = outbox[key] || rejected[key];
+    if (!b) return Promise.resolve(false);
+    return copyText(recordText(b.trace)).then((ok) => {
+      H.log("学习台：复制没存好的学习记录 " + b.trace.session + (ok ? "" : "（没复制成功）"));
       return ok;
     });
   }
-  // 有还没存好的记录的那一套：不再当成新推来的题重新打开（刷新后会把空白的题又弹出来，孩子再做一遍就成了另一份）
-  const unsavedSession = (s) => [...Object.values(outbox), ...Object.values(rejected)].some((b) => b.trace.session === s);
+  // 有还没存好的记录的那一套（按原编号比：重做的一遍 p…-2 也算这一套）：不再当成新推来的题重新打开
+  // （刷新后会把空白的题又弹出来，孩子再做一遍就成了另一份）
+  const baseOf = (s) => String(s || "").replace(/-\d{1,3}$/, "");
+  const unsavedSession = (s) => [...Object.values(outbox), ...Object.values(rejected)].some((b) => baseOf(b.trace.session) === baseOf(s));
 
   function refreshMap() {
     H.callTool("xg_page_data", { kind: "map", workspace: a.workspace, subject: a.subject, page: PAGE_VERSION }, 30000, true)
@@ -266,10 +285,12 @@ export function useDesk(H, a, onProgress) {
     // 一次带一份还没存好的记录（练习页在等的先带，其次先做完的先带；刚失败过的隔一会儿再带）
     const hit = due(), key = hit && hit[0], box = hit && hit[1];
     if (box) args.record = box.trace;
+    if (legacyAsk.length) args.claim = legacyAsk;
     H.callTool("xg_desk_poll", args, box ? 12000 : 8000, true).then((res) => {
       fast = true;
       if (live) demoDelivered = report;
       const s = res.structuredContent || {};
+      if (args.claim && Array.isArray(s.claimed)) adoptLegacy(s.claimed);
       // 确认要和带去的这一份对得上（编号 + 开始时间）：别拿上一遍的「存好了」告诉这一遍
       const sr = s.savedRecord;
       const mine = box && sr && sr.session === box.trace.session && (!("startedAt" in sr) || (sr.startedAt || "") === (box.trace.startedAt || ""));
@@ -288,7 +309,7 @@ export function useDesk(H, a, onProgress) {
         settle(key, new Error(sr.error || "存档拒收了这份记录"));
       } else if (box) {
         // 没存上（正在别处存、写文件失败、服务没回 savedRecord）：留着，隔一会儿再带
-        if (sr && sr.error) H.log("学习台：练习记录这次没存上：" + sr.error);
+        if (sr && sr.error) { H.log("学习台：练习记录这次没存上：" + sr.error); box.error = sr.error; }
         box.tries = (box.tries || 0) + 1;
         box.nextAt = Date.now() + Math.min(30000, 3000 * box.tries);
         keepOutbox();
@@ -303,7 +324,7 @@ export function useDesk(H, a, onProgress) {
       const newFocus = s.focus && s.focus.at !== focusAt;
       if (newFocus) { focusAt = s.focus.at; desk.focus = { ...s.focus }; }
       // 新推来的一套（不是正在做、也没做完的）：直接盖上来
-      const newPractice = pending && !finished[pending.session] && loaded !== pending.session && !unsavedSession(pending.session);
+      const newPractice = pending && !finished[pushKey(pending)] && loaded !== pushKey(pending) && !unsavedSession(pending.session);
       const hadDemo = !!desk.demo;
       syncDemo(s, newFocus || newPractice);
       if (hadDemo && !desk.demo) pushContext();
@@ -318,5 +339,5 @@ export function useDesk(H, a, onProgress) {
   }
   poll();
 
-  return { desk, hide, resume, refreshMap, saveNow, copyUnsaved };
+  return { desk, hide, resume, refreshMap, saveNow, saveOne, copyOne };
 }

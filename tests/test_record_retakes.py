@@ -77,7 +77,7 @@ class Retakes(Base):
         self.assertEqual(out["attemptOf"], self.session)
         self.assertEqual(out["evaluation"]["finalRate"], 0.5)
         self.assertEqual(md_score(out["markdown"]), (2, 4))
-        self.assertIn("重做的第 2 遍", read(out["markdown"]))
+        self.assertIn(f"之前已经交过 1 份（练习编号 {self.session}", read(out["markdown"]))
         self.assertEqual(X.read_json(first["saved"]), long_trace(self.session))   # 第一遍原样
         self.assertEqual(md_score(first["markdown"]), (4, 4))
         # 两遍各自 review：成绩和讲评 MD 对得上
@@ -228,15 +228,16 @@ class DeskRetakeServer(Base):
         return sc["session"], data
 
     def test_reopened_sheet_gets_a_new_number_and_saves_apart(self):
-        self.assertEqual(self.page()[0], self.session)                           # 没交过：原编号
-        s, data = self.page(taken=[self.session])                               # 学习台手上有这套没存好的：换新编号
+        self.assertEqual(self.page()[0], self.session)                           # 第一次打开：原编号
+        s, data = self.page()                                                   # 第二个窗口也打开同一套（第一份还没交）：另一个编号
         self.assertEqual((s, data["attemptOf"]), (f"{self.session}-2", self.session))
         self.assertIn(f"{self.session}-2", data["fileName"])
+        self.assertEqual(self.page(taken=[f"{self.session}-3"])[0], f"{self.session}-4")   # 学习台手上有没存好的：也不用它的编号
         self.call("xg_open_practice", workspace=self.home, session=self.session)
         first = long_trace(self.session)
         sc = self.call("xg_desk_poll", workspace=self.home, record=first)["structuredContent"]["savedRecord"]
         self.assertEqual(sc["startedAt"], first["startedAt"])                   # 确认里带回开始时间：学习台按这一份作答认
-        self.assertEqual(self.page()[0], f"{self.session}-2")                   # 已经交过：再开就是第 2 遍
+        self.assertEqual(self.page()[0], f"{self.session}-3")                   # 交过、开过的编号都不再给（-3 只是那一次学习台手上有）
         tr2 = second_try(long_trace(f"{self.session}-2"))
         tr2["attemptOf"], tr2["attempt"] = self.session, 2
         st = self.call("xg_desk_poll", workspace=self.home, record=tr2)["structuredContent"]
@@ -249,7 +250,7 @@ class DeskRetakeServer(Base):
         # 页面没换编号、学习台也不知道（最坏的情况）：同一编号、开始时间不同，存档自己另起第 3 遍，不拒收、不覆盖
         tr3 = second_try(long_trace(self.session), started="2026-12-14T11:00:00.000Z")
         sr = self.call("xg_desk_poll", workspace=self.home, record=tr3)["structuredContent"]["savedRecord"]
-        self.assertEqual((sr["session"], sr["savedAs"]), (self.session, f"{self.session}-3"))
+        self.assertEqual((sr["session"], sr["savedAs"]), (self.session, f"{self.session}-5"))   # 不占别的窗口已经拿到的编号
         self.assertIn("saved", sr)
 
 
@@ -306,7 +307,7 @@ const settled = (p) => p.then((r) => ({ ok: r }), (e) => ({ err: e.message }));
   // 网通了：第一遍补送成功
   reply = (ws, name, args) => args.record ? { savedRecord: { session: args.record.session, startedAt: args.record.startedAt,
     saved: "学习档案/records/" + args.record.startedAt + ".json", markdown: "md" } } : {};
-  A.d.saveNow();
+  A.d.saveOne("p1@s1");
   await sleep(500);
   const firstSaved = Object.keys(JSON.parse(saved["xg-desk-outbox:/ws"] || "{}")).length === 0;
   // 第二遍（同一编号、不同的开始时间和答案）：服务先回了一条第一遍的确认（迟到的），又明确拒收第二遍
@@ -323,7 +324,7 @@ const settled = (p) => p.then((r) => ({ ok: r }), (e) => ({ err: e.message }));
     rejected: Object.keys(JSON.parse(saved["xg-desk-rejected:/ws"] || "{}")) }));
 """)
         self.assertEqual(r["reopened"], 0)                     # 还没存好的那套：刷新后不再弹出空白题
-        self.assertIn("还没存进档案", r["chip"])                # 地图上告诉孩子有记录没存好（可以再存一次、复制）
+        self.assertIn("份学习记录没存好", r["chip"])                # 地图上告诉孩子有记录没存好（可以再存一次、复制）
         self.assertTrue(r["firstSaved"])
         self.assertEqual(r["second"], {"err": "和已经存好的那份冲突"})   # 不拿第一遍的确认说「收到了」
         self.assertEqual(r["first"]["ok"]["saved"], "学习档案/records/s1.json")
@@ -340,7 +341,7 @@ const settled = (p) => p.then((r) => ({ ok: r }), (e) => ({ err: e.message }));
   const A = open("/ws");
   await sleep(300);
   const open2 = calls.find((c) => c.name === "xg_page_data" && c.args.kind === "practice_page");
-  const copied = await A.d.copyUnsaved().catch((e) => "err:" + e.message);
+  const copied = await A.d.copyOne("p1@s1").catch((e) => "err:" + e.message);
   console.log(JSON.stringify({ taken: open2 && open2.args.taken, session: open2 && open2.args.session, copied, copiedText }));
 """)
         self.assertEqual(r["session"], "p2")

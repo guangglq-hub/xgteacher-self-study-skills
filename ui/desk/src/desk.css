@@ -280,6 +280,24 @@ html:has(.desk-overlay:not([hidden])) body { overflow: hidden; }
 .desk-chip::before { content: ""; display: inline-block; width: 8px; height: 8px; background: var(--yellow); margin-right: 8px; vertical-align: 1px; }
 @media (prefers-reduced-motion: reduce) { .desk-overlay .sheet, .desk-chip { animation: none; } }
 
+/* ---------- 没存好的学习记录：一个小按钮，点开逐份列出（再存一次 / 复制学习记录） ---------- */
+.rescue { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 100%; }
+.rescue-card { width: min(400px, calc(100vw - 32px)); max-height: min(320px, 55vh); overflow: auto; background: var(--white);
+               border: 1.5px solid var(--navy); box-shadow: 0 12px 28px rgba(7,26,58,.28); padding: 10px 12px; text-align: left; }
+.rescue-tip { margin: 0 0 8px; font-size: 13px; line-height: 1.5; color: var(--navy); }
+.rescue-card ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.rescue-card li { border-top: 1px dashed rgba(7,26,58,.25); padding-top: 8px; display: grid; gap: 2px; }
+.rr-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.rr-head b { font: 600 12px var(--mono); overflow-wrap: anywhere; }
+.rr-state { flex: none; font-size: 12px; padding: 1px 6px; background: var(--yellow); color: var(--navy); }
+.rr-state.rejected { background: #a53b32; color: var(--white); }
+.rescue-card small { font-size: 12px; color: var(--muted); }
+.rescue-card .rr-err { color: #a53b32; overflow-wrap: anywhere; }
+.rr-act { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.rr-act button { border: 1.5px solid var(--navy); background: var(--navy); color: var(--white); font-size: 13px; font-weight: 700; padding: 5px 10px; cursor: pointer; }
+.rr-act button.ghost { background: var(--white); color: var(--navy); }
+.narrow .rescue-card { max-height: 40vh; }
+
 /* ---------- 错题本：顶栏最右的按钮 + 盖在地图上的一层 ---------- */
 .mb-open { flex: 0 0 auto; border: 1.5px solid var(--navy); background: var(--white); padding: 5px 12px 4px; cursor: pointer; text-align: left; }
 .mb-open b { display: block; font-size: 15px; line-height: 1.25; }
