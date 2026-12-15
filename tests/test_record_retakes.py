@@ -334,7 +334,7 @@ const settled = (p) => p.then((r) => ({ ok: r }), (e) => ({ err: e.message }));
     def test_reopening_a_sheet_tells_the_server_what_is_still_unsaved(self):
         r = self.desk_js("""
   // 上次没存好的一份留在本地；这次一打开，服务一时存不上它，同时小高老师推来了一套新的
-  saved["xg-desk-outbox:/ws"] = JSON.stringify({ "p1@s1": { trace: T("p1", "s1"), at: 1 } });
+  saved["xg-desk-outbox:/ws"] = JSON.stringify({ "p1@s1": { trace: T("p1", "s1"), at: 1, ok: true } });
   reply = (ws, name, args) => name === "xg_desk_poll"
     ? { pending: { session: "p2" }, savedRecord: args.record ? { session: "p1", startedAt: "s1", error: "正在存", retry: true } : null }
     : { html: "<p>", session: args.session };

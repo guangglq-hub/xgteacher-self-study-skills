@@ -297,6 +297,11 @@ html:has(.desk-overlay:not([hidden])) body { overflow: hidden; }
 .rr-act button { border: 1.5px solid var(--navy); background: var(--navy); color: var(--white); font-size: 13px; font-weight: 700; padding: 5px 10px; cursor: pointer; }
 .rr-act button.ghost { background: var(--white); color: var(--navy); }
 .narrow .rescue-card { max-height: 40vh; }
+/* 窄栏：底部的品牌不压在「收起」按钮上——有恢复入口时品牌回到正常排版里，卡片展开时收起左边的示意图腾地方 */
+.narrow .rescue { margin-bottom: 34px; }
+.narrow:has(.rescue) .narrow-brand { position: static; }
+.narrow:has(.rescue) .rescue { margin-bottom: 0; }
+.narrow:has(.rescue-card) .narrow-art { display: none; }
 
 /* ---------- 错题本：顶栏最右的按钮 + 盖在地图上的一层 ---------- */
 .mb-open { flex: 0 0 auto; border: 1.5px solid var(--navy); background: var(--white); padding: 5px 12px 4px; cursor: pointer; text-align: left; }

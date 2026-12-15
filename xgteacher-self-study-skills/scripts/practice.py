@@ -1201,7 +1201,8 @@ def _save_locked(lr, trace, session, base, spec, fp, lock_wait):
                         lr.save()
                 mark("evidence")
             if "desk" in shared:
-                note_desk_result(lr, target, trace.get("node"), ev.get("passed"), also=[session, base])
+                note_desk_result(lr, target, trace.get("node"), ev.get("passed"), also=[session],
+                                 since=_opened_at(lr, target) or _opened_at(lr, session) or _epoch(trace.get("startedAt")))
                 mark("desk")
             if "mistakes" in shared:
                 notes = mistake_notes(lr, trace, spec, refresh=False)
@@ -1248,15 +1249,32 @@ def mistake_notes(lr, trace, spec, refresh=True):
                                  "（审题不清 / 概念误解 / 思路错误 / 方法不对 / 计算粗心 / 未思考）。已经初判过的看一眼对不对"}}
 
 
-def note_desk_result(lr, session, node, passed, also=()):
-    """这套练习批改完了：学习台不再弹它，并且记下过没过——学习台上那一关的「批改中」据此收尾
-    （没过：停转、提示「这次没过」；过了：等小高老师记新状态、星星落下）。学习台的状态在 学习档案/.xg-desk.json（mcp_server.py 也写）。"""
+def _epoch(iso):
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _opened_at(lr, session):
+    """这一份作答是什么时候打开的（reserve_attempt 记的）。"""
+    hit = [o.get("at") for o in (X.load_json(_opened_path(lr, base_session(session))) or {}).get("opened", []) if o.get("session") == session]
+    return hit[-1] if hit else None
+
+
+def note_desk_result(lr, session, node, passed, also=(), since=None):
+    """这一份作答批改完了：记下过没过——学习台上那一关的「批改中」据此收尾
+    （没过：停转、提示「这次没过」；过了：等小高老师记新状态、星星落下）。学习台的状态在 学习档案/.xg-desk.json（mcp_server.py 也写）。
+    结果只记在这一份作答自己的编号下（also 只放页面等的那个编号，存档另起编号时用）：两个窗口同时做同一套，
+    第二份的成绩不会写到第一份头上。待做任务按原编号和推送时间收：这一份是在那次推送之后打开的才算做完了它，
+    更晚的新推送不会被旧作答清掉（since 是这一份打开 / 开始的时间，不知道就照旧收）。"""
     path = os.path.join(lr.dir, ".xg-desk.json")
     if not os.path.isdir(lr.dir):
         return
     st = X.load_json(path) or {}
-    names = list(dict.fromkeys([session, *[x for x in also if x]]))   # 重做的一遍：学习台按它打开时的编号等结果
-    if (st.get("pending") or {}).get("session") in names:
+    names = list(dict.fromkeys([session, *[x for x in also if x]]))
+    p = st.get("pending") or {}
+    if p and base_session(p.get("session")) == base_session(session) and (since is None or since >= p.get("at", 0)):
         st["pending"] = None
     st["done"] = [s for s in (st.get("done") or []) if s not in names][-49:] + names
     res = st.get("results") or {}
@@ -1264,6 +1282,25 @@ def note_desk_result(lr, session, node, passed, also=()):
         res[n] = {"node": node, "passed": passed, "at": time.time(), "savedAs": session}
     st["results"] = dict(sorted(res.items(), key=lambda kv: kv[1].get("at", 0))[-20:])   # 只留最近 20 套
     X.save_json(path, st)
+
+
+def _diag_baseline(lr, book, skip):
+    """这一册还没有「现在生效的摸底」记录（从 1.7.0 升级上来、以前的版本存摸底时就写了进度）：
+    用档案里已经存好的摸底里做得最晚的那次当基准，比它早做的晚到记录不改进度。"""
+    best = {}
+    for path in glob.glob(os.path.join(lr.records_dir, "*-diagnose-*.json")):
+        try:
+            t = X.read_json(path)
+        except (json.JSONDecodeError, OSError):
+            continue
+        s = str(t.get("session") or "")
+        st = save_state(lr, s)
+        if t.get("step") != "diagnose" or s == skip or not t.get("startedAt") or (st and not st.get("done")):
+            continue
+        if book in {X.book_of(it.get("node")) for it in t.get("items") or [] if isinstance(it, dict) and it.get("node")}:
+            if t["startedAt"] > best.get("startedAt", ""):
+                best = {"startedAt": t["startedAt"], "session": s}
+    return best
 
 
 def apply_diagnosis_from(lr, ev, started=None, session=None):
@@ -1281,7 +1318,7 @@ def apply_diagnosis_from(lr, ev, started=None, session=None):
     live_path = os.path.join(lr.dir, SAVE_DIR, "摸底生效.json")
     live = X.load_json(live_path) or {}
     for book, ns in by_book.items():
-        cur = live.get(book) or {}
+        cur = live.get(book) or _diag_baseline(lr, book, session)
         if started and cur.get("startedAt") and started < cur["startedAt"]:
             done.append({"book": book, "skipped": f"这一次摸底比现在生效的那次（练习编号 {cur.get('session')}）做得早，"
                                                   "是晚到的旧记录：只留作历史，没有改进度"})

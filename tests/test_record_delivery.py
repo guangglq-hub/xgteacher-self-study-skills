@@ -196,6 +196,7 @@ class DeskArchive(Base):
     def test_poll_carries_the_record_into_the_archive(self):
         self.call("xg_open_practice", workspace=self.home, session=self.session)
         self.assertEqual(self.call("xg_desk_poll", workspace=self.home)["structuredContent"]["pending"]["session"], self.session)
+        self.call("xg_page_data", kind="practice_page", workspace=self.home, session=self.session)   # 学习台打开这套（定下作答编号）
         tr = long_trace(self.session, self.node)
         sc = self.call("xg_desk_poll", workspace=self.home, record=tr)["structuredContent"]
         self.assertEqual(sc["savedRecord"]["session"], self.session)

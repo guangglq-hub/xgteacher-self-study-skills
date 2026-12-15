@@ -206,7 +206,7 @@ class DeskClient(unittest.TestCase):
 
     def test_unsaved_second_try_blocks_reopening_its_sheet(self):
         r = self.desk_js("""
-  saved["xg-desk-outbox:/ws"] = JSON.stringify({ "p1-2@s2": { trace: T("p1-2", "s2"), at: 1 } });
+  saved["xg-desk-outbox:/ws"] = JSON.stringify({ "p1-2@s2": { trace: T("p1-2", "s2"), at: 1, ok: true } });
   reply = (ws, name, args) => name === "xg_desk_poll"
     ? { pending: { session: "p1", at: 5 }, savedRecord: args.record ? { session: "p1-2", startedAt: "s2", error: "忙", retry: true } : null }
     : { html: "<p>", session: args.session };
@@ -218,9 +218,9 @@ class DeskClient(unittest.TestCase):
 
     def test_each_unsaved_record_can_be_retried_or_copied(self):
         r = self.desk_js("""
-  saved["xg-desk-outbox:/ws"] = JSON.stringify({ "p1@s1": { trace: T("p1", "s1"), at: 1 } });
-  saved["xg-desk-rejected:/ws"] = JSON.stringify({ "p2@s2": { trace: T("p2", "s2"), at: 2, error: "冲突" },
-                                                   "p3@s3": { trace: T("p3", "s3"), at: 3, error: "冲突" } });
+  saved["xg-desk-outbox:/ws"] = JSON.stringify({ "p1@s1": { trace: T("p1", "s1"), at: 1, ok: true } });
+  saved["xg-desk-rejected:/ws"] = JSON.stringify({ "p2@s2": { trace: T("p2", "s2"), at: 2, error: "冲突", ok: true },
+                                                   "p3@s3": { trace: T("p3", "s3"), at: 3, error: "冲突", ok: true } });
   reply = (ws, name, args) => name !== "xg_desk_poll" || !args.record ? {} :
     { savedRecord: { session: args.record.session, startedAt: args.record.startedAt, error: "断网", retry: true } };
   const A = open("/ws");
