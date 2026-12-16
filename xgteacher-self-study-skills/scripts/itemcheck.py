@@ -202,13 +202,14 @@ def convention_missing(it):
 UP = r"(?:涨|上涨|增加|增长|提高|提价|升高|多了)"
 DOWN = r"(?:跌|下跌|减少|下降|降低|降价|少了)"
 SAME_PCT = re.compile(rf"{UP}了?\s*(\d+(?:\.\d+)?)\s*[%％].*?{DOWN}了?\s*\1\s*[%％]|{DOWN}了?\s*(\d+(?:\.\d+)?)\s*[%％].*?{UP}了?\s*\2\s*[%％]")
-UNCHANGED = re.compile(r"不涨不跌|不变|没变|没有变|回到原|和原来一样|保持不变|相互抵消|抵消了|0\s*[%％]")
+UNCHANGED = re.compile(r"不涨不跌|不变|没变|没有变|回到原|和原来一样|保持不变|相互抵消|抵消了|(?<![\d.])0+(?:\.0+)?\s*[%％]")
 
 
 def same_percent_trap(it):
     """题目把「先涨 a% 再跌 a%」当成不变：是对的那一边说成了不变。返回出错的说法（没问题返回 None）。"""
     q = str(it.get("q", ""))
-    if not SAME_PCT.search(q):
+    change = SAME_PCT.search(q)
+    if not change or not re.search(r"[1-9]", change[1] or change[2]):
         return None
     t, ans, opts = it.get("type"), it.get("answer"), [str(o) for o in it.get("options") or []]
     if t == "truefalse" and ans is True and UNCHANGED.search(q):
@@ -430,14 +431,27 @@ def unknown_problem(it, warnings=None):
             return "答案等号前的字母要和 var 一致。"
         var = next(iter(named))
     shown = "、".join(map(str, answers))
-    eqs = problem_equations(q)
+    equations_in_text = problem_equations(q)
+    # 共用情境的「t = 0 时出发」不能用来检验另一个时刻。与 verified_var 采用同一口径。
+    eqs = [e for e in equations_in_text if not e[4]]
     # 只限制明确要求解一个未知数的题。给出方程求另一个式子时仍允许 var 为空。
-    if SOLVE_ASK.search(q) and len(eqs) == 1 and len(eqs[0][3]) == 1 and not eqs[0][4]:
+    if SOLVE_ASK.search(q) and len(eqs) == 1 and len(eqs[0][3]) == 1:
         target = next(iter(eqs[0][3]))
         if var is not None and var != target and not re.search(r"(?:求|计算|算出)(?!解|方程)[^，。；]*[+−\-*/×÷²³]", q):
             return f'方程求的是 {target}，请写 "var": "{target}" 并核对答案。'
     if isinstance(var, str) and var:
         mine = [e for e in eqs if e[3] == {var}]
+        given = [e for e in equations_in_text if e[4] and e[3] == {var}]
+        if not mine and given:
+            # 「已知 x = 3，求 2x + 1」里 x 固定不变。「t = 0 时出发」只给了时刻，
+            # 即使题里另写了位置表达式 3t − 6，也不能把所有 t 都固定在出发时刻。
+            timed = any(re.search(re.escape(e[0]) + r"\s*(?:秒|分钟?|小时)?时", q) for e in given) and (
+                MOTION_EVENT.search(q) or re.search(r"出发|启程|开始运动", q))
+            if not timed and var in algebra_letters(q) and not any(all(holds(e, var, n) for n in nums) for e in given):
+                return f'var 写的是 {var}，可答案 {shown} 代入已知条件不成立。求式子的值请写 "var": ""。'
+            if warnings is not None:
+                warnings.append(f'{it.get("_where", "本题")}：{given[0][0]} 是题中给出的条件，请按完整题意复核 {var}={shown}。')
+            return None
         outcomes = [[holds(e, var, n) for n in nums] for e in mine]
         if outcomes and all(None not in row for row in outcomes) and not any(all(row) for row in outcomes):
             return (f"var 写的是 {var}，可答案 {shown} 代入「{'」「'.join(e[0] for e in mine)}」不成立。"
@@ -460,16 +474,26 @@ def unknown_problem(it, warnings=None):
 
 # 忽略空格后，离子电荷在式末或连接符之前（Na+ + Cl-）。HCl + NaOH 中的 + 是连接符。
 CHEM_PLAIN = re.compile(r"[A-Za-z)\]₀-₉]\d|[A-Za-z)\]\d₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹][+\-−](?=$|[+=＝→⇌]|\((?:aq|[slg])\))")
+# 元素或原子团右上角的数字应带电荷符号。离子 Fe²⁺、SO₄²⁻ 和单位 cm³ 都应通过。
+CHEM_BAD_MARK = re.compile(
+    r"(?:[A-Z][a-z]?|[)\]₀-₉])[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?![⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻])"
+    r"|(?:^|[+=→⇌·])[₀-₉]|⁺(?=[A-Z\d])"
+)
+SCIENTIFIC = re.compile(r"[+\-−]?(?:\d+(?:\.\d*)?|\.\d+)[Ee][+\-−]?\d+")
 
 
 def chem_plain(it):
-    """化学填空的答案没写规范角标（H2O、Fe2+、Na+、cm3）：返回第一处，没问题返回 None。
-    规范写法 H₂O、Fe²⁺ 才能按位置判（孩子直接打 H2O 照样算对，写了角标的按位置判），普通数字分不清下标、电荷和系数。"""
-    if it.get("_subject") != "chemistry" or it.get("type") != "fill":
+    """检查化学填空和解答题结果栏的每个标准答案、单位。学生用键盘打普通数字的规则不变。"""
+    if it.get("_subject") != "chemistry" or it.get("type") not in ("fill", "solve") or it.get("answer") is None:
         return None
-    for a in (it.get("answer") if isinstance(it.get("answer"), list) else [it.get("answer")]):
-        if CHEM_PLAIN.search(re.sub(r"\s+", "", str(a))):
+    answers = it["answer"] if isinstance(it["answer"], list) else [it["answer"]]
+    for a in answers:
+        s = re.sub(r"\s+", "", str(a))
+        if not SCIENTIFIC.fullmatch(s) and (CHEM_PLAIN.search(s) or CHEM_BAD_MARK.search(s)):
             return str(a)
+    unit = re.sub(r"\s+", "", str(it.get("unit") or ""))
+    if CHEM_PLAIN.search(unit) or re.search(r"m[₀-₉]", unit):
+        return str(it["unit"])
     return None
 
 

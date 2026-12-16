@@ -110,7 +110,7 @@ class FillKeys(unittest.TestCase):
 
     def pad(self, item, stage):
         js = ("const D = {stage: " + json.dumps(stage) + "};\n"
-              + page_js("STAGE_KEYS", "CHEM_SUBS", "subjectOf", "caseOn", "fillPad")
+              + page_js("STAGE_KEYS", "CHEM_SUBS", "subjectOf", "caseOn", "toNum", "fillPad")
               + "const it = " + json.dumps(item, ensure_ascii=False) + ";\n"
               + "process.stdout.write(JSON.stringify(fillPad(it, [].concat(it.answer).map(String))));")
         p = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=30)
@@ -123,6 +123,8 @@ class FillKeys(unittest.TestCase):
         self.assertTrue(got["chem"])
         number = self.pad({"type": "fill", "answer": "18", "node": "chemistry_9a_rjb_cpt181"}, "junior")
         self.assertEqual((number["keys"], number["chem"], number["numeric"]), (None, False, True))
+        scientific = self.pad({"type": "fill", "answer": 1e-10, "node": "chemistry_xzxbx1_rjb_cpt129"}, "senior")
+        self.assertFalse(scientific["chem"])
 
     def test_junior_keys_do_not_spell_the_answer(self):
         got = self.pad({"type": "fill", "answer": "a+b", "node": "math_7a_rjb_cpt8"}, "junior")

@@ -37,8 +37,8 @@ import update as U  # noqa: E402
 import connect as C  # noqa: E402
 import mistakes as M  # noqa: E402
 
-DIAG_ALGO = 5        # 摸底进度算法。2：按单元合并；3：直接作答优先；4：摸底不算学习证据；5：未通过的跳关也不保护旧进度。
-DIAG_MIGRATION = 3   # 旧档下次存记录时校正一次。3：解除未通过跳关的证据关联后重算；新档直接使用当前版本。
+DIAG_ALGO = 6        # 摸底进度算法。4：摸底不算学习证据；5：未通过的跳关不保护旧进度；6：消错题也不锁定摸底结果。
+DIAG_MIGRATION = 4   # 旧档下次存练习记录时备份并校正一次；新档直接使用当前版本。
 GRADE_CN = "零一二三四五六七八九十"
 
 
@@ -102,9 +102,7 @@ def subject_tabs(lr):
         info = lr.profile["subjects"].get(subj)
         t = {"id": subj, "name": g.name}
         if info:
-            # 和地图上这一册的计数一致（地图上也算从别册借来的先修关）
-            ids = {st["id"] for ch in (g.book_map(info["book"]) or {"chapters": []})["chapters"] for st in ch["stages"]}
-            lit, total = sum(1 for i in ids if lr.done(i)), len(ids)
+            lit, total = X.book_progress(g, lr, info["book"])
             t.update(state="ready" if is_diagnosed(info) else "diagnose", book=info["book"],
                      bookName=g.book[info["book"]]["short"], lit=lit, total=total)
         elif start <= grade and (grade >= 10 or X.book_for_grade(g, grade, lr.profile.get("term", "上"))):
@@ -390,7 +388,7 @@ def cmd_set(a, lr):
     hist.append({"state": a.state, "date": X.today(), **({"note": a.note} if a.note else {})})
     it.update({"state": a.state, "date": X.today(), "history": hist[-10:]})
     if a.evidence:
-        it.setdefault("evidence", []).append(a.evidence)
+        X.add_evidence(it, a.evidence)
     # 明确设的状态是正式的：去掉「建档预估」的标记，记下来源（真学过的 learning，其他人工设的 manual），之后摸底、重加科目都不会改它
     it.pop("provisional", None)
     it["source"] = "learning" if a.state in LEARNED or learning_evidence(it) else "manual"
@@ -492,8 +490,9 @@ SOURCES = ("enrollment", "diagnosis", "learning", "manual")
 
 
 def learning_evidence(it):
-    """真实学习的证据：摸底记录（records/xg-…-diagnose-….json，1.7.1 测试版给整卷写了 node 的摸底会记进来）不算。"""
-    return [e for e in it.get("evidence") or [] if not re.search(r"-diagnose-[^/\\]*\.json$", str(e))]
+    """旧版会把摸底和消错题整卷挂到一个知识点。保留记录，但它们不能锁住此前的摸底推断。"""
+    return [e for e in it.get("evidence") or [] if not re.search(
+        r"(?:^|[/\\])xg-[A-Za-z0-9_]+-(?:diagnose|redo)-[A-Za-z0-9_-]+\.json$", str(e))]
 
 
 def node_source(it):
@@ -676,7 +675,7 @@ def cmd_unit(a, lr):
     u.setdefault("history", []).append({"mark": a.mark, "date": X.today(), **({"note": a.note} if a.note else {})})
     u["history"] = u["history"][-10:]
     if a.evidence:
-        u.setdefault("evidence", []).append(a.evidence)
+        X.add_evidence(u, a.evidence)
     lr.save()
     X.emit({"ok": True, "unit": a.chapter, "name": g.name_of(a.chapter), "marks": {m: u[m] for m in UNIT_MARKS if u.get(m)},
             "maps": refresh_maps(lr, [g.subject])})
@@ -779,7 +778,7 @@ def cmd_record(a, lr):
     path = os.path.join(lr.records_dir, name)
     X.save_json(path, {"schema": "xg-record/1", "kind": a.kind, "node": a.node, "at": X.now_iso(), **body})
     if a.node and a.node in lr.progress["items"]:
-        lr.progress["items"][a.node].setdefault("evidence", []).append("records/" + name)
+        X.add_evidence(lr.progress["items"][a.node], "records/" + name)
         lr.save()
     X.emit({"ok": True, "path": path})
 

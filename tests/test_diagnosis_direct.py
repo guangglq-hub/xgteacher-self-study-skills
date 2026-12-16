@@ -169,7 +169,7 @@ class OldTestBuild(LegacyCase):
         self.submit(t)   # 交一份别的知识点的普通练习
         self.assertEqual(self.progress()[NODE]["state"], "none")
         self.assertEqual(self.lit_in_unit2(), (12, 13))
-        self.assertEqual(R.read(self.arc / "progress.json")["diagnosisByBook"][BOOK]["algorithmVersion"], 5)
+        self.assertEqual(R.read(self.arc / "progress.json")["diagnosisByBook"][BOOK]["algorithmVersion"], 6)
 
 
 class OldSkipBuild(LegacyCase):

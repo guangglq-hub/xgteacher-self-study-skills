@@ -569,7 +569,8 @@ function XGPractice(D, PANEL) {
   function fillPad(it, answers) {
     var all = answers.join(""), stage = it.stage || D.stage, cs = caseOn(it);
     if (subjectOf(it) === "chemistry") {
-      return { numeric: /^[\d\s.\/]*$/.test(all), expr: false, keys: null, chem: it.pad !== false && /[A-Za-z]/.test(all) };
+      var numbers = answers.every(function (a) { return toNum(String(a).trim()) !== null; });
+      return { numeric: numbers && !/[eE]/.test(all), expr: false, keys: null, chem: !numbers && it.pad !== false && /[A-Za-z]/.test(all) };
     }
     var numeric = /^[\d\s.\/:+\-−×÷=]*$/.test(all), exprOk = /^[\d\sa-zA-Z.\/+\-−×÷=()²³√π^*:]*$/.test(all);
     if (it.pad === false || !(numeric || exprOk)) return { numeric: false, expr: false, keys: null };
@@ -611,19 +612,33 @@ function XGPractice(D, PANEL) {
     if (/[A-Z]/.test(item["var"] || "")) return true;
     return [].concat(item.answer).some(function (a) { return /[A-Z]/.test(String(a)); });
   }
-  function normAns(s, keepCase, chem) {
+  function normAns(s, keepCase) {
     // 全角转半角（x＝11 → x=11），化学下标转普通数字（H₂O → H2O）；代数式：x^2、x**2 都当 x²；8*x、8×x 都当 8x；减号各种写法统一
-    // 化学题的上标也转成普通字符（SO₄²⁻ 和 SO42- 一样，Na⁺ 和 Na+ 一样）；数学题的 ² ³ 留着（x² 不是 x2）
+    // 化学题的角标另由 chemTokens 核对位置。数学题的 ² ³ 留着（x² 不是 x2）
     var t = String(s).trim().replace(/[！-～]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xfee0); })
       .replace(/[₀-₉]/g, function (c) { return String(c.charCodeAt(0) - 0x2080); });
-    if (chem) t = t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/g, function (c) { var k = "⁰¹²³⁴⁵⁶⁷⁸⁹".indexOf(c); return k >= 0 ? String(k) : c === "⁺" ? "+" : "-"; });
     if (!keepCase) t = t.toLowerCase();
     return t.replace(/\s+/g, "").replace(/[。．]$/, "").replace(/[−–—]/g, "-").replace(/×/g, "*").replace(/÷/g, "/")
       .replace(/(\^|\*\*)2/g, "²").replace(/(\^|\*\*)3/g, "³").replace(/(\d|[²³)])\*(?=[a-zA-Z(√π])/g, "$1");
   }
   function toNum(s) {
-    var m = /^(-?\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/.exec(s); if (m) return parseFloat(m[1]) / parseFloat(m[2]);
-    return /^-?\d+(?:\.\d+)?$/.test(s) ? parseFloat(s) : null;
+    // 有限小数、科学计数和分数都写成两个整数，比较时交叉相乘。极小的浓度也不能当成 0。
+    function decimal(text) {
+      var m = /^([+-]?)(\d+(?:\.\d*)?|\.\d+)(?:[eE]([+-]?\d+))?$/.exec(text);
+      if (!m) return null;
+      var parts = m[2].split("."), power = Number(m[3] || 0) - (parts[1] || "").length;
+      if (Math.abs(power) > 4096) return null;   // 避免按任意大的指数分配内存
+      var n = BigInt(parts.join("")) * (m[1] === "-" ? -1n : 1n);
+      var scale = 10n ** BigInt(Math.abs(power));
+      return power < 0 ? [n, scale] : [n * scale, 1n];
+    }
+    if (s.length > 4096) return null;
+    var terms = s.split("/");
+    if (terms.length > 2) return null;
+    var a = decimal(terms[0]);
+    if (!a || terms.length === 1) return a;
+    var b = decimal(terms[1]);
+    return b && b[0] !== 0n ? [a[0] * b[1], a[1] * b[0]] : null;
   }
   // 化学式、离子按位置比角标：下标记成 "_2"，上标记成 "^2"、"^+"、"^-"；直接打的数字、+、- 不带位置
   function chemTokens(s, keepCase) {
@@ -658,33 +673,45 @@ function XGPractice(D, PANEL) {
     }
     return true;
   }
-  function chemUnitless(item, v, cs) {
-    // 去掉题目给的单位，单位也按角标比：2.7g/cm³、2.7g/cm3 都去得掉
-    var u = item.unit ? chemTokens(item.unit, cs) : [];
+  function chemUnitless(item, v) {
+    // 单位独立区分大小写。旧题 cm3 也只接受 cm³、cm3，不接受 cm₃。
+    var unit = String(item.unit || "").replace(/([A-Za-z])([23])(?=$|[ /·])/g, function (_, letter, n) {
+      return letter + (n === "3" ? "³" : "²");
+    });
+    var u = chemTokens(unit, true);
     return u.length && v.length > u.length && chemSame(v.slice(-u.length), u) ? v.slice(0, -u.length) : v;
   }
-  function chemMatch(item, val, cs) {
-    var v = chemUnitless(item, chemTokens(val, cs), cs);
-    return [].concat(item.answer).some(function (a) { return chemSame(v, chemTokens(a, cs)); });
+  function chemMatch(tokens, answer, cs) {
+    var v = cs ? tokens : tokens.map(function (t) { return t.toLowerCase(); });
+    return chemSame(v, chemTokens(answer, cs));
   }
   function fillCorrect(item, val) {
     var cs = caseOn(item), chem = subjectOf(item) === "chemistry", x = item["var"] ? normAns(item["var"], cs) : "";
-    // 化学式、离子按位置比角标；纯数字的答案（相对分子质量 18）往下照常比数值，但写了角标的不算
-    if (chem && /[A-Za-z]/.test([].concat(item.answer).join(""))) return chemMatch(item, val, cs);
-    if (chem) {
-      var rest = chemUnitless(item, chemTokens(val, cs), cs);
-      if (rest.some(function (t) { return t.length === 2; })) return false;   // 数本身写了角标（¹⁸）
-      val = rest.join("");
+    // 先认出数字乘 10 的幂，再核对化学角标，避免把 1×10⁻³ 的指数当成离子电荷。
+    function scientific(s) {
+      return String(s).replace(/^(\s*(?:[a-z]\s*[=＝]\s*)?[+−-]?(?:\d+(?:\.\d*)?|\.\d+))\s*[×*]\s*10\s*(?:(?:\^|\*\*)\s*([+−-]?\d+)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))(?![\d⁰¹²³⁴⁵⁶⁷⁸⁹])/i,
+        function (_, base, plain, raised) {
+          var exp = plain || raised.replace(/./g, function (c) { return "+-0123456789"["⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹".indexOf(c)]; });
+          return base + "e" + exp;
+        });
     }
     // 所求的未知数（var，出题时 build 认出来的）：x=11、x＝11 和 11 一样算对；写成 y=11 不算
     function bare(s) { return x && s.indexOf(x + "=") === 0 && s.length > x.length + 1 ? s.slice(x.length + 1) : s; }
-    var v = bare(normAns(val, cs, chem));
-    // 化学题已由 chemUnitless 去过一次单位，不能再去一遍（例如 20%%）。
-    if (item.unit && !chem) v = v.replace(new RegExp(normAns(item.unit, cs, chem).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), "");
-    var answers = [].concat(item.answer).map(function (a) { return bare(normAns(a, cs, chem)); });
-    if (answers.indexOf(v) >= 0) return true;
-    var nv = toNum(v); if (nv === null) return false;
-    return answers.some(function (a) { var na = toNum(a); return na !== null && Math.abs(na - nv) < 1e-9; });
+    // 先按原样核对并去掉一次单位，再处理大小写。mL 与 ML 不同，小写变量 x 仍允许写成 X。
+    val = scientific(val);
+    var tokens = chem ? chemUnitless(item, chemTokens(val, true)) : null;
+    var raw = normAns(tokens ? tokens.join("") : val, true);
+    var unit = !chem && item.unit ? normAns(item.unit, true) : "";
+    if (unit && raw.endsWith(unit)) raw = raw.slice(0, -unit.length);
+    var v = bare(cs ? raw : raw.toLowerCase()), nv = toNum(v);
+    return [].concat(item.answer).some(function (answer) {
+      var key = bare(normAns(scientific(answer), cs)), na = toNum(key);
+      // 按每个候选答案分别判断。JSON 数值 1e-10 中的 e 不是元素符号。
+      if (chem && !na && /[A-Za-z]/.test(String(answer))) return chemMatch(tokens, answer, cs);
+      if (chem && tokens.some(function (t) { return t.length === 2; })) return false;
+      if (na) return nv !== null && na[0] * nv[1] === nv[0] * na[1];
+      return key === v;
+    });
   }
   // 连线题里「可以整组对调」的几对（swap，比如向东 / 向西哪个记正没规定）：写 pairs 的序号（从 0 开始）或左边的文字
   function swapGroups(it) {
@@ -696,16 +723,36 @@ function XGPractice(D, PANEL) {
       }).filter(function (k) { return k >= 0 && k < it.pairs.length; });
     }).filter(function (g) { return g.length > 1; });
   }
-  // 连错的左边卡片：不在任何对调组里的必须连原配；对调组里只要这几张卡连的正好是这一组的答案（整组换一种约定）就算对
   function matchBad(it, ans) {
-    var groups = swapGroups(it), inGroup = {}, bad = [];
-    groups.forEach(function (g) {
-      g.forEach(function (k) { inGroup[k] = true; });
-      var got = g.map(function (k) { return +ans[k]; }).sort().join(","), want = g.slice().sort().join(",");
-      if (got !== want) g.forEach(function (k) { if (String(ans[k]) !== String(k)) bad.push(String(k)); });
+    // 孩子只看得到卡片上的字。左右两列都可能重名，每张卡片只能用一次。
+    // 最多 6 对，找出能保留最多连线的配法，答错时也只拆掉确实需要重连的线。
+    function label(text) { return String(text).trim().replace(/\s+/g, " "); }
+    var left = it.pairs.map(function (p) { return label(p[0]); });
+    var right = it.pairs.map(function (p) { return label(p[1]); });
+    var allowed = it.pairs.map(function (_, i) { return [i]; });
+    swapGroups(it).forEach(function (group) {
+      group.forEach(function (i) { allowed[i] = group; });
     });
-    it.pairs.forEach(function (_, k) { if (!inGroup[k] && String(ans[k]) !== String(k)) bad.push(String(k)); });
-    return bad;
+    var usedL = new Set(), usedR = new Set(), bad = [], best = Object.keys(ans);
+    function visit(i) {
+      if (bad.length >= best.length) return;
+      if (i === left.length) { best = bad.slice(); return; }
+      for (var l = 0; l < left.length; l++) {
+        if (left[i] !== left[l] || usedL.has(l)) continue;
+        for (var r of allowed[l]) {
+          if (right[ans[i]] !== right[r] || usedR.has(r)) continue;
+          usedL.add(l); usedR.add(r);
+          visit(i + 1);
+          usedL.delete(l); usedR.delete(r);
+          if (!best.length) return;
+        }
+      }
+      bad.push(String(i));
+      visit(i + 1);
+      bad.pop();
+    }
+    visit(0);
+    return best;
   }
   function check(it, ans) {
     if (it.type === "choice" || it.type === "truefalse") return ans === it.answer;

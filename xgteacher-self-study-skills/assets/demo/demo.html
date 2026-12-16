@@ -1258,11 +1258,18 @@
     const rest=s.slice(cut);
     return [s.slice(0,cut),rest.length>per ? rest.slice(0,per-1)+"…" : rest];
   }
+  function conceptGrid(w) {
+    const cols=clamp(Math.floor((w-16)/150),2,4), rows=Math.ceil((spec.cards.length-1)/cols);
+    // 每张卡片容纳一个关系标签、两行名称和内边距。窄屏列数变少时给整张图留够行高。
+    const chh=56, minRow=54, gy=10;
+    const minHeight=18+chh+22+rows*minRow+Math.max(0,rows-1)*gy;
+    return {cols,rows,chh,minRow,gy,minHeight};
+  }
   function concept(w,h) {
     const cards=spec.cards, n=cards.length, sel=state.sel, boxes=[];
-    const cols=clamp(Math.floor((w-16)/150),2,4), rows=Math.ceil((n-1)/cols);
-    const chh=54, gapTop=Math.max(22,Math.min(44,h*.09)), gy=12;
-    const bh=clamp((h-18-chh-gapTop-(rows-1)*gy)/Math.max(rows,1),40,62);
+    const {cols,rows,chh,minRow,gy,minHeight}=conceptGrid(w);
+    const gapTop=clamp(h*.09,22,Math.min(44,22+Math.max(0,h-minHeight)));
+    const bh=clamp((h-18-chh-gapTop-(rows-1)*gy)/Math.max(rows,1),minRow,62);
     const total=chh+gapTop+rows*bh+(rows-1)*gy, top=Math.max(8,(h-total)/2);   // 整组卡片上下居中
     const cw0=Math.min(w-24,280);
     boxes.push({x:(w-cw0)/2,y:top,w:cw0,h:chh});
@@ -1285,8 +1292,8 @@
       const tag=cd.rel||"这一关", ts=11;
       svg("text",{x:b.x+8,y:b.y+ts+4,"font-size":ts,fill:on?ink:teal,"font-weight":700},tag,g);
       const per=Math.max(4,Math.floor((b.w-14)/13)), lines=wrapName(cd.name,per);
-      const fs=Math.min(i===0?17:15,(b.w-12)/Math.max(...lines.map(l=>l.length),1));
       const body=b.y+ts+6, room=b.h-ts-6;
+      const fs=Math.min(i===0?17:15,(b.w-12)/Math.max(...lines.map(l=>l.length),1),room/(lines.length*1.25));
       lines.forEach((l,k)=>svg("text",{x:b.x+b.w/2,y:body+room/2+(k-(lines.length-1)/2)*fs*1.15+fs*.36,"font-size":fs,
         "text-anchor":"middle",fill:ink,"font-weight":600},l,g));
     });
@@ -1558,32 +1565,39 @@
   const ACOL={H:"#ffffff",O:"#e25b4b",C:"#3d3d3d",N:"#4a74d8",P:"#e89a3c",Mg:"#7fbf5a",Fe:"#b5651d",K:"#9b6bd1",Cl:"#5cc06b",Mn:"#a28bc9",Ca:"#d8c27a",Cu:"#c87533",S:"#e6d24a",Na:"#8c7ae6"};
   const AMASS={H:1,O:16,C:12,N:14,P:31,Mg:24,Fe:56,K:39,Cl:35.5,Mn:55,Ca:40,Cu:64,S:32,Na:23};
   const rxn=()=>RX[spec.reaction||"h2o"], species=()=>rxn().l.concat(rxn().r);
+  function reactionGrid(w) {
+    const sp=species(), ar=Math.max(4,Math.min(8,w/90)), colW=(w-20)/sp.length, topY=24;
+    const atoms=sp.map(([,a])=>Object.entries(a).flatMap(([el,c])=>Array(c).fill(el)));
+    const widths=atoms.map(list=>list.length*ar*1.7+6);
+    const perRow=widths.map(mw=>Math.max(1,Math.floor((colW-8)/(mw+4))));
+    const els=[...new Set(atoms.flat())];
+    const tableY=rows=>topY+14+rows*(ar*2+8)+18;
+    // 按系数上限留足分子和对照表的位置，拖滑块时控件不随分子行数移动。
+    const minHeight=Math.ceil(tableY(Math.ceil(9/Math.min(...perRow)))+els.length*20+10);
+    return {ar,colW,topY,atoms,widths,perRow,els,tableY,minHeight};
+  }
   function reaction(w,h) {
     const R=rxn(), sp=species(), nl=R.l.length, k=sp.map((_,i)=>state["k"+i]);
     const count=side=>{ const t={}; side.forEach(([f,a],j)=>{ const kk=side===R.l?k[j]:k[nl+j]; for (const [el,c] of Object.entries(a)) t[el]=(t[el]||0)+kk*c; }); return t; };
-    const L=count(R.l), Rr=count(R.r), els=[...new Set(Object.keys(L).concat(Object.keys(Rr)))];
+    const L=count(R.l), Rr=count(R.r);
+    const {ar,colW,topY,atoms,widths,perRow,els,tableY}=reactionGrid(w);
     const ok=els.every(e=>L[e]===Rr[e]);
     // 每个分子画成一串小球（一个原子一个球），系数是几就画几个
-    const ar=Math.max(4,Math.min(8,w/90)), colW=(w-20)/sp.length;
-    const topY=24;
-    sp.forEach(([f,a],i)=>{
-      const cx=10+colW*(i+.5), atoms=Object.entries(a).flatMap(([el,c])=>Array(c).fill(el));
-      const mw=atoms.length*ar*1.7+6, perRow=Math.max(1,Math.floor((colW-8)/(mw+4)));
+    sp.forEach(([f],i)=>{
+      const cx=10+colW*(i+.5), mw=widths[i], cols=perRow[i];
       label(cx,topY-4,(k[i]>1?k[i]:"")+f,15,"middle",ink);
       for (let m=0;m<k[i];m++) {
-        const rr=Math.floor(m/perRow), cc=m%perRow, inRow=Math.min(perRow,k[i]-rr*perRow);
+        const rr=Math.floor(m/cols), cc=m%cols, inRow=Math.min(cols,k[i]-rr*cols);
         const mx=cx-(inRow*(mw+4))/2+cc*(mw+4)+3, my=topY+14+rr*(ar*2+8);
         svg("rect",{x:mx-3,y:my-ar-2,width:mw,height:2*ar+4,rx:ar+2,fill:"#f1f4f7",stroke:"#b7c4cf"});
-        atoms.forEach((el,j)=>dot(mx+ar+j*ar*1.7,my,ar,ACOL[el]||"#ccc",ink,1));
+        atoms[i].forEach((el,j)=>dot(mx+ar+j*ar*1.7,my,ar,ACOL[el]||"#ccc",ink,1));
       }
       if (i===nl-1) label(10+colW*(i+1),topY+12,"=",18,"middle",ink);
       else if (i<sp.length-1) label(10+colW*(i+1),topY+12,"+",18,"middle",ink);
     });
     if (R.c) label(10+colW*nl,topY-6,R.c,11,"middle",teal);
     // 原子个数对照表
-    const rowsOf=i=>{ const atoms=Object.values(sp[i][1]).reduce((s,c)=>s+c,0), mw=atoms*ar*1.7+6;
-      return Math.ceil(k[i]/Math.max(1,Math.floor((colW-8)/(mw+4)))); };
-    const ty=topY+14+Math.max(...sp.map((_,i)=>rowsOf(i)))*(ar*2+8)+18, rowH=clamp((h-ty-6)/els.length,14,24);
+    const ty=tableY(Math.max(...k.map((v,i)=>Math.ceil(v/perRow[i])))), rowH=clamp((h-ty-10)/els.length,20,24);
     const tx=w/2;
     label(tx-90,ty,"原子",13,"middle","#5d6b78"); label(tx,ty,"左边",13,"middle","#5d6b78"); label(tx+90,ty,"右边",13,"middle","#5d6b78");
     els.forEach((e,i)=>{
@@ -2627,7 +2641,8 @@
   function anglebd(w,h) {
     const mode=spec.mode||"measure";
     if (mode==="measure") {
-      const cx=w/2, cy=h*.66, R=Math.min(w/2-30,h*.55), a=state.a;
+      // 量角范围是整周，圆心上下都需留出刻度、延长线和拖动点的位置。
+      const cx=w/2, cy=h/2, R=Math.min(w,h)/2-30, a=state.a;
       // 量角器
       svg("path",{d:`M${cx-R},${cy} A${R},${R} 0 0 1 ${cx+R},${cy} Z`,fill:"#eef5fb",stroke:"#9db7c9","stroke-width":1.5,opacity:a<=180?1:.35});
       for (let d=0;d<=180;d+=10) { const t=toRad(d), r1=R-(d%30?8:14);
@@ -2639,7 +2654,7 @@
       angleMark(cx,cy,0,t,34,"#b5541a",a+"°");
       if (a===90) svg("path",{d:`M${cx+16},${cy} L${cx+16},${cy-16} L${cx},${cy-16}`,fill:"none",stroke:"#b5541a","stroke-width":1.5});
       knob(ex,ey,"a","角的一条边","度数",false,9);
-      const kind=a<90?"锐角":a===90?"直角":a<180?"钝角":a===180?"平角":a<360?"大于平角的角":"周角";
+      const kind=a===0?"零角":a<90?"锐角":a===90?"直角":a<180?"钝角":a===180?"平角":a<360?"大于平角的角":"周角";
       result(["∠ = "+a+"°",kind],"小于 90° 的角是锐角，等于 90° 是直角，大于 90° 小于 180° 是钝角，等于 180° 是平角，等于 360° 是周角。量角时，量角器的中心对准角的顶点，0° 刻度线对准角的一条边");
       return (px,py)=>{ let d=toDeg(Math.atan2(cy-py,px-cx)); if (d<0) d+=360; return {a:d}; };
     }
@@ -2654,23 +2669,29 @@
       return (px,py)=>{ let d=toDeg(Math.atan2(cy-py,px-cx)); if (d<0) d+=180; if (d>180) d-=180; return {t:d}; };
     }
     // 两条直线被第三条直线所截。角的编号：在 a、b 上都按右上 1、左上 2、左下 3、右下 4（b 上是 5–8）
-    const gap=Math.min(h*.36,120), y1=cy-gap/2, y2=cy+gap/2, tilt=state.tilt, t=toRad(th), tl=toRad(tilt), L=12, R=w-12;
-    const yb=x=>y2-(x-cx)*Math.tan(tl);
-    line(L,y1,R,y1,ink,2.5); line(L,yb(L),R,yb(R),ink,2.5);
-    label(R-4,y1-8,"a",14,"end",ink); label(R-4,yb(R)-8,"b",14,"end",ink);
-    const ext=gap*1.5;
+    // 截线最平时为 30°，两端给编号和拖动点留白。b 绕它和 c 的交点转，交点始终在画板内。
+    const gap=Math.min(h*.36,120,Math.max(60,(w-160)*Math.tan(toRad(30)))), y1=cy-gap/2, y2=cy+gap/2;
+    const tilt=state.tilt, t=toRad(th), tl=toRad(tilt), L=12, R=w-12;
+    const s=gap/(2*Math.sin(t)), P1=[cx+s*Math.cos(t),y1], P2=[cx-s*Math.cos(t),y2];
+    const yb=x=>y2-(x-P2[0])*Math.tan(tl);
+    const reach=tilt ? (h-y2-24)/Math.abs(Math.tan(tl)) : w;
+    const bl=Math.max(L,P2[0]-reach), br=Math.min(R,P2[0]+reach);
+    line(L,y1,R,y1,ink,2.5); line(bl,yb(bl),br,yb(br),ink,2.5);
+    label(R-4,y1-8,"a",14,"end",ink); label(br-4,yb(br)-8,"b",14,"end",ink);
+    const ext=Math.min(s+64,(cy-18)/Math.sin(t),(cx-24)/Math.abs(Math.cos(t)));
     line(cx-ext*Math.cos(t),cy+ext*Math.sin(t),cx+ext*Math.cos(t),cy-ext*Math.sin(t),"#5d6d7e",2.5);
     label(cx+ext*Math.cos(t)+6,cy-ext*Math.sin(t)+4,"c",14,"start","#5d6d7e");
-    const s1=(cy-y1)/Math.sin(t), P1=[cx+s1*Math.cos(t),y1];
-    const s2=(y2-cy)/(Math.cos(t)*Math.tan(tl)-Math.sin(t)), P2=[cx+s2*Math.cos(t),cy-s2*Math.sin(t)];
     const kind=state.pair, pairs=[[0,4],[2,4],[3,4]], names=["同位角","内错角","同旁内角"];
     const valOf=i=>i<4?(i%2?180-th:th):(i%2?180-th+tilt:th-tilt);
     const lab=(P,i,on,col)=>{ const q=i%4, base=(i<4?[0,t,Math.PI,Math.PI+t]:[tl,t,Math.PI+tl,Math.PI+t])[q], m=base+toRad(valOf(i))/2;
-      const x=P[0]+26*Math.cos(m), y=P[1]-26*Math.sin(m);
-      if (on) dot(x,y,12,"#fde58a"); label(x,y+5,String(i+1),13,"middle",col); };
+      const r=i>=4 && valOf(i)<50 ? 36 : 26, x=P[0]+r*Math.cos(m), y=P[1]-r*Math.sin(m);
+      if (on) dot(x,y,12,"#fde58a");
+      else if (valOf(i)<35) dot(x,y,8,paper);
+      label(x,y+5,String(i+1),13,"middle",col); };
     const [p,q]=pairs[kind];
     for (let i=0;i<8;i++) lab(i<4?P1:P2,i,i===p||i===q,i<4?"#b5541a":teal);
-    knob(cx+ext*.8*Math.cos(t),cy-ext*.8*Math.sin(t),"t","截线 c","和直线 a 的夹角",false,8);
+    const handle=ext-16;
+    knob(cx+handle*Math.cos(t),cy-handle*Math.sin(t),"t","截线 c","和直线 a 的夹角",false,8);
     const va=valOf(p), vb=valOf(q), par=tilt===0;
     const rel=kind===2?(va+vb===180?"互补":"不互补"):(va===vb?"相等":"不相等");
     result([names[kind]+"：∠"+(p+1)+" = "+va+"°，∠"+(q+1)+" = "+vb+"°",rel,par?"a ∥ b":"a、b 不平行"],
@@ -3125,7 +3146,8 @@
   // ---------- 弹簧测力计：挂钩码，看重力和质量成正比、弹簧伸长和拉力成正比、超出量程 ----------
   function spring(w,h) {
     const each=spec.each||100, range=spec.max||5, n=state.n, m=n*each, G=m/100;   // g 取 10 N/kg
-    const over=G>range+1e-9, L=Math.min(210,Math.max(46,(h-92)/3.02)), x0=w*.4, T=18;
+    // 预留 10 个钩码和超量程的行程，钩码最矮 8px，较大时随刻度长度成比例增长。
+    const over=G>range+1e-9, L=Math.min(210,(h-180)/2.12,(h-100)/3.02), x0=w*.4, T=18;
     const y0=T+24, py=y0+L*Math.min(G/range,1.12), sb=y0+L+14, hy=py+L+34, bh=Math.max(8,Math.min(16,L*.09));
     svg("circle",{cx:x0,cy:T-6,r:5,fill:"none",stroke:ink,"stroke-width":2});
     svg("rect",{x:x0-26,y:T,width:52,height:sb-T,rx:8,fill:"#eef3f1",stroke:ink,"stroke-width":2});
@@ -3189,7 +3211,7 @@
     force(1,0,F,"F拉",teal,"start",x=>Math.max(x,bx+bw)+6,y=>y-6);
     force(-1,0,f,"f",red,"end",x=>Math.min(x,bx)-6,y=>y-6);
     dot(cx,cy,3.5,ink);
-    if (moving) label(bx+bw+8,by-(k?bh*.42:0)-8,accel ? "运动方向 →（越来越快）" : "运动方向 →（匀速）",13,"start",teal);
+    if (moving) label(w-10,h-8,accel ? "运动方向 →（越来越快）" : "运动方向 →（匀速）",13,"end",teal);
     result(["F拉 = "+fmt(F)+" N","f = "+fmt(f)+" N","压力 "+N+" N · "+sname],
       F===0 ? "没有拉力，木块静止，也没有摩擦力" :
       !moving ? "没拉动：静摩擦力和拉力二力平衡，大小相等、方向相反" :
@@ -3480,7 +3502,7 @@
   const OM={U:spec.voltage ?? 3, R:Math.max(0,RS.indexOf(spec.resistor||10))};
   function ohm(w,h) {
     const rheo=spec.mode==="rheostat", U=val("U",OM.U), R=RS[val("R",OM.R)], Rp=rheo ? state.p : 0, I=U/(R+Rp), UR=I*R, on=I>0;
-    const L=Math.max(30,w*.12), Rt=w-Math.max(24,w*.08), T=Math.max(34,h*.16), B=h-Math.max(rheo ? 40 : 14,h*.16), M=(T+B)/2, wc=on?teal:ink;
+    const L=Math.max(30,w*.12), Rt=w-Math.max(24,w*.08), T=Math.max(44,h*.16), B=h-Math.max(rheo ? 40 : 14,h*.16), M=(T+B)/2, wc=on?teal:ink;
     svg("polyline",{points:[[L,M],[L,T],[Rt,T],[Rt,B],[L,B],[L,M]].map(q=>q.join(",")).join(" "),fill:"none",stroke:wc,"stroke-width":on?3:2});
     // 电源（竖放，上正下负）
     svg("rect",{x:L-16,y:M-5,width:32,height:10,fill:paper,stroke:"none"});
@@ -4023,6 +4045,23 @@
     }
   }
   if (!byId("controls").children.length) byId("controls").remove();
+  // 图内的字和操作点不能被下方的读数盖住。空间不足时让外层页面滚动，空间充足时仍按视口伸展。
+  function fitBoard() {
+    const w=board.clientWidth;
+    let min=0;
+    switch (spec.type) {
+      case "concept": min=conceptGrid(w).minHeight; break;
+      case "reaction": min=reactionGrid(w).minHeight; break;
+      case "spring": min=280; break;
+      case "friction": min=204; break;
+      case "pulley": min=24+56*3; break; // 最小比例 3px/cm，另留 24px 边距
+      case "ohm": if (spec.mode==="rheostat") min=210; break;
+      case "angle": if (spec.mode!=="cross") min=224; break;
+    }
+    if (min) board.style.minHeight=min+"px";
+  }
+  fitBoard();
+  window.addEventListener("resize",fitBoard);
   let pick, focusSel=null;
   function draw() {
     sliders.forEach(s=>s.refresh());

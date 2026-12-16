@@ -19,6 +19,7 @@ import re
 import sys
 import threading
 import time
+from collections import Counter
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -206,6 +207,14 @@ def validate(spec, lr=None):
     elif step == "review":
         if not 3 <= len(items) <= 5:
             errs.append("单元复习 3–5 道题")
+    elif step == "redo":
+        # 按错题本中的原题分组。应用题按大题数计，一道题的各小问归同一个错题编号。
+        if not 2 <= len(items) <= 20:
+            errs.append("消错题每次选 1–10 道错题，每道出 2 道同类题。选得更多时请分批出题")
+        counts = Counter(it["mistake"] for it in items if isinstance(it.get("mistake"), str) and it["mistake"].strip())
+        for mid, count in counts.items():
+            if count != 2:
+                errs.append(f"错题 {mid} 要出 2 道同类题，当前有 {count} 道")
     elif not 3 <= len(items) <= 20:
         errs.append("题目数量应在 3–20 道之间")
     scope = None
@@ -250,6 +259,8 @@ def validate(spec, lr=None):
                 errs.append(f"{where}：应用题（apply）要 2–{max_parts} 个小问（parts）")
             part_types = PART_TYPES | {"solve"} if step in UNIT_STEPS else PART_TYPES
             for i, p in enumerate(parts, 1):
+                if step == "redo" and p.get("mistake") is not None and p["mistake"] != it.get("mistake"):
+                    errs.append(f"{where}第 {i} 问：mistake 要和大题的错题编号一致")
                 if not isinstance(p.get("type"), str) or p["type"] not in part_types:
                     errs.append(f"{where}第 {i} 问：小问的 type 只能是 {', '.join(sorted(part_types))}")
                 else:
@@ -269,7 +280,7 @@ def validate(spec, lr=None):
             for nid in [x for x in [it.get("node")] + list(it.get("uses") or []) if x]:
                 if nid not in X.Graph(X.subject_of(nid)).nodes:
                     errs.append(f"{where}：图谱里没有 {nid}")
-        if step == "redo" and not it.get("mistake"):
+        if step == "redo" and not (isinstance(it.get("mistake"), str) and it["mistake"].strip()):
             errs.append(f"{where}：消错题的每道题都要写 mistake（是哪道错题的同类题，错题编号 m…）")
         if step == "diagnose" and not it.get("node"):
             errs.append(f"{where}：{STEPS.get(step, '')}的每道题都要标 node（考的是哪个知识点）")
@@ -348,8 +359,8 @@ def cmd_build(a, lr):
     except (OSError, json.JSONDecodeError) as e:
         X.fail(f"读不了题目文件：{e}")
     errs = validate(spec, lr) + scope_errors(spec)
-    if spec.get("step") == "redo" and lr.exists:
-        for mid in sorted({it.get("mistake") for it in spec.get("items") or [] if it.get("mistake")}):
+    if not errs and spec.get("step") == "redo" and lr.exists:
+        for mid in sorted({it["mistake"] for it in spec["items"]}):
             if not M.find(lr, mid)[2]:
                 errs.append(f"错题本里没有 {mid}（用 mistakes.py list 看编号）")
     flat = expand(spec.get("items") or []) if not errs else []
@@ -1272,12 +1283,10 @@ def _save_locked(lr, trace, session, base, spec, fp, lock_wait):
         with shared_lock(lr, lock_wait):
             if "evidence" in shared:
                 rel = "records/" + os.path.basename(dest)
-                # 摸底和没过的跳关只留作答记录，不能让它们锁住上一次摸底推断的状态。错题照常处理。
-                learned = step != "diagnose" and (step != "skip" or ev.get("passed"))
+                # 消错题整卷的 node 只用于标识练习，不能拿它锁住第一个知识点上次的摸底状态。
+                learned = step not in ("diagnose", "redo") and (step != "skip" or ev.get("passed"))
                 if learned and trace.get("node") and lr.exists and trace["node"] in lr.progress["items"]:
-                    evs = lr.progress["items"][trace["node"]].setdefault("evidence", [])
-                    if rel not in evs:
-                        evs.append(rel)
+                    if X.add_evidence(lr.progress["items"][trace["node"]], rel):
                         lr.save()
                 mark("evidence")
             if "desk" in shared:
@@ -1635,6 +1644,12 @@ def reconcile_diagnosis_locked(lr, incoming=None):
     if migrate:
         # 第一次校正前把原来的进度另存一份，校错了也能找回
         X.save_json(os.path.join(lr.dir, SAVE_DIR, f"progress-校正前-{datetime.now().strftime('%Y%m%d%H%M%S')}.json"), lr.progress)
+        # 旧版自动存档后再用 set 确认时会挂两次同一文件。按路径保留首次引用，重做的不同记录都保留。
+        for group in ("items", "units"):
+            for entry in (lr.progress.get(group) or {}).values():
+                links = entry.get("evidence")
+                if isinstance(links, list) and len(links) > 1 and all(isinstance(e, str) for e in links):
+                    entry["evidence"] = list(dict.fromkeys(links))
         _unlink_failed_skips(lr, cur)
     cands, doubtful = _diag_candidates(lr, incoming)
     mine = next((c for c in cands if incoming is not None and c["session"] == str(incoming.get("session"))), None)

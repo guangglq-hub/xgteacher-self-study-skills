@@ -186,6 +186,61 @@ def check_fractions(home, browser):
             page.close()
 
 
+def check_diagram_bounds(home, browser):
+    """复现右侧 iframe。读数改变高度、视口缩窄或滑块拉到端点时，图形本身不能被 SVG 裁掉。"""
+    cases = [
+        ({"type": "concept", "node": "chemistry_9a_rjb_cpt3", "with": ["chemistry_9a_rjb_cpt5"]}, []),
+        ({"type": "pulley", "node": "physics_8b_rjb_cpt90", "kind": "block2"}, [{"kind": 3}]),
+        ({"type": "angle", "node": "math_4a_rjb_cpt1", "mode": "measure"}, [{"a": 270}]),
+        ({"type": "angle", "node": "math_4a_rjb_cpt1", "mode": "parallel"},
+         [{"t": 30, "tilt": 20}, {"t": 90, "tilt": -20}, {"t": 150, "tilt": -20}]),
+        ({"type": "spring", "node": "physics_8b_rjb_cpt17"}, [{"n": 10}]),
+        ({"type": "friction", "node": "physics_8b_rjb_cpt26"}, [{"F": 12}]),
+        ({"type": "ohm", "node": "physics_9_rjb_cpt76", "mode": "rheostat"}, []),
+        ({"type": "reaction", "node": "chemistry_9a_rjb_cpt3", "reaction": "ch4"}, [{"k0": 9}]),
+    ]
+    wrapper = home / "diagram-frame.html"
+    wrapper.write_text('<style>body {margin:0} iframe {width:100vw;height:100vh;border:0}</style><iframe></iframe>')
+    p = browser.new_page()
+    p.set_default_timeout(4000)
+    p.goto(wrapper.as_uri())
+    frame = p.frames[1]
+    for spec, changes in cases:
+        source = home / "diagram.json"
+        source.write_text(json.dumps(dict(spec, title="检查画板")), encoding="utf-8")
+        frame.goto(build(home, source, "demo"))
+        # 同一张图在宽、窄视口间切换，列数变化时也要重新给卡片留位。
+        for width, height in ((980, 432), (320, 432), (540, 650)):
+            p.set_viewport_size({"width": width, "height": height})
+            frame.locator("#reset").click()
+            for change in [{}, *changes]:
+                clipped = frame.evaluate("""async change => {
+                    for (const [key, value] of Object.entries(change)) {
+                        const slider = document.getElementById("range-" + key);
+                        slider.value = value;
+                        slider.dispatchEvent(new Event("input", {bubbles: true}));
+                    }
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    const board = document.getElementById("board").getBoundingClientRect();
+                    const plot = document.getElementById("plot");
+                    const box = plot.getBoundingClientRect();
+                    if (!box.width || !box.height) return ["空图"];
+                    return [...plot.querySelectorAll("text, [data-handle], rect")].filter(el => {
+                        if (el.closest("defs, clipPath")) return false;
+                        const r = el.getBoundingClientRect();
+                        return r.left < board.left - 1 || r.right > board.right + 1 ||
+                            r.top < board.top - 1 || r.bottom > board.bottom + 1;
+                    }).map(el => el.textContent || el.getAttribute("aria-label") || el.tagName);
+                }""", change)
+                assert not clipped, (spec, width, height, change, clipped)
+            if spec["type"] == "concept":
+                last = frame.locator("#plot [data-card]").last
+                last.click()
+                expect(last).to_have_attribute("aria-pressed", "true")
+    p.close()
+    print("窄屏卡片、物理演示、角度标注和配平表通过")
+
+
 def check_practice(page, url, sheet):
     page.goto(url)
     items = page.evaluate("window.XG_PRACTICE.items")
@@ -266,6 +321,7 @@ def main():
         demo_url = build(home, demo, "demo")
         browser = pw.chromium.launch()
         check_fractions(home, browser)
+        check_diagram_bounds(home, browser)
         for width in (320, 480, 700, 980):
             for height in (432, 712):
                 print(f"检查 {width} × {height}", flush=True)

@@ -413,6 +413,15 @@ def num_tail(i):
 
 # ---------------------------------------------------------------- 学习档案
 
+def add_evidence(entry, link):
+    """自动存档和老师确认学习状态可能引用同一份记录。每个条目只挂一次。"""
+    evidence = entry.setdefault("evidence", [])
+    if link in evidence:
+        return False
+    evidence.append(link)
+    return True
+
+
 class Learner:
     """孩子工作空间里的「学习档案/」。"""
 
@@ -798,15 +807,16 @@ def frontier(graph, prog, book_id, limit=6):
     return out
 
 
-def book_stages(graph, book_id):
-    """这一册自己的关卡（不含地图上借来的别册先修）。"""
+def book_stages(graph, book_id, *, include_borrowed=False):
+    """按地图顺序列出关卡，同一关跨单元出现只计一次。换册和检查前册缺口时只看各册自己的关卡。"""
     m = graph.book_map(book_id) or {"chapters": []}
-    return [s["id"] for ch in m["chapters"] for s in ch["stages"] if book_of(s["id"]) == book_id]
+    return list(dict.fromkeys(s["id"] for ch in m["chapters"] for s in ch["stages"]
+                              if include_borrowed or book_of(s["id"]) == book_id))
 
 
 def book_progress(graph, prog, book_id):
-    """(点亮的关数, 一共几关)。默认已会也算点亮。"""
-    ids = book_stages(graph, book_id)
+    """与学习台的 uniqueStages 一致，地图上的前册先修也参与计数。默认已会也算点亮。"""
+    ids = book_stages(graph, book_id, include_borrowed=True)
     return sum(1 for i in ids if prog.done(i)), len(ids)
 
 
