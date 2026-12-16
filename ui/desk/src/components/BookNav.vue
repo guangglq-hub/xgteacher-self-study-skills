@@ -42,7 +42,7 @@ const chapters = computed(() => props.core.DATA[props.view.book].chapters.map((c
   return {
     id: c.id, name: c.name.replace(/^第.+?章\s*/, "") || c.name, no: String(c.order).padStart(2, "0"), cn: "第" + CN[c.order - 1] + "单元", t,
     allDone: t.total && t.done === t.total,
-    here: c.stages.some((s) => s.id === props.core.P.current),
+    here: props.core.P.currentChapter ? c.id === props.core.P.currentChapter : c.stages.some((s) => s.id === props.core.P.current),
     thumb: sceneThumbSvg(i), img: bgInfo[img] && bgInfo[img].ok ? img : "",
   };
 }));

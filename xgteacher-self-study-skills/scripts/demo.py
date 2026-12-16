@@ -277,6 +277,9 @@ def validate(spec):
             raise ValueError("数值超过 500 时请写 max（横轴最长到多少，不超过 1000）")
         if "step" in spec:
             integer("step", 1, 100)
+        step, limit = spec.get("step", 1), spec.get("max", top * 2)
+        if any(row.get("move") and row["value"] <= step and row["value"] + step > limit for row in rows):
+            raise ValueError("有一条可拖线段无法增减一个步长，请减小 step 或增大 max")
         if "unit" in spec:
             text(spec, "unit", 4)
     elif kind == "function":
@@ -664,9 +667,9 @@ def validate(spec):
             top = spec.get("max", 15)
             for key in ("start", "end"):
                 v = spec.get(key)
-                if v is not None and (type(v) not in (int, float) or not 0 <= v <= top or abs(v * (10 if mm else 1) - round(v * (10 if mm else 1))) > 1e-9):
+                if key in spec and (type(v) not in (int, float) or not 0 <= v <= top or abs(v * (10 if mm else 1) - round(v * (10 if mm else 1))) > 1e-9):
                     raise ValueError(f"{key} 写 0 到 {top} 厘米" + ("，可以到 0.1（毫米）" if mm else "的整数"))
-            if spec.get("end", 7.4 if mm else 6) - spec.get("start", 0) < (0.5 if mm else 1):
+            if round(spec.get("end", 7.4 if mm else 6) * 10) - round(spec.get("start", 0) * 10) < (5 if mm else 10):
                 raise ValueError("end 要比 start 长一些")
         else:
             if any(k in spec for k in ("unit", "start", "end", "max")):
@@ -1389,6 +1392,7 @@ def main():
     try:
         spec = X.read_json(args.file) if args.file else json.loads(args.json)
         X.emit(build(X.Learner(args.home), spec))
+        X.note_usage(args.home)
     except (OSError, ValueError) as e:
         X.fail(str(e))
 

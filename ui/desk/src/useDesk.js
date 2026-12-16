@@ -26,11 +26,14 @@ export function useDesk(H, a, onProgress) {
   let demoPush = null;
   // 画板（沙箱 iframe）把自己现在的样子 postMessage 过来；只认当前这张图，随轮询带给小高老师（只读，不判分）
   let demoReport = null, demoDelivered = null;
+  // 只在当前标签页暂存最后一次操作。刷新可能比下一轮轮询更早，服务仍按演示编号和推送时间复核。
+  const demoKey = "xg:demo:last";
   window.addEventListener("message", (e) => {
     const d = e.data, now = desk.demo;
-    if (!d || d.xgDemo !== "state" || !now || typeof d.state !== "object") return;
-    if (![...document.querySelectorAll("iframe")].some((f) => f.contentWindow === e.source)) return;
-    demoReport = { session: now.session, at: now.at, state: d.state };
+    if (!d || d.xgDemo !== "state" || !now || !d.state || typeof d.state !== "object") return;
+    if (document.querySelector("iframe[data-demo]")?.contentWindow !== e.source) return;
+    demoReport = { session: now.session, at: now.at, state: d.state, sentAt: Date.now() };
+    try { window.sessionStorage.setItem(demoKey, JSON.stringify(demoReport)); } catch { /* 宿主可能禁用本地存储，仍可恢复上次轮询的读数 */ }
     // AI 正在回复（轮询秒回）时马上送一次，小高老师读画板不用干等下一轮
     if (fast && !inflight) { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 300); }
     pushContext();
@@ -72,7 +75,8 @@ export function useDesk(H, a, onProgress) {
       demoPush = null;
       desk.demo = null;
     }
-    const p = s.demo;
+    // 刷新后本页没有 demoPush，已投递的图仍有 demoSession 和 demoAt，可补取一次。
+    const p = s.demo || (!demoPush && s.demoSession && s.demoAt ? { session: s.demoSession, at: s.demoAt } : null);
     if (p && (!tracked || active(p)) && (p.session !== demoPush?.page.session || p.at !== demoPush?.page.at)) {
       demoPush = { page: p, loading: false };
       desk.demo = null;
@@ -83,9 +87,17 @@ export function useDesk(H, a, onProgress) {
     const args = { kind: "demo_page", workspace: a.workspace, session: push.page.session };
     if (tracked) args.demoAt = push.page.at;
     if (ARCH) args.archive = ARCH;
+    if (!s.demo) {
+      try {
+        const r = JSON.parse(window.sessionStorage.getItem(demoKey));
+        if (active(r)) args.demoState = r;
+      } catch { /* 用服务上次保存的状态 */ }
+    }
     const g = gen;
     H.callTool("xg_page_data", args).then((res) => {
-      if (g === gen && push === demoPush) desk.demo = { ...push.page, html: res.structuredContent.html, open: true };
+      if (g !== gen || push !== demoPush) return;
+      const { html, title } = res.structuredContent;
+      desk.demo = { ...push.page, title: title || push.page.title || "互动演示", html, open: true };
     }).catch((e) => {
       if (push !== demoPush) return;
       push.loading = false;   // 网络出错，下一次轮询仍是这张图才重试

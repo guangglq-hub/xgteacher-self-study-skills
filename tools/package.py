@@ -124,10 +124,13 @@ def main():
     if "--changelog-only" in sys.argv:
         return changelog_only()
     build_pages()
-    t = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT, capture_output=True, text=True)
+    # 打包期间创建的临时工作区不计入官网的真实使用量。
+    t = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT,
+                       env=dict(os.environ, XG_USAGE_OFF="1"), capture_output=True, text=True)
     if t.returncode != 0:
         print(t.stdout[-2000:], t.stderr[-2000:])
         sys.exit("测试没通过，不打包")
+    print("\n".join(t.stderr.strip().splitlines()[-3:]))
     src = os.path.join(ROOT, NAME)
     with open(os.path.join(src, "version.json"), encoding="utf-8") as f:
         ver = json.load(f)

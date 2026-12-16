@@ -56,8 +56,14 @@ export function makeCore(XG, inPanel) {
       .concat((st.needs || []).filter((n) => bookRank(bookOf(n)) <= here));
   }
   const unlocked = (ch, id) => prereqsOf(ch, id).every((p) => isDone(state(p)));
-  // 在已加载的各册里找一个知识点（优先它自己那一册）
-  function findStage(id) {
+  // 先找刚选的单元，共享关卡没有指定单元才按它自己的册查。
+  function findStage(id, chapterId) {
+    if (chapterId) {
+      const book = DATA[bookOf(chapterId)];
+      const ch = book?.chapters.find((c) => c.id === chapterId);
+      const s = ch?.stages.find((x) => x.id === id);
+      if (s) return { s, ch, book };
+    }
     const order = [bookOf(id)].concat(BOOKS.map((b) => b[0]));
     for (const b of order) {
       const bk = DATA[b];
@@ -94,14 +100,17 @@ export function makeCore(XG, inPanel) {
     ? "练习请用 xg_open_practice 在右侧面板打开，我做完会自动把学习记录发给你，不用复制粘贴；"
     : "我做完会点「复制学习记录」粘贴给你；";
 
+  // 同一个知识点可以属于不同章节。先确定孩子点的单元，再在单元里挑起点。
+  function unitLocation(ch) {
+    const book = DATA[bookOf(ch.id)], tu = tally(ch.stages);
+    return "单元编号：" + ch.id + "\n单元：" + (book ? where({ book, ch }) : "第" + CN[ch.order - 1] + "单元《" + ch.name + "》") + "（共 " + tu.total + " 关，已点亮 " + tu.done + " 关）\n";
+  }
   // 学一整个单元：从这个单元里第一关还没学会、已经解锁的开始
   function unitPrompt(ch) {
     const order = ch.stages.slice().sort(byPath);
     const start = order.find((s) => !isDone(state(s.id)) && unlocked(ch, s.id)) || order.find((s) => !isDone(state(s.id)));
-    const tu = tally(ch.stages);
-    const hit = start ? findStage(start.id) : null;
     return "【xgteacher 自学闯关 · 学一个单元】\n请用 xgteacher-self-study-skills 技能带我学这个单元。\n" +
-      "单元：" + (hit ? where(hit) : "第" + CN[ch.order - 1] + "单元《" + ch.name + "》") + "（共 " + tu.total + " 关，已点亮 " + tu.done + " 关）\n" +
+      unitLocation(ch) +
       "学习者：" + who() + "\n" +
       (start ? "从这一关开始：" + start.id + "（" + start.name + "）\n" : "") +
       "这一步请你：\n1. 按闯关地图的顺序，一关一关带我学，每一关都走 讲解 → 我用自己的话讲一遍 → 练习 → 举一反三。\n" +
@@ -111,11 +120,9 @@ export function makeCore(XG, inPanel) {
   // ---------- 单元小结：复习从第一关点亮起开放，全部点亮后可挑战一道难题
   const unitMarks = (chId) => ((P.units || {})[chId]) || {};
   function unitHead(ch, kind, step) {
-    const lit = ch.stages.filter((s) => isDone(state(s.id))), tu = tally(ch.stages);
-    // 同一知识点可出现在多册，单元位置以这一章为准。
-    const book = DATA[bookOf(ch.id)];
+    const lit = ch.stages.filter((s) => isDone(state(s.id)));
     return "【xgteacher 自学闯关 · " + kind + "】\n请用 xgteacher-self-study-skills 技能带我做" + kind + "。\n阶段：" + kind + "（" + step + "）\n" +
-      "单元编号：" + ch.id + "\n单元：" + (book ? where({ book, ch }) : "第" + CN[ch.order - 1] + "单元《" + ch.name + "》") + "（共 " + tu.total + " 关，已点亮 " + tu.done + " 关）\n" +
+      unitLocation(ch) +
       "学习者：" + who() + "\n" +
       "已经点亮的关卡：" + (lit.map((s) => s.id + "（" + s.name + "）").join("、") || "还没有") + "\n" +
       "先读 learn/unit.md，用 kg.py scope " + ch.id + " 核对出题范围。发题前请只看题面和图，逐问检查有没有第二种合理读法，消除歧义后再发给我。\n";
@@ -223,19 +230,19 @@ export function makeCore(XG, inPanel) {
   // 这一关已经点亮时，推荐接着去哪一关
   function nextAfter(hit) {
     const ch = hit.ch, id = hit.s.id;
-    const pick = (list) => list.find((x) => { const f = findStage(x); return !isDone(state(x)) && (f ? unlocked(f.ch, x) : false); });
+    const pick = (list) => list.find((x) => { const f = findStage(x, ch.id); return !isDone(state(x)) && (f ? unlocked(f.ch, x) : false); });
     const inner = ch.roads.filter((r) => r[0] === id).map((r) => r[1]);
     const same = ch.stages.slice().sort(byPath).map((x) => x.id);
     const here = bookRank(bookOf(ch.id));
     const far = (hit.s.unlocksFar || []).filter((x) => bookRank(bookOf(x)) >= here);
     const n = pick(inner) || pick(same) || pick(far);
-    return n ? findStage(n) : null;
+    return n ? findStage(n, ch.id) : null;
   }
 
   // 打开一册时停在哪个单元：正在学的那关所在单元，否则第一个还没学完的
   function startChapter(bookId) {
     const book = DATA[bookId];
-    const cur = book.chapters.find((c) => c.stages.some((s) => s.id === P.current));
+    const cur = book.chapters.find((c) => P.currentChapter ? c.id === P.currentChapter : c.stages.some((s) => s.id === P.current));
     const firstOpen = book.chapters.find((c) => c.stages.some((s) => !isDone(state(s.id))));
     return (cur || firstOpen || book.chapters[0]).id;
   }

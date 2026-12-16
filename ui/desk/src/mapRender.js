@@ -269,7 +269,7 @@ export function renderUnitMap({ core, ch, bookId, sel, boxW, boxH, sceneIndex, b
           '<rect x="' + (ax - 46) + '" y="' + (ay - 15) + '" width="92" height="28" fill="' + C.yellow + '" stroke="' + C.navy + '" stroke-width="2"/>' +
           '<path d="M' + (ax - 7) + " " + (ay + 13) + "h14l-7 9z" + '" fill="' + C.navy + '"/>' +
           '<text x="' + ax + '" y="' + (ay + 4) + '" font-size="13" font-weight="800" fill="' + C.navy + '" text-anchor="middle">从这里开始</text></g></g>');
-      } else if (s.id === P.current && !waitHere) {
+      } else if (s.id === P.current && (!P.currentChapter || ch.id === P.currentChapter) && !waitHere) {
         // 「我在这」：深蓝小牌子 + 黄色尖角，指着正在学的那关
         const ax = p.x - 62 * stepDir[si], ay = p.y - 40;
         out.push('<g class="bob"><rect x="' + (ax - 30) + '" y="' + (ay - 14) + '" width="60" height="24" fill="' + C.navy + '"/>' +

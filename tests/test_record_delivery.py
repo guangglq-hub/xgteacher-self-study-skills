@@ -102,8 +102,13 @@ class Base(unittest.TestCase):
         self.home = tempfile.mkdtemp(prefix="xg-test-rec-")
         run("learner.py", "init", "--nickname", "小禾", "--birth", "2017-09", "--grade", "3", "--term", "上",
             "--unit", "8", "--subject", "math", home=self.home)
-        self.session = run("practice.py", "build", REVIEW_SPEC, home=self.home)[1]["session"]
+        # 此夹具兼测三上摸底及七上复习投递。先点亮复习样题用到的七上单元。
         self.node = "math_7a_rjb_ch3"
+        lr = X.Learner(self.home)
+        for node in X.Graph("math").unit_scope(self.node)["current"]:
+            lr.progress["items"][node] = {"state": "mastered"}
+        lr.save()
+        self.session = run("practice.py", "build", REVIEW_SPEC, home=self.home)[1]["session"]
 
     def tearDown(self):
         shutil.rmtree(self.home, ignore_errors=True)

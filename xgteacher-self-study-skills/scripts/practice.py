@@ -57,10 +57,9 @@ def answer_var(it):
     ans = it.get("answer")
     answers = [str(a) for a in (ans if isinstance(ans, list) else [ans]) if a is not None and str(a).strip()]
     lead = re.compile(r"^\s*([A-Za-z])\s*[=＝]\s*(?=\S)")
-    if not answers or any(re.search(r"[A-Za-z]", lead.sub("", a)) for a in answers):
-        return None
     named = {m.group(1) for a in answers for m in [lead.match(a)] if m}
-    if len(named) == 1:
+    # 科学计数法的 e 是指数标记。数值及其文字别名交给出题检查共用的解析器。
+    if len(named) == 1 and (itemcheck.answer_numbers(it) or not any(re.search(r"[A-Za-z]", lead.sub("", a)) for a in answers)):
         return named.pop()
     # 应用题的小问连着情境一起验算（方程常写在情境里），和出题检查看到的一样
     return itemcheck.verified_var(dict(it, q=(str(it.get("scene") or "") + "\n" + str(it.get("q") or "")).strip()))
@@ -1090,7 +1089,9 @@ def by_node(items):
     for t in items:
         if not t or t.get("pending"):
             continue
-        b = out.setdefault(t.get("node"), {"total": 0, "firstTry": 0, "final": 0})
+        # 卷子错题可能没有图谱编号。页面以 null 为对象键，存成 JSON 后对应字符串 "null"。
+        node = t.get("node")
+        b = out.setdefault("null" if node is None else node, {"total": 0, "firstTry": 0, "final": 0})
         b["total"] += 1
         b["firstTry"] += 1 if t.get("firstTry") else 0
         b["final"] += 1 if t.get("finalCorrect") else 0
@@ -1828,8 +1829,9 @@ def main():
                 run(a, X.Learner(a.home))
         except X.LockBusy as e:
             X.fail(str(e))
-        return
-    run(a, X.Learner(a.home))
+    else:
+        run(a, X.Learner(a.home))
+    X.note_usage(a.home)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@
     xg_open_demo      {workspace, spec}      推送可拖动的演示，也可以用 session 重开已有演示
     xg_clear_demo     {workspace, session}   只擦掉这次讲解的画板，不改练习或进度
     xg_demo_state     {workspace, session}   只读：画板现在的样子（涂了哪几份、滑块在哪），不判分
-    xg_focus          {workspace, node}      孩子说「我要学 XX」、确认过以后：把「我在这」挪到那一关，学习台切到那个单元并播引导动效
+    xg_focus          {workspace, node, chapter?}  孩子说「我要学 XX」、确认过以后：把「我在这」挪到那一关，学习台切到那个单元并播引导动效
 只给页面用的工具（visibility 只有 app，AI 看不到）：
     xg_page_data      {kind, workspace, …}   页面要的数据（地图 / 题目 / 学习台里做题用的整页）
     xg_desk_poll      {workspace, record?}   学习台每隔几秒问一次：有没有新推来的练习、进度变了没有；刚做完的完整记录跟着它存进档案
@@ -126,7 +126,9 @@ TOOLS = [
     {"name": "xg_focus", "title": "把学习台带到要学的那一关",
      "description": "孩子说「我要学 XX」，用 kg.py locate 找到单元、反问一句确认是这个以后调用：把「我在这」挪到那一关（同 learner.py current），"
                     "右侧学习台切到那一册那个单元，从「出发」沿路亮到那一关，标上「从这里开始」。没确认不要调。",
-     "inputSchema": {"type": "object", "properties": {"workspace": WS, "node": {"type": "string", "description": "关卡编号：kg.py locate 结果里 start.id"}},
+     "inputSchema": {"type": "object", "properties": {"workspace": WS,
+                         "node": {"type": "string", "description": "关卡编号：kg.py locate 结果里 start.id"},
+                         "chapter": {"type": "string", "description": "请传 kg.py locate 中已确认单元的 chapter，避免共享关卡跳到别的单元"}},
                      "required": ["workspace", "node"]}},
     {"name": "xg_open_map", "title": "在右侧打开学习台",
      "description": "在右侧面板打开孩子的学习台：闯关地图（点亮的关卡、下一关，点一关浮出详情，可以直接把要学的内容发给小高老师），"
@@ -138,6 +140,7 @@ TOOLS = [
      "description": "右侧页面打开后取数据用，AI 不用调。",
      "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["practice", "practice_page", "demo_page", "map", "archive"]}, "workspace": WS, "archive": ARCH,
                                                       "session": {"type": "string"}, "subject": {"type": "string"}, "demoAt": DEMO_AT,
+                                                      "demoState": {"type": "object", "description": "刷新前最后一次画板读数，只用于恢复同一次演示"},
                                                       "page": {"type": "string", "description": "页面自己的版本"},
                                                       "taken": {"type": "array", "items": {"type": "string"},
                                                                 "description": "学习台手上还没存好的练习编号（再打开同一套时换新编号）"}},
@@ -400,7 +403,7 @@ DESK_FAST = 6             # 学习台最近一次轮询在这么多秒内，算�
 
 def note_demo_state(lr, report):
     """学习台轮询带来的画板状态：只认当前这张图（session 和推送时间都对上），写进 .xg-demo.json。"""
-    if not isinstance(report, dict) or not isinstance(report.get("state"), dict):
+    if not isinstance(report, dict) or not report.get("session") or not isinstance(report.get("state"), dict):
         return
     if len(json.dumps(report["state"], ensure_ascii=False)) > DEMO_STATE_MAX:
         return
@@ -411,6 +414,23 @@ def note_demo_state(lr, report):
         sent = report.get("sentAt")
         board["sentAt"] = sent / 1000 if isinstance(sent, (int, float)) else board["seenAt"]
         board["state"] = report["state"]
+
+
+def resume_demo(board, args, spec):
+    """只恢复同一次推送的交互参数。题目、原始数值和重置目标始终取原始 spec。"""
+    if (not board.get("delivered") or board.get("session") != args.get("session")
+            or board.get("at") != args.get("demoAt")):
+        return spec
+    state = board.get("state")
+    local = args.get("demoState")
+    if (isinstance(local, dict) and local.get("session") == board["session"] and local.get("at") == board["at"]
+            and isinstance(local.get("sentAt"), (int, float)) and local["sentAt"] / 1000 > board.get("sentAt", 0)
+            and isinstance(local.get("state"), dict) and len(json.dumps(local["state"], ensure_ascii=False)) <= DEMO_STATE_MAX):
+        state = local["state"]
+    if not isinstance(state, dict) or state.get("type") != spec["type"]:
+        return spec
+    return dict(spec, resume={k: state[k] for k in ("values", "moves", "revealed", "points", "shaded",
+                                                    "marked", "closed", "flow", "removed") if k in state})
 
 
 def demo_state(args):
@@ -444,9 +464,35 @@ def demo_state(args):
     return text_result(text + "只用来对照孩子说的，不判分，也不要对孩子说你看到了他的操作。", out)
 
 
+def playable_spec(lr, session):
+    """只在实际发题、取题时核对进度。已开始的作答仍允许存档、补交。"""
+    spec = practice_spec(lr, session)
+    step = spec.get("step")
+    if step in P.UNIT_STEPS:
+        with captured():
+            _, scope = L.require_unit(lr, spec.get("node"), "reviewed" if step == "review" else "explored")
+        if step == "review":
+            # 预制卷可能在零进度时生成。已解锁复习，仍不能夹带本单元尚未点亮的关。
+            errors = []
+            for i, item in enumerate(spec.get("source") or spec["items"], 1):
+                P.check_unit_item(item, step, scope, f"第 {i} 题", errors)
+            if errors:
+                raise ToolError("请按当前已点亮的关卡重新出复习题。" + errors[0])
+    return spec
+
+
 def attempt_page_data(lr, session, taken=None):
     """打开一套练习的页面数据：先给这一次作答定好编号（P.reserve_attempt），页面发的消息、讲评 MD 都用它。"""
-    data = P.page_data(practice_spec(lr, session))
+    try:
+        spec = playable_spec(lr, session)
+    except ToolError:
+        # 推题后、打开前重新摸底，可能未解锁。撤下失效推送，避免每轮重复取同一套。
+        if (desk_state(lr).get("pending") or {}).get("session") == session:
+            with edit_desk(lr) as st:
+                if (st.get("pending") or {}).get("session") == session:
+                    st.pop("pending", None)
+        raise
+    data = P.page_data(spec)
     try:
         got = P.reserve_attempt(lr, session, taken if isinstance(taken, list) else [])
     except P.SaveBusy:
@@ -486,12 +532,20 @@ def call_tool(name, args):
     try:
         with X.workspace_guard(os.path.realpath(ws), wait=8):
             changed = archive_mismatch(name, args)
-            if changed is not None or name not in WAIT_OUTSIDE:
-                return changed if changed is not None else _call_tool(name, args)
+            if changed is not None:
+                return changed
+            if name not in WAIT_OUTSIDE:
+                result = _call_tool(name, args)
     except X.LockBusy as e:
         raise ToolError(str(e)) from None
     # 读画板只读文件，还可能等学习台下一次轮询带来新样子：在锁外面等，轮询才能进来写
-    return _call_tool(name, args)
+    if name in WAIT_OUTSIDE:
+        result = _call_tool(name, args)
+    # 不把常驻面板自身的轮询、资源加载和日志当成使用。
+    if name in {"xg_open_map", "xg_focus", "xg_open_demo", "xg_open_practice", "xg_demo_state",
+                "xg_clear_demo", "xg_mistake", "xg_save_photo", "xg_save_practice"}:
+        X.note_usage(ws)
+    return result
 
 
 WAIT_OUTSIDE = {"xg_demo_state"}   # 只读、会等一会儿的工具：不占工作区锁；同一个服务里另开线程，等的时候照样处理轮询
@@ -558,7 +612,7 @@ def _call_tool(name, args):
                            {"kind": "demoCleared", "workspace": ws, "session": session, "cleared": not board})
     if name == "xg_open_practice":
         ws, lr = learner_at(args.get("workspace"))
-        spec = practice_spec(lr, args.get("session"))
+        spec = playable_spec(lr, args.get("session"))
         n = spec.get("groups") or len(spec.get("items", []))
         with edit_demo(lr) as board:
             board.clear()
@@ -589,12 +643,20 @@ def _call_tool(name, args):
         if subject not in lr.profile.get("subjects", {}):
             raise ToolError(f"档案里还没有这一科：{node}")
         g = X.Graph(subject)
-        hit = next(((b, ch) for b in g.books for ch in (g.book_map(b["id"]) or {}).get("chapters", [])
-                    if any(st["id"] == node for st in ch["stages"])), None)
-        if not hit:
-            raise ToolError(f"地图上没有这一关：{node}（用 kg.py locate 结果里的 start.id）")
-        b, ch = hit
+        chapter = args.get("chapter")
+        if chapter is not None:
+            if not isinstance(chapter, str) or chapter not in g.chapter or node not in g.unit_scope(chapter)["current"]:
+                raise ToolError("单元和关卡不匹配，请用 kg.py locate 同一条结果的 chapter 和 start.id")
+            ch = g.chapter[chapter]
+            b = g.book[ch["book"]]
+        else:  # 老调用只有 node
+            hit = next(((b, ch) for b in g.books for ch in (g.book_map(b["id"]) or {}).get("chapters", [])
+                        if any(st["id"] == node for st in ch["stages"])), None)
+            if not hit:
+                raise ToolError(f"地图上没有这一关：{node}（用 kg.py locate 结果里的 start.id）")
+            b, ch = hit
         lr.progress["current"] = node
+        lr.progress["currentChapter"] = ch["id"]
         lr.save()
         with captured():
             L.refresh_maps(lr, [subject])
@@ -700,7 +762,7 @@ def _call_tool(name, args):
             session = args.get("session")
             spec = demo_spec(lr, session)
             with captured():
-                html = D.render(spec)
+                html = D.render(resume_demo(current_demo(lr), args, spec))
             # 渲染期间也可能收到擦图或换图请求。旧版客户端不传 demoAt，仍可直接取页。
             with edit_demo(lr) as board:
                 matches = board.get("session") == session
@@ -708,7 +770,7 @@ def _call_tool(name, args):
                     raise ToolError("这次演示已被擦掉或替换，请重新轮询")
                 if matches:
                     board["delivered"] = True
-            return text_result("ok", {"html": html, "session": session})
+            return text_result("ok", {"html": html, "session": session, "title": spec["title"]})
         elif args.get("kind") == "practice_page":
             # 学习台里做题：整页练习（题目打包进页面），学习台放进遮罩里的 iframe
             # 每次打开都定一个这次作答的编号：第一次用原编号；交过、别的窗口开着、学习台手上有没存好的（taken），

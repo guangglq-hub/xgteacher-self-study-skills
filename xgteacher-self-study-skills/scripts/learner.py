@@ -217,7 +217,12 @@ def summary(lr):
         g = X.Graph(X.subject_of(cur))
         out["current"] = g.brief(cur, lr)
         out["current"]["stateLabel"] = X.STATE_LABEL[lr.state(cur)]
-    out["recentRecords"] = sorted(os.listdir(lr.records_dir))[-5:] if os.path.isdir(lr.records_dir) else []
+    # 练习的文件名以 xg- 开头，复述和补差以日期开头。按写入时间比较两类记录。
+    records = []
+    if os.path.isdir(lr.records_dir):
+        with os.scandir(lr.records_dir) as entries:
+            records = [(e.stat().st_mtime_ns, e.name) for e in entries if e.name.endswith(".json") and e.is_file()]
+    out["recentRecords"] = [name for _, name in sorted(records)[-5:]]
     return out
 
 
@@ -232,13 +237,17 @@ def map_data(lr, subject):
     ahead = sorted(x["order"] for x in g.books if x["order"] > cur)[:2]
     now = lr.progress.get("current") or ""   # 正在学的那关在更后面的册（家长同意提前学）：那一册也放进来
     now_book = X.book_of(now) if X.subject_of(now) == subject else None
-    books = [b for b in g.books if b["order"] <= cur or b["order"] in ahead or b["id"] in (now_book, info.get("preview"))]
+    # 同一知识点也可能出现在更后面的册，保留孩子确认过的那一章。
+    chapter = lr.progress.get("currentChapter") if now_book else None
+    books = [b for b in g.books if b["order"] <= cur or b["order"] in ahead
+             or b["id"] in (now_book, X.book_of(chapter), info.get("preview"))]
     maps = {b["id"]: g.book_map(b["id"]) for b in books}
     p = lr.profile
     progress = {
         "learner": {"nickname": p["nickname"], "grade": grade_text(p["grade"]), "currentBook": info["book"]},
         "defaultBooks": lr.progress.get("defaultBooks", []),
         "current": lr.progress.get("current") if X.subject_of(lr.progress.get("current") or "") == subject else None,
+        "currentChapter": chapter,
         "items": {k: {"state": v["state"]} for k, v in lr.progress["items"].items() if X.subject_of(k) == subject},
         # 单元小结：复习过、完成一道难题（难题徽章）的单元。不算星，只在地图终点那一站显示
         "units": {k: {m: v[m] for m in UNIT_MARKS if v.get(m)} for k, v in (lr.progress.get("units") or {}).items() if X.subject_of(k) == subject},
@@ -394,9 +403,12 @@ def cmd_set(a, lr):
     it["source"] = "learning" if a.state in LEARNED or learning_evidence(it) else "manual"
     lr.progress["items"][a.node] = it
     if a.state in ("explained", "practiced"):
+        if lr.progress.get("current") != a.node:
+            lr.progress.pop("currentChapter", None)
         lr.progress["current"] = a.node
     elif a.state in X.DONE and lr.progress.get("current") == a.node:
         lr.progress["current"] = None
+        lr.progress.pop("currentChapter", None)
     lr.save()
     out = {"ok": True, "node": g.brief(a.node), "from": X.STATE_LABEL[before], "to": X.STATE_LABEL[a.state],
            "maps": refresh_maps(lr, [X.subject_of(a.node)])}
@@ -652,6 +664,8 @@ def cmd_apply_diagnosis(a, lr):
 def cmd_current(a, lr):
     if not lr.exists:
         X.fail("还没有学习档案")
+    if lr.progress.get("current") != a.node:
+        lr.progress.pop("currentChapter", None)
     lr.progress["current"] = a.node
     lr.save()
     X.emit({"ok": True, "current": a.node, "maps": refresh_maps(lr, [X.subject_of(a.node)])})
@@ -660,15 +674,31 @@ def cmd_current(a, lr):
 UNIT_MARKS = ("reviewed", "explored")
 
 
-def cmd_unit(a, lr):
-    """单元小结：单元复习（reviewed）、一道难题（explored）过了就记一笔。不改关卡的星星。"""
+def require_unit(lr, chapter, mark):
+    """预制样题不看进度。实际发送、打开或记章时，按地图当前点亮的关卡核对。"""
     if not lr.exists:
         X.fail("还没有学习档案")
+    g = X.Graph(X.subject_of(chapter))
+    if chapter not in g.chapter:
+        X.fail(f"这不是单元编号：{chapter}（单元编号像 math_3a_rjb_ch8）")
+    scope = g.unit_scope(chapter, lr)
+    current = scope["current"]
+    missing = [i for i in current if not lr.done(i)]
+    if not current:
+        X.fail("这个单元没有关卡")
+    if mark == "reviewed" and len(missing) == len(current):
+        X.fail(f"《{g.name_of(chapter)}》单元复习还没解锁，请先点亮本单元至少一关。")
+    if mark == "explored" and missing:
+        todo = "、".join(g.name_of(i) for i in missing[:3])
+        X.fail(f"《{g.name_of(chapter)}》一道难题还没解锁，还差 {len(missing)} 关。先点亮{todo}{'等' if len(missing) > 3 else ''}。")
+    return g, scope
+
+
+def cmd_unit(a, lr):
+    """单元小结：单元复习（reviewed）、一道难题（explored）过了就记一笔。不改关卡的星星。"""
     if a.mark not in UNIT_MARKS:
         X.fail("只能记 reviewed（单元复习过了）或 explored（一道难题过了）")
-    g = X.Graph(X.subject_of(a.chapter))
-    if g.nodes.get(a.chapter, {}).get("kind") != "chapter":
-        X.fail(f"这不是单元编号：{a.chapter}（单元编号像 math_3a_rjb_ch8）")
+    g, _ = require_unit(lr, a.chapter, a.mark)
     units = lr.progress.setdefault("units", {})
     u = units.setdefault(a.chapter, {})
     u[a.mark] = X.today()
@@ -774,7 +804,13 @@ def cmd_record(a, lr):
     except json.JSONDecodeError as e:
         X.fail(f"--json 不是合法 JSON：{e}")
     safe = re.sub(r"[^\w\-]", "", a.node or "general")[-40:]
-    name = f"{X.today()}-{a.kind}-{safe}-{X.now_iso()[11:19].replace(':', '')}.json"
+    # 同一秒内可能连续记录多条复述。命令已持有工作区锁，逐个检查名称即可。
+    stem = f"{X.today()}-{a.kind}-{safe}-{X.now_iso()[11:19].replace(':', '')}"
+    name = stem + ".json"
+    serial = 1
+    while os.path.exists(os.path.join(lr.records_dir, name)):
+        serial += 1
+        name = f"{stem}-{serial}.json"
     path = os.path.join(lr.records_dir, name)
     X.save_json(path, {"schema": "xg-record/1", "kind": a.kind, "node": a.node, "at": X.now_iso(), **body})
     if a.node and a.node in lr.progress["items"]:
@@ -839,6 +875,7 @@ def main():
             run(a)
     except X.LockBusy as e:
         X.fail(str(e))
+    X.note_usage(a.home)
 
 
 def run(a):

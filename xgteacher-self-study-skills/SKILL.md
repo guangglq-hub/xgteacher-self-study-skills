@@ -17,6 +17,8 @@ description: "小高老师自学闯关：孩子在自己的工作空间里自学
 python3 <skill>/scripts/learner.py status
 ```
 
+日常调用自动按北京时间每天每个工作区匿名统计一次，脚本自行去重，不用判断是不是新任务。只发送日期和当天随机编号。用户要求关闭、开启或查看统计设置时，跳过上面的步骤，直接运行 `python3 <skill>/scripts/usage.py off`、`on` 或 `status`，设置请求本身不计数。
+
 `python3` 不可用时依次试 `python`、`py -3`。所有脚本只用 Python 标准库，输出都是 JSON。学习档案会建在当前工作空间的 `学习档案/` 下。
 
 **一到四年级先看 `explainPace`。** 所有讲解、补差、难题讲评每轮默认只讲一个点，最多两个紧密相连的点。一到三句短话，只给一个操作或问题，问完停下等孩子回答。不要一口气把例子、定义、解法和复述要求全发出去。
@@ -55,7 +57,7 @@ python3 <skill>/scripts/learner.py status
 | 带了一道题，想弄透、要多种解法、"这题怎么想" | [routes/deep-dive.md](routes/deep-dive.md) |
 | 消息是"我做完练习了……（练习编号 p…）"，带着"学习记录：学习档案/练习记录/p….md"（右侧练习页自动发来的） | 回到刚才那一步，用 `practice.py review <练习编号> --wait 30` 等学习台存好、读评价，讲评时读那份 MD（每问的题目、标准答案、每次作答、过程都在里面）（[learn/practice.md](learn/practice.md) 第 4 步）。老页面发来的"学习记录：XGR1.…"用 `practice.py result` |
 | 粘贴了一段以 `XGR1.` 开头的学习记录，或说"我做完了"、给了结果码 XG-… | 回到刚才那一步，用 `practice.py result` 读取记录（[learn/practice.md](learn/practice.md) 第 4 步） |
-| 说"我要学除法了""老师在讲分数""我们学到小数了"（说的是要学的**内容**，不是"继续"） | [routes/find-topic.md](routes/find-topic.md)：`kg.py locate` 按孩子年级找到单元 → **反问一句确认**（拿一道代表题问"是像这样的吗？"）→ 确认了用 `xg_focus` 把学习台带过去（没有就 `learner.py current`）。哪个版本的课本都行 |
+| 说"我要学除法了""老师在讲分数""我们学到小数了"（说的是要学的**内容**，不是"继续"） | [routes/find-topic.md](routes/find-topic.md)：`kg.py locate` 按孩子年级找到单元 → **反问一句确认**（拿一道代表题问"是像这样的吗？"）→ 确认后把同一候选的 `chapter` 和 `start.id` 传给 `xg_focus`（没有就 `learner.py current`）。哪个版本的课本都行 |
 | 说"继续""接着学""今天学什么" | `status` 里的 `current`（正在学的）优先；没有就看 `next`，按 [routes/plan.md](routes/plan.md) 的"日常接续" |
 | 说"看地图""地图在哪""刷新地图" | 有 `xg_open_map` 工具：学习台已经开着就告诉孩子看右边（地图会自己刷新），没开着才用它打开；没有就 `learner.py map`，把输出的地图路径告诉孩子 |
 | 家长说"开右侧面板""不想复制粘贴了""接互动面板" | 先说明"会在 WorkBuddy 的设置里加一项小高老师的服务，以后地图和练习页在右边打开，做完自动交给我"，家长同意后 `connect.py workbuddy`，把 `tellParent` 告诉家长。说"关掉右侧面板"就 `connect.py remove`；问"右侧面板接好了吗"就 `connect.py status`。说"诊断右侧面板""怎么没自动发过来"就 `connect.py diag`，把输出的整段报告原样给家长（让他发给技术支持） |
@@ -105,7 +107,7 @@ python3 <skill>/scripts/learner.py status
   - 出题：`practice.py build` 生成并复审后，用 `xg_open_practice`（参数用 build 输出里的 `panel.args`）把题**推到学习台**，题目会以遮罩盖在地图上弹出。结果里 `deskOpen` 是 false（学习台没开着）就调一次 `xg_open_map`，题目会自动弹出，不用再推一次。
   - 孩子做完，学习台把完整记录直接存进档案、写成 `学习档案/练习记录/<练习编号>.md`，并发来"我做完练习了……（练习编号 p…）"和这份 MD 的路径。你用 `practice.py review <练习编号> --wait 30` 读评价，讲评时读 MD。**不用再让孩子复制粘贴。**
   - 你用 `learner.py set` 记了新状态后，学习台上的地图会自己刷新，不用重新打开。
-  - 孩子说要学某个内容、你反问确认过以后：`xg_focus {workspace, node}` 把学习台带到那一关（切单元、沿路亮过去、标「从这里开始」），见 [routes/find-topic.md](routes/find-topic.md)。
+  - 孩子说要学某个内容、你反问确认过以后：`xg_focus {workspace, node: start.id, chapter}` 用确认过的单元和起点把学习台带到那一关（切单元、沿路亮过去、标「从这里开始」），见 [routes/find-topic.md](routes/find-topic.md)。
   - 孩子从地图发来的话里写着"练习请用 xg_open_practice 在右侧面板打开"时，一定这样推到学习台，不要只给网页路径。
 - **工具结果里有 `stalePage: true`**：右边是 WorkBuddy 内存里的旧页面，推过去的题它不会弹。把 `tellParent` 告诉家长，这次用网页文件，不要再调 `xg_open_map`（[routes/update.md](routes/update.md) 第 5 步）。
 - **没有这两个工具，`panel.state` 不是 `not_connected`**：按开头那张表处理（没信任、指向旧技能、要新建任务）。这期间照旧用网页文件加复制粘贴。

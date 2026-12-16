@@ -26,7 +26,7 @@ const d = computed(() => {
 
   // 下一步要发给 AI 的话：锁着就先去先修，点亮了就推荐下一关
   let target = hit, note = "";
-  const missing = core.prereqsOf(c, stage.id).filter((p) => !isDone(core.state(p))).map(core.findStage).filter(Boolean);
+  const missing = core.prereqsOf(c, stage.id).filter((p) => !isDone(core.state(p))).map((p) => core.findStage(p, c.id)).filter(Boolean);
   if (!open && isDoing(st)) {
     // 已经开始学的关卡（比如补差时先学了它）：照常往下走，只提醒先修还没点亮
     note = "先修「" + missing.map((m) => m.s.name).join("」「") + "」还没点亮，学完这关记得回去补";
@@ -40,7 +40,7 @@ const d = computed(() => {
   const prompt = target && core.promptFor(target);
 
   const refOf = (id) => {
-    const h = core.findStage(id), r = (book.value.refs || {})[id];
+    const h = core.findStage(id, c.id), r = (book.value.refs || {})[id];
     return { name: h ? h.s.name : r ? r.name : id, ch: h ? h.ch.id : r ? r.ch : "", book: h ? h.book.name : r ? r.bookName : "" };
   };
   const chip = (id, showBook) => {

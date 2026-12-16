@@ -34,7 +34,7 @@ python3 <skill>/scripts/kg.py locate --subject math "我要学除法了"
 
 ## 3. 带过去
 
-- **有 `xg_focus` 工具**（右侧互动面板接好了）：`xg_focus {workspace, node: start.id}`。它会把「我在这」挪到那一关（同 `learner.py current`），右侧学习台自动切到那一册那个单元，从「出发」沿路一段一段亮到那一关，标上「从这里开始」。学习台没开着（结果里 `deskOpen: false`）就调一次 `xg_open_map`，一打开就会带过去。告诉孩子"看右边，亮起来的那一关就是我们今天要学的"。
+- **有 `xg_focus` 工具**（右侧互动面板接好了）：`xg_focus {workspace, node: start.id, chapter}`。两个字段都取自孩子确认的同一条候选结果。有些关卡出现在多个单元，传入 `chapter` 才能定位到刚才确认的单元。它会把「我在这」挪到那一关（同 `learner.py current`），右侧学习台自动切到那一册那个单元，从「出发」沿路一段一段亮到那一关，标上「从这里开始」。学习台没开着（结果里 `deskOpen: false`）就调一次 `xg_open_map`，一打开就会带过去。告诉孩子"看右边，亮起来的那一关就是我们今天要学的"。
 - **没有这个工具**：`learner.py current <start.id>`（会刷新地图网页），告诉孩子在地图上哪一册、第几单元、哪一关。
 
 然后照常进学习循环：从 `start` 那一关开始讲（[learn/explain.md](../learn/explain.md)）。`start` 那一关的先修没学会（`kg.py node` 看先修）就先补先修，跟孩子说一声"学这个之前要先会……，我们先花几分钟过一下"。

@@ -6,7 +6,7 @@
 
 **听讲解 → 用自己的话讲一遍 → 练习闯关 → 举一反三**
 
-当前版本 **1.7.1**（见 [version.json](xgteacher-self-study-skills/version.json)）。下载安装包和看更新说明：[edu.xgteacher.cn/skills](https://edu.xgteacher.cn/skills)。
+当前版本 **1.7.3**（见 [version.json](xgteacher-self-study-skills/version.json)）。下载安装包和看更新说明：[edu.xgteacher.cn/skills](https://edu.xgteacher.cn/skills)。
 
 ## 能做什么
 
@@ -57,6 +57,12 @@
   - 一天最多查一次网站上的版本信息，有新版只提醒家长，不打断孩子。
   - 家长说"更新技能"就会备份学习档案、下载校验、替换；不合适就说"退回上一版"。
 
+## 每日调用统计
+
+每个工作区每天首次调用学习脚本或使用学习台工具时，后台向小高老师官网发送北京时间日期和当天随机生成的编号。当天重复调用只计一次，不会发送账号、对话、题目、照片、答题记录或工作区路径。单纯保持学习台打开、自动轮询和检查更新不计数。断网不影响学习。
+
+对 Agent 说「关闭调用统计」，或在工作区运行 `python3 <skill>/scripts/usage.py off`。用 `on` 恢复、`status` 查看。环境变量 `XG_USAGE_OFF=1` 可统一关闭。工作区中的 `.xg-usage.json` 用于当日去重，删除它可能引起重复计数。
+
 ## 安装
 
 1. 到 [edu.xgteacher.cn/skills](https://edu.xgteacher.cn/skills) 下载 `xgteacher-self-study-skills-<版本>.zip`，不用解压。也可以自己打包，见下面「开发」。
@@ -89,7 +95,7 @@
 ## 开发
 
 ```bash
-python3 -m unittest discover -s tests
+XG_USAGE_OFF=1 python3 -m unittest discover -s tests
 ```
 
 装有 Playwright 和 Chromium 时，可运行 `python3 tools/check_panel_layout.py`，检查不同视口下的分数涂色与擦除、画板连续点击、长题滚动及提交按钮的位置。

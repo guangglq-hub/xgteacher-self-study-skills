@@ -263,7 +263,7 @@ class Graph:
             top = same + [u for u in top if u["book"] != top[0]["book"]]
         return {"query": q, "units": top, "sure": sure,
                 "note": "先反问一句确认是不是第一个单元（不问第几单元，拿这个单元的一道代表题问「你说的是像这样的吗？」）；"
-                        "孩子说是，就用 xg_focus 把学习台带过去、从 start 开始学；说不是，再拿下一个单元问。"
+                        "孩子说是，就把该单元的 chapter 和 start.id（作为 node）一起传给 xg_focus，把学习台带过去；说不是，再拿下一个单元问。"
                         "带 aheadTerms 的单元比孩子现在超前好几个学期，先跟家长确认要不要提前学" +
                         ("" if sure else "。前几个分数接近，第一个不一定对，问的时候别带倾向")}
 
@@ -554,6 +554,12 @@ def workspace_root(home=None):
     """工作区根目录（「学习档案」所在的文件夹）。--home、XG_HOME、当前目录、直接给「学习档案」都归到这里。"""
     base = os.path.abspath(home or os.environ.get("XG_HOME") or os.getcwd())
     return os.path.dirname(base) if os.path.basename(os.path.normpath(base)) == "学习档案" else base
+
+
+def note_usage(home=None):
+    """只由面向用户的入口调用，内部读档、自动轮询和自动更新不计。"""
+    import usage
+    usage.start(workspace_root(home))
 
 
 def _os_lock(f, wait, busy):

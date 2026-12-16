@@ -74,6 +74,11 @@ def main():
     p.add_argument("--all-books", action="store_true", help="不限于孩子学过的书；scope 下列出全部更早关卡")
     p.add_argument("--home", help="学习档案所在的工作空间")
     a = p.parse_args()
+    run(a)
+    X.note_usage(a.home)
+
+
+def run(a):
     lr = X.Learner(a.home)
 
     if a.cmd in ("node", "backfill", "unit", "scope"):

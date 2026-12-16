@@ -374,6 +374,7 @@ def main():
             run(a)
     except X.LockBusy as e:
         X.fail(str(e))
+    X.note_usage(a.home)
 
 
 def run(a):

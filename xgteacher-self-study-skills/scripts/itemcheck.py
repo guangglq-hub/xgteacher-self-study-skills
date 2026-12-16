@@ -223,18 +223,22 @@ def same_percent_trap(it):
     return None
 
 
-# 只拦一个高风险语序：先写一个对象出发、到达或折返，再另起一句写单个对象「同时出发」。
-# 「到达 B 时，Q 从 B 出发」「P、Q 同时出发」「t = 0 时，Q …」有明确参照，不能仅凭“同时”拦题。
+# 前文已有出发和后续事件时，单个对象的「同时」要有明确参照。
+MOVER = r"(?:动?点\s*)?(?:[A-Za-zＡ-Ｚａ-ｚ]|[甲乙丙丁](?:车|队|船)?|小[\u4e00-\u9fff])"
+ORIGIN = r"(?:从|由)[^，,。！？；;、\n]{1,12}?"
 LATE_START = re.compile(
-    r"[。！？；;!?\n]\s*((?:动?点\s*)?(?:[A-Za-zＡ-Ｚａ-ｚ]|[甲乙丙丁](?:车|队|船)?|小[\u4e00-\u9fff])"
-    r"\s*也?同时\s*(?:(?:从|由)[^，。！？；;、\n]{1,12}?)?(?:出发|启程|开始运动))")
+    rf"[，,。！？；;!?\n]\s*((?:(?:与此)?同时\s*[，,]?\s*{MOVER}\s*也?(?:{ORIGIN})?"
+    rf"|{MOVER}\s*也?\s*(?:同时\s*(?:{ORIGIN})?|{ORIGIN}同时))\s*(?:出发|启程|开始运动))")
 MOTION_EVENT = re.compile(r"折返|返回|掉头|调头|到达|到\s*\w{1,4}\s*(?:后|时)|相遇|停下|变速")
+TIME_REF = re.compile(r"(?:时|时刻|瞬间|一刻|到达?\s*\w{1,4}\s*后|[tT]\s*[=＝]\s*\d+(?:\.\d+)?(?:\s*秒)?)\s*$")
 
 
 def ambiguous_start(text):
     """定位缺少时间参照的出发语句。其余歧义仍需根据完整题面复核。"""
     for m in LATE_START.finditer(text):
         prior = text[:m.start()]
+        if TIME_REF.search(prior):  # 「P 到达 B 时，Q 同时出发」「t=0 时，Q …」
+            continue
         start = max(prior.rfind(word) for word in ("出发", "启程", "开始运动"))
         if start >= 0 and MOTION_EVENT.search(prior, start):
             return m
@@ -247,7 +251,8 @@ LETTER = re.compile(r"(?<![A-Za-z])([A-Za-z])(?![A-Za-z])")
 MATH_RUN = re.compile(r"[^\u3400-\u9fff，。！？；、“”‘’\r\n]+")
 APPROXIMATE = re.compile(r"四舍五入|精确[至到]|保留(?:到|至)?(?:小数|整数|有效数字|[0-9０-９一二三四五六七八九十两]+位)"
                          r"|近似值|取近似|约等于|约为|估算|取整|≈")
-CONDITION = re.compile(r"\(\s*([A-Za-z])\s*([<>≤≥])\s*([-−+]?\d+(?:\.\d+)?)\s*\)$")
+BOUND = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
+INTERVAL = re.compile(rf"(?:({BOUND})([<>≤≥]))?([A-Za-z])(?:([<>≤≥])({BOUND}))?")
 ALGEBRA_BEFORE = set("0123456789+-−×÷*=＝(（^·<>≤≥")
 ALGEBRA_AFTER = set("+-−×÷*=＝)）^<>≤≥")
 GIVEN = re.compile(r"\s*[=＝]\s*[-−+]?\d+(?:\.\d+)?(?!\s*[+\-−×÷*/^²³(（\d.])(?![a-z])")
@@ -255,17 +260,33 @@ SOLVE_ASK = re.compile(r"解(?:下列|这个|一元一次)?方程|解出\s*[A-Za
 
 
 def answer_numbers(it):
-    """答案都是数（可以带 x= 前缀、分数 22/2、负号 −）时返回这些数，否则 None。"""
+    """取可验算的数值写法。文字别名不参与代入，也不能让其他数值免检。"""
     ans = it.get("answer")
     out = []
     for a in (ans if isinstance(ans, list) else [ans]):
         if a is None or not str(a).strip():
             continue
-        t = re.sub(r"^\s*[A-Za-z]\s*[=＝]\s*", "", str(a)).replace("−", "-").replace(" ", "")
+        t = re.sub(r"^\s*[A-Za-z]\s*[=＝]\s*", "", str(a)).strip().replace("−", "-").replace("÷", "/")
+        if len(t) > 4096 or "_" in t:  # 与网页的数字长度和计数法一致
+            continue
+        mixed = re.fullmatch(r"([+-]?)(\d+)(?:\s+|\s*又\s*)(\d+)\s*/\s*(\d+)", t)
+        if mixed:
+            top, bottom = int(mixed[3]), int(mixed[4])
+            if 0 < top < bottom:
+                out.append((-1 if mixed[1] == "-" else 1) * (int(mixed[2]) + Fraction(top, bottom)))
+            continue
+        t = re.sub(r"\s+", "", t)
+        sci = re.fullmatch(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))[×*]10(?:(?:\^|\*\*)([+-]?\d+)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))", t)
+        if sci:
+            exp = sci[2] or sci[3].translate(str.maketrans("⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹", "+-0123456789"))
+            t = sci[1] + "e" + exp
+        exponent = re.search(r"[Ee]([+-]?\d+)$", t)
+        if exponent and abs(int(exponent[1])) > 4096:
+            continue
         try:
             out.append(Fraction(t))
         except (ValueError, ZeroDivisionError):
-            return None
+            continue
     return out or None
 
 
@@ -328,32 +349,62 @@ def _side(text):
     return ast.parse(t, mode="eval").body
 
 
+def interval(text):
+    """完整的取值限制，例如 x > 0、0 ≤ x < 2。统一转为字母在左边的比较。"""
+    t = re.sub(r"\s+", "", text).replace("−", "-").replace(">=", "≥").replace("<=", "≤")
+    m = INTERVAL.fullmatch(t)
+    bounds = []
+    if m and m[1]:
+        bounds.append((m[3], {"<": ">", ">": "<", "≤": "≥", "≥": "≤"}[m[2]], m[1]))
+    if m and m[5]:
+        bounds.append((m[3], m[4], m[5]))
+    return bounds
+
+
 def equations(q):
-    """题干里的等式：[(原文, 左边, 右边, 用到的字母, 是不是「字母 = 数」的给定条件)]。只认只有一个等号、两边都写了的。"""
+    """题干里的等式：[(原文, 左边, 右边, 字母, 是否给定条件, 取值限制)]。只认只有一个等号、两边都写了的。"""
     if is_approximate(q):
         return []
-    out = []
-    for m in MATH_RUN.finditer(str(q)):
+    out, limits = [], []
+    q = str(q)
+    for m in MATH_RUN.finditer(q):
         run = m.group(0).strip().lstrip(":：").rstrip(",;?").strip().replace("（", "(").replace("）", ")")
-        sides = re.split(r"[=＝]", run)
+        # 只取明确给出的范围，避免把待判断的结论（如「判断 x > 0 是否正确」）当条件。
+        if (re.search(r"(?:^|[，,。；;\n]|已知|其中|满足|且|若|设|当)\s*$", q[:m.start()])
+                and re.match(r"\s*(?:$|[，,。；;\n]|时|且)", q[m.end():])):
+            limits.extend(interval(run))
+        cond = re.search(r"\(([^()]*[<>≤≥][^()]*)\)$", run)
+        inline = interval(cond[1]) if cond else []
+        formula = run[:cond.start()] if inline else run
+        sides = re.split(r"(?<![<>])[=＝]", formula)
         if len(sides) != 2 or not re.search(r"[0-9A-Za-z]", sides[0]) or not re.search(r"[0-9A-Za-z]", sides[1]):
             continue
         given = bool(re.fullmatch(r"\s*[A-Za-z]\s*[=＝]\s*[-−+]?\d+(?:\.\d+)?\s*", run))
-        out.append((run, sides[0], sides[1], set(LETTER.findall(run)), given))
+        out.append((run, sides[0], sides[1], set(LETTER.findall(run)), given, inline))
+    # 情境里有多个方程时，不能把某一问的限制套到所有方程上。
+    targets = [e for e in out if not e[4]]
+    if len(targets) == 1:
+        targets[0][5].extend(limits)
     return out
+
+
+def failed_bound(eq, var, value):
+    """单独指出不满足的取值条件，避免把正确的等式本身报成错误。"""
+    for letter, op, limit in eq[5]:
+        if letter != var:
+            continue
+        bound = Fraction(limit)
+        if not {"<": value < bound, ">": value > bound, "≤": value <= bound, "≥": value >= bound}[op]:
+            return f"{letter} {op} {limit}"
+    return None
 
 
 def holds(eq, var, value):
     """value 代进这个只含 var 的等式成立吗；算不了返回 None。"""
     try:
-        right = eq[2]
-        cond = CONDITION.search(right)  # 例如 x² = 9（x > 0），还要看根的取值范围
-        if cond and cond[1] == var:
-            bound = Fraction(cond[3].replace("−", "-"))
-            if not {"<": value < bound, ">": value > bound, "≤": value <= bound, "≥": value >= bound}[cond[2]]:
-                return False
-            right = right[:cond.start()]
-        a, b, env = _side(eq[1]), _side(right), {var: value}
+        if failed_bound(eq, var, value):
+            return False
+        a, b, env = _side(eq[1]), _side(eq[2]), {var: value}
         if _function(b) == "sqrt":
             a, b = b, a
         if _function(a) == "sqrt":
@@ -439,6 +490,11 @@ def unknown_problem(it, warnings=None):
         target = next(iter(eqs[0][3]))
         if var is not None and var != target and not re.search(r"(?:求|计算|算出)(?!解|方程)[^，。；]*[+−\-*/×÷²³]", q):
             return f'方程求的是 {target}，请写 "var": "{target}" 并核对答案。'
+        if var in (None, target):
+            for n in nums:
+                bound = failed_bound(eqs[0], target, n)
+                if bound:
+                    return f"答案 {target} = {n} 代入取值条件「{bound}」不成立，请核对范围和答案。"
     if isinstance(var, str) and var:
         mine = [e for e in eqs if e[3] == {var}]
         given = [e for e in equations_in_text if e[4] and e[3] == {var}]

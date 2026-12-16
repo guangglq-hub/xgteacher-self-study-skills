@@ -49,7 +49,8 @@ function openBook(id) {
 // 数据到了 / 刷新了：保留正在看的册、单元；看的那册没了就回到当前册
 watch(core, (c) => {
   if (!c.BOOKS.length) return;
-  if (!view.book || !c.DATA[view.book]) openBook(c.DATA[c.learner.currentBook] ? c.learner.currentBook : c.BOOKS.find((b) => c.DATA[b[0]])[0]);
+  const focusedBook = bookOf(c.P.currentChapter);
+  if (!view.book || !c.DATA[view.book]) openBook([focusedBook, c.learner.currentBook, ...c.BOOKS.map((b) => b[0])].find((b) => c.DATA[b]));
   else if (!c.DATA[view.book].chapters.some((x) => x.id === view.chapter)) openBook(view.book);
 }, { immediate: true });
 // 档案刚换（重新建档、换了孩子）、新档案的地图还没到：不显示上一个孩子的地图
@@ -97,7 +98,7 @@ watch(() => { const w = waitObj(); return w ? w.at + ":" + w.passed : ""; }, () 
 watch(waitingId, async (id) => {
   if (!id) return;
   waitPhase.value = "grading";
-  const hit = core.value.findStage(id), at = props.boot.desk.state.waiting.at;
+  const hit = core.value.findStage(id, view.chapter), at = props.boot.desk.state.waiting.at;
   setTimeout(() => { const w = props.boot.desk.state.waiting; if (w && w.at === at) stopWaiting(); }, WAIT_MAX);
   // 回到地图时直接看到那一关：切到它的单元，滑到中间
   view.sel = null;
@@ -116,8 +117,12 @@ watch(() => props.boot.desk && props.boot.desk.state.focus, async (f) => {
   gateTab.value = null;
   await followSubject(f.node);
   // 「我在这」挪了以后地图数据会刷新：等那一关出现在地图数据里（最多 6 秒；那一册不在地图里就算了）
-  for (let t = 0; t < 30 && !(core.value.findStage(f.node) && core.value.P.current === f.node); t++) await sleep(200);
-  const hit = core.value.findStage(f.node);
+  const target = () => {
+    const h = core.value.findStage(f.node, f.chapter);
+    return !f.chapter || h?.ch.id === f.chapter ? h : null;
+  };
+  for (let t = 0; t < 30 && !(target() && core.value.P.current === f.node); t++) await sleep(200);
+  const hit = target();
   if (!hit || !alive()) return;
   while (playing) await sleep(200);   // 得星动效先放完
   view.sel = null;
@@ -166,7 +171,7 @@ async function celebrate(next) {
   try {
     for (const g of gains.slice(0, 3)) {
       if (gone()) break;
-      const hit = old.findStage(g.id), bookId = bookOf(hit.ch.id);
+      const hit = old.findStage(g.id, view.chapter), bookId = bookOf(hit.ch.id);
       if (view.book !== bookId || view.chapter !== hit.ch.id) {   // 先切到那一关所在的单元
         view.book = bookId; view.chapter = hit.ch.id; view.sel = null;
         await nextTick(); await sleep(380);
@@ -282,6 +287,6 @@ function onKey(e) {
   <!-- 手动收起时保留滑块位置。老师擦图时 demo 置空，连同画板和再看入口一起移除。 -->
   <DeskSheet v-if="demo" :open="demo.open" kind="画板" aria-label="演示画板"
              :title="demo.title" close-label="收起画板" @close="demo.open = false">
-    <iframe :key="demo.session + ':' + demo.at" :title="demo.title" sandbox="allow-scripts" :srcdoc="demo.html"></iframe>
+    <iframe data-demo :key="demo.session + ':' + demo.at" :title="demo.title" sandbox="allow-scripts" :srcdoc="demo.html"></iframe>
   </DeskSheet>
 </template>

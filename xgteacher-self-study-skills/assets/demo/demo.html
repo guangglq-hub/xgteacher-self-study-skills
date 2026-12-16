@@ -194,12 +194,12 @@
   const ink = "#071a3a", teal = "#1f7a6d", gold = "#ffd447", paper = "#fffdf7", faint = "#b5cec8", red = "#a53b32";
   const board = byId("board"), plot = byId("plot"), sliders = [], state = {};
   const clamp = (n,lo,hi) => Math.min(hi,Math.max(lo,n));
-  // 小数最多两位。负号用数学减号，和课本一致。
-  const fmt = n => String(Number.isInteger(n) ? n : Number(n.toFixed(2))).replace("-", "−");
-  const inexact = n => Math.abs(Number(n.toFixed(2))-n) > 1e-9;
-  const approx = n => (inexact(n) ? "≈ " : "") + fmt(n);
+  // 默认最多两位小数。用原始数值判断是否为近似值，避免先舍入再比较。
+  const fmt = (n,places=2) => String(Number.isInteger(n) ? n : Number(n.toFixed(places))).replace("-", "−");
+  const inexact = (n,places=2) => Math.abs(Number(n.toFixed(places))-n) > 1e-9;
+  const approx = (n,places=2) => (inexact(n,places) ? "≈ " : "") + fmt(n,places);
   // 等号和约等号只出现一个：除得尽写「= 2」，除不尽写「≈ 0.67」，不能写成「= ≈ 0.67」
-  const eq = n => (inexact(n) ? "≈ " : "= ") + fmt(n);
+  const eq = (n,places=2) => (inexact(n,places) ? "≈ " : "= ") + fmt(n,places);
   const delta = n => (n > 0 ? "+" : "") + fmt(n);
   const pad = n => String(n).padStart(2,"0");
 
@@ -242,6 +242,9 @@
   }
 
   // ---------- 先猜后看：读数先盖住，孩子在对话里说出猜想后自己点开 ----------
+  // 只有学习台刷新后重取同一次演示时才有。重新计算图和读数，不沿用之前的文字。
+  const saved=spec.resume || {};
+  const indices=(a,n)=>Array.isArray(a) && a.every(i=>Number.isInteger(i) && i>=0 && i<n);
   const covered = spec.hide === true;
   let revealed = !covered;
   function setCover(on) {
@@ -311,7 +314,7 @@
     value.htmlFor.add(input.id);
     if (key==="index") {
       // 给最长的横坐标预留固定宽度，防止切换数据点时控件名反复换行。
-      value.style.minWidth = (Math.max(...spec.points.map(p=>fmt(p.x).length))+1)+"ch";
+      value.style.minWidth = (Math.max(...spec.points.map((_,i)=>format(i).length))+1)+"ch";
     }
     readout.append(name,value);
     function nudge(dir) {
@@ -347,15 +350,19 @@
       plus.disabled = n >= max;
       value.textContent = format(n);
       input.setAttribute("aria-valuetext",value.textContent);
-      track.style.setProperty("--pos",(n-min)*100/(max-min)+"%");
+      track.style.setProperty("--pos",(max>min ? (n-min)*100/(max-min) : 0)+"%");
     }});
   }
 
   // 不显示滑块的参数：只在图上直接拖或点（钟面分针、逐步图的方块），键盘用方向键
   function param(key,min,max,initial,step=1) {
-    const snap = n => clamp(Number((Math.round((n-min)/step)*step+min).toFixed(3)),min,max);
-    state[key] = snap(initial);
-    sliders.push({key,min,max,step,initial:state[key],snap,refresh() {}});
+    // 可联动的端点在 refresh 里更新边界，键盘、指针和读屏器共用。
+    const s={key,min,max,step,refresh() {},snap(n) {
+      return clamp(Number((Math.round((n-min)/step)*step+min).toFixed(3)),s.min,s.max);
+    }};
+    state[key]=s.initial=s.snap(initial);
+    sliders.push(s);
+    return s;
   }
 
   // ---------- 画板缩放：画板（视口）大小固定不变，缩放的是里面显示的内容 ----------
@@ -473,7 +480,8 @@
   }
   function finishInit(resetHook) {
     byId("reset").onclick = () => { resetHook(); setCover(covered); report(); };
-    setCover(covered);
+    if (Number.isSafeInteger(saved.moves) && saved.moves>=0) moves=saved.moves;
+    setCover(covered && saved.revealed!==true);
     report();
   }
 
@@ -599,6 +607,13 @@
       readout();
     }
     reset();
+    if (Array.isArray(saved.shaded)) {
+      groups.forEach((group,k)=>{
+        const a=saved.shaded[k];
+        if (!locked(k) && indices(a,group.length)) group.forEach((p,i)=>paint(p,a.includes(i)));
+      });
+      readout();
+    }
     finishInit(reset);
     observeBoard(layout);
   }
@@ -607,6 +622,10 @@
   function initTriangle() {
     const COLS=12, ROWS=8, show=new Set(spec.show || ["angles"]), names=["A","B","C"];
     let pts=spec.points.map(p=>p.slice()), drag=null, focusIdx=-1, geo=null;
+    if (Array.isArray(saved.points) && saved.points.length===3 &&
+        saved.points.every(p=>Array.isArray(p) && p.length===2 && Number.isInteger(p[0]) && Number.isInteger(p[1]) &&
+          p[0]>=0 && p[0]<=COLS && p[1]>=0 && p[1]<=ROWS) && new Set(saved.points.map(String)).size===3)
+      pts=saved.points.map(p=>p.slice());
     byId("controls").remove();
     board.setAttribute("role","group");
     extra=()=>({points:pts.map(p=>p.slice())});
@@ -826,7 +845,9 @@
     return null;
   }
 
-  function seriesValue(p) { return spec.yLabel+" = "+fmt(p.y); }
+  // series 的 x、y 都允许三位小数，坐标轴、滑块和发给老师的读数保留同样的精度。
+  function seriesNumber(n) { return fmt(n,3); }
+  function seriesValue(p) { return spec.yLabel+" = "+seriesNumber(p.y); }
 
   // 让所有说明/读数在同一个网格中自然测高。最长内容决定行高，拖动时滑块和图都不跳。
   // data-text 仅供 CSS 测量，读屏器和结果文本只保留当前数据点。
@@ -846,7 +867,7 @@
     const {points,xLabel,yLabel} = spec, i=state.index, p=points[i];
     const first=points[0].x, last=points[points.length-1].x, ys=points.map(t=>t.y);
     const ymin=Math.min(0,...ys), ymax=Math.max(0,...ys) || (ymin<0?0:1);
-    const textWidth=n=>fmt(n).length*8.5+6;
+    const textWidth=n=>seriesNumber(n).length*8.5+6;
     const left=Math.max(36,textWidth(ymin)+14,textWidth(ymax)+14,textWidth(first)/2+10);
     const right=w-Math.max(18,textWidth(last)/2+10), top=36, bottom=h-46;
     const bar=spec.mode==="bar", step=(right-left)/points.length;
@@ -856,15 +877,15 @@
     label(w/2,h-7,xLabel,14);
     for (const y of [ymin,ymax]) {
       line(left,Y(y),right,Y(y),faint,1,"3 4");
-      label(left-9,Y(y)+5,fmt(y),13,"end");
+      label(left-9,Y(y)+5,seriesNumber(y),13,"end");
     }
     line(left,top,left,bottom,ink,1.5);
     line(left,Y(0),right,Y(0),ink,1.5);
-    label(X(0),bottom+19,fmt(first),13);
-    label(X(points.length-1),bottom+19,fmt(last),13);
+    label(X(0),bottom+19,seriesNumber(first),13);
+    label(X(points.length-1),bottom+19,seriesNumber(last),13);
     if (X(i)-X(0)>(textWidth(first)+textWidth(p.x))/2 &&
         X(points.length-1)-X(i)>(textWidth(last)+textWidth(p.x))/2) {
-      label(X(i),bottom+19,fmt(p.x),13,"middle",teal);
+      label(X(i),bottom+19,seriesNumber(p.x),13,"middle",teal);
     }
     if (bar) {
       points.forEach((v,j)=>{
@@ -970,6 +991,7 @@
     board.setAttribute("aria-label",take ? "点圆片把它划掉，再点一次放回来" : "点空格放一个圆片，再点一次拿走");
     // 加法里原来的那几个是给定的，不能点；能点的是划掉的对象或空格
     const live=i=>take || cnt || i>=count;
+    if (indices(saved.marked,slots) && saved.marked.every(live)) marked=new Set(saved.marked);
     const chips=Array.from({length:slots},(_,i)=>{
       const g=svg("g",live(i) ? {"data-chip":i,role:"button",tabindex:-1} : {"aria-hidden":"true"});
       svg("circle",{},null,g); svg("line",{},null,g); svg("line",{},null,g);
@@ -1098,7 +1120,8 @@
       label(left+len+8,y+bh/2+6,fmt(vals[i]),15,"start",r.move?teal:ink);
     });
     const sum=vals.reduce((a,b)=>a+b,0), lines=[];
-    if (rows.length>=2) lines.push(rows[0].label+"比"+rows[1].label+(vals[0]>=vals[1]?"多 ":"少 ")+fmt(Math.abs(vals[0]-vals[1]))+unit);
+    if (rows.length>=2) lines.push(vals[0]===vals[1] ? rows[0].label+"和"+rows[1].label+"一样多" :
+      rows[0].label+"比"+rows[1].label+(vals[0]>vals[1]?"多 ":"少 ")+fmt(Math.abs(vals[0]-vals[1]))+unit);
     lines.push("合计 "+fmt(sum)+unit);
     const parted=rows.map((r,i)=>r.parts>1 ? r.label+"平均分成 "+r.parts+" 段，每段 "+approx(vals[i]/r.parts)+unit : "").filter(Boolean);
     result(lines,parted.join("；"));
@@ -2343,13 +2366,19 @@
     let outcomes, faces, names, probs;
     if (mode==="bag") {
       const r=state.red, wt=state.white, tot=r+wt;
-      names=["红球","白球"]; probs=tot?[r/tot,wt/tot]:[0,0];
-      outcomes=Array.from({length:N},()=>rnd()<probs[0]?0:1);
       // 袋子
       const bw=Math.min(w*.32,170), bx=14, by=h*.18, bh=Math.min(h*.62,220);
       svg("path",{d:`M${bx+10},${by} Q${bx},${by+bh} ${bx+bw/2},${by+bh} Q${bx+bw},${by+bh} ${bx+bw-10},${by} Z`,fill:"#f4e9d8",stroke:"#9b7b4e","stroke-width":2});
-      for (let i=0;i<tot;i++) { const c=i%4, rw=Math.floor(i/4); dot(bx+bw*.2+c*bw*.2,by+bh-22-rw*24,9,i<r?"#e06b5b":"#ffffff","#5d6d7e",1.5); }
       label(bx+bw/2,by-8,"红 "+r+" 个，白 "+wt+" 个",13,"middle",ink);
+      if (!tot) {
+        label((bx+bw+w)/2,h/2,"袋子是空的",16,"middle",teal);
+        result("先放入至少一个球","袋子里没有球，暂时不能做摸球试验。");
+        return null;
+      }
+      const dy=Math.min(24,(bh*.8-10)/Math.max(1,Math.ceil(tot/4)-1)), radius=Math.min(9,bw*.072,dy*.4);
+      for (let i=0;i<tot;i++) { const c=i%4, rw=Math.floor(i/4); dot(bx+bw*(.26+c*.16),by+bh*.8-rw*dy,radius,i<r?"#e06b5b":"#ffffff","#5d6d7e",1.5); }
+      names=["红球","白球"]; probs=[r/tot,wt/tot];
+      outcomes=Array.from({length:N},()=>rnd()<probs[0]?0:1);
       faces=2;
     } else if (mode==="dice") { names=["1","2","3","4","5","6"]; probs=Array(6).fill(1/6); outcomes=Array.from({length:N},()=>Math.floor(rnd()*6)); faces=6; }
     else { names=["正面","反面"]; probs=[.5,.5]; outcomes=Array.from({length:N},()=>rnd()<.5?0:1); faces=2; }
@@ -2361,15 +2390,16 @@
     for (const k of [0,500,1000]) label(X(k),B+16,String(k),11,"middle","#6b7b8c");
     label(R,B+30,"试验次数",11,"end","#6b7b8c");
     line(L,Y(probs[0]),R,Y(probs[0]),"#b5541a",1.5,"6 4");
-    label(R-4,Y(probs[0])-6,"概率 "+fmt(Math.round(probs[0]*1000)/1000),11,"end","#b5541a");
+    label(R-4,Y(probs[0])-6,"概率 "+approx(probs[0],3),11,"end","#b5541a");
     let c=0; const pts=[];
     outcomes.forEach((o,k)=>{ if (o===0) c++; if (k%2===0||k===N-1) pts.push(X(k+1)+","+Y(c/(k+1))); });
     if (pts.length) svg("polyline",{points:pts.join(" "),fill:"none",stroke:teal,"stroke-width":2});
     label(L+6,T+12,(mode==="dice"?"掷出 1 点":"出现"+names[0])+"的频率",12,"start",teal);
     knob(X(N),B,"n","试验次数","次",false,8);
     const fr=N?counts[0]/N:0;
-    result(["做了 "+N+" 次",names.map((nm,i)=>(mode==="dice"?nm+" 点 ":nm)+counts[i]+" 次").join("，"),"频率 "+(N?eq(Math.round(fr*1000)/1000):"—")],
-      "试验次数少时，频率上下波动；次数越多，频率越稳定在概率附近，可以用频率估计概率。下面的滑块换一组试验，结果会不一样，但越来越接近的趋势不变");
+    result(["做了 "+N+" 次",names.map((nm,i)=>(mode==="dice"?nm+" 点 ":nm)+counts[i]+" 次").join("，"),"频率 "+(N?eq(fr,3):"—")],
+      probs[0]===0 || probs[0]===1 ? "袋里只有一种颜色的球，每次都会摸到"+names[probs[0]===1?0:1] :
+      "试验次数多了，频率通常会在概率附近波动。换一组试验再观察");
     return px=>({n:(px-L)/(R-L)*1000});
   }
 
@@ -2379,43 +2409,71 @@
     const chart=state.chart, cols=["#5b8ed6","#e0a33a","#e06b5b","#6aa86f","#9b72c9","#4bb3b0"];
     const pct=v=>tot?v/tot*100:0;
     if (chart===1) {
-      const R=Math.min(w,h)/2-40, cx=w/2, cy=h/2; let a0=-Math.PI/2;
-      if (!tot) svg("circle",{cx,cy,r:R,fill:"#f2f6f4",stroke:faint});
+      const cy=h/2;
+      if (!tot) {
+        svg("circle",{cx:w/2,cy,r:Math.min(w,h)/2-16,fill:"#f2f6f4",stroke:faint});
+        label(w/2,cy+4,"暂无数据",13,"middle",ink);
+        result("合计为 0，无法计算占比","换到条形图，拖动黄点增加人数");
+        return null;
+      }
+      // 小扇区放不下标注时切到侧边图例，连占比为 0 的类别也能和原表逐项核对。
+      const longest=Math.max(...labels.map(l=>l.length));
+      const crowded=Math.min(w,h)<230 || longest>3 || vals.some(v=>v/tot<.14);
+      const legend=crowded ? Math.min(w*.6,88+longest*12) : 0;
+      const cx=(w-legend)/2, R=Math.min(cx,cy)-14;
+      if (legend) {
+        const row=Math.min(30,(h-16)/labels.length);
+        labels.forEach((name,i)=>{
+          const x=w-legend, y=cy+(i-(labels.length-1)/2)*row;
+          dot(x+5,y,5,cols[i]);
+          label(x+16,y+4,name,12,"start");
+          label(w-8,y+4,approx(pct(vals[i]),1)+"%",12,"end");
+        });
+      }
+      let a0=-Math.PI/2;
       vals.forEach((v,i)=>{ if (!v) return; const a1=a0+v/tot*2*Math.PI;
         const p0=[cx+R*Math.cos(a0),cy+R*Math.sin(a0)], p1=[cx+R*Math.cos(a1),cy+R*Math.sin(a1)];
         svg("path",{d:v===tot?`M${cx-R},${cy} a${R},${R} 0 1 0 ${2*R},0 a${R},${R} 0 1 0 ${-2*R},0`:`M${cx},${cy} L${p0[0]},${p0[1]} A${R},${R} 0 ${a1-a0>Math.PI?1:0} 1 ${p1[0]},${p1[1]} Z`,fill:cols[i],stroke:"#fff","stroke-width":2});
         const m=(a0+a1)/2, lx=cx+(R*.62)*Math.cos(m), ly=cy+(R*.62)*Math.sin(m);
-        if (v/tot>.06) { label(lx,ly,labels[i],12,"middle","#fff"); label(lx,ly+15,Math.round(pct(v))+"%",12,"middle","#fff"); }
+        if (!legend) { label(lx,ly,labels[i],12,"middle","#fff"); label(lx,ly+15,approx(pct(v),1)+"%",12,"middle","#fff"); }
         a0=a1; });
       const big=vals.indexOf(Math.max(...vals));
-      result(["共 "+tot,labels[big]+" 占 "+(tot?eq(Math.round(pct(vals[big])*10)/10):"0")+"%","圆心角 "+(tot?eq(Math.round(vals[big]/tot*3600)/10):"0")+"°"],
+      result(["共 "+tot,labels[big]+" 占比 "+eq(pct(vals[big]),1)+"%","圆心角 "+eq(vals[big]/tot*360,1)+"°"],
         "扇形图表示各部分占总体的百分比：圆心角 = 360° × 百分比。适合看部分和整体的关系");
       return null;
     }
     if (chart===2) {
-      const rowH=Math.min(40,(h-60)/(labels.length+1)), cw=[Math.min(110,w*.25),Math.min(w*.45,240),Math.min(90,w*.2)];
+      const rowH=Math.min(40,(h-16)/(labels.length+2)), cw=[Math.min(110,w*.3),Math.min(w*.45,240),Math.min(90,w*.2)];
       const tw=cw[0]+cw[1]+cw[2], L=(w-tw)/2, T=(h-rowH*(labels.length+2))/2;
       const head=["类别","正字记录","人数"];
       const rows=[head].concat(labels.map((l,i)=>[l,"",String(vals[i])])).concat([["合计","",String(tot)]]);
       rows.forEach((r,k)=>{ let x=L; r.forEach((c,j)=>{ svg("rect",{x,y:T+k*rowH,width:cw[j],height:rowH,fill:k===0?"#e8f0ee":"#fffdf7",stroke:"#9db7c9"});
-        if (c) label(x+cw[j]/2,T+k*rowH+rowH/2+5,c,14,"middle",ink); x+=cw[j]; }); });
+        if (c) label(x+cw[j]/2,T+k*rowH+rowH/2+5,c,Math.min(14,(cw[j]-6)/c.length),"middle",ink); x+=cw[j]; }); });
       // 正字：每 5 个一个「正」，余下的画笔画
       const strokes=[[[0,0],[1,0]],[[.5,0],[.5,1]],[[.5,.5],[.95,.5]],[[.18,.38],[.18,1]],[[0,1],[1,1]]];
-      labels.forEach((_,i)=>{ const v=vals[i], s=rowH*.55, x0=L+cw[0]+8, y0=T+(i+1)*rowH+(rowH-s)/2;
-        for (let g=0;g<Math.ceil(v/5);g++) { const n=Math.min(5,v-g*5), gx=x0+g*(s+6); if (gx+s>L+cw[0]+cw[1]) break;
-          for (let k=0;k<n;k++) { const [[a,b],[c,d]]=strokes[k]; line(gx+a*s,y0+b*s,gx+c*s,y0+d*s,"#a53b32",2); } } });
+      // 各行按最多的那行统一缩放，窄屏也要画完最后一笔。
+      const groups=Math.max(1,Math.ceil(Math.max(...vals)/5)), gap=4;
+      const s=Math.min(rowH*.55,(cw[1]-12-gap*(groups-1))/groups), x0=L+cw[0]+6;
+      labels.forEach((_,i)=>{ const v=vals[i], y0=T+(i+1)*rowH+(rowH-s)/2;
+        for (let g=0;g<Math.ceil(v/5);g++) { const n=Math.min(5,v-g*5), gx=x0+g*(s+gap);
+          for (let k=0;k<n;k++) { const [[a,b],[c,d]]=strokes[k]; line(gx+a*s,y0+b*s,gx+c*s,y0+d*s,"#a53b32",Math.min(2,s*.11)); } } });
       result(["共 "+tot+" 人"],"用「正」字记录：每一笔代表 1，一个「正」字是 5。统计表把收集到的数据整理清楚，最后一行是合计");
       return null;
     }
-    const L=44, R=w-14, T=20, B=h-40, n=labels.length, bw=(R-L)/n, top=Math.max(10,...vals), unit=top>10?2:1, Y=v=>B-v/(Math.ceil(top/unit)*unit)*(B-T);
+    const L=44, R=w-14, T=28, n=labels.length, bw=(R-L)/n, top=Math.max(10,...vals);
+    const perLine=Math.max(1,Math.floor((bw-2)/12));
+    const B=h-Math.max(32,Math.max(...labels.map(l=>Math.ceil(l.length/perLine)))*14+10);
+    const unit=[1,2,5].find(step=>Math.ceil(top/step)*14<=B-T)||5, Y=v=>B-v/(Math.ceil(top/unit)*unit)*(B-T);
     line(L,T,L,B,ink,1.5); line(L,B,R,B,ink,1.5);
     for (let v=0;v<=Math.ceil(top/unit)*unit;v+=unit) { line(L,Y(v),R,Y(v),"#e4ece9",1); label(L-6,Y(v)+4,String(v),11,"end","#6b7b8c"); }
     labels.forEach((l,i)=>{ const x=L+i*bw+bw*.18, wd=bw*.64;
       svg("rect",{x,y:Y(vals[i]),width:wd,height:B-Y(vals[i]),fill:cols[i],"data-handle":""});
-      label(x+wd/2,Y(vals[i])-6,String(vals[i]),13,"middle",ink); label(x+wd/2,B+16,l,12,"middle",ink);
+      label(x+wd/2,Y(vals[i])-11,String(vals[i]),13,"middle",ink);
+      for (let j=0;j<l.length;j+=perLine) label(x+wd/2,B+16+14*j/perLine,l.slice(j,j+perLine),12);
       knob(x+wd/2,Y(vals[i]),"v"+i,l,"人数",false,7); });
-    const big=vals.indexOf(Math.max(...vals)), small=vals.indexOf(Math.min(...vals));
-    result(["共 "+tot,"最多："+labels[big]+" "+vals[big],"最少："+labels[small]+" "+vals[small]],
+    const big=Math.max(...vals), small=Math.min(...vals);
+    const namesFor=v=>labels.filter((_,i)=>vals[i]===v).join("、");
+    result(big===small?["共 "+tot,"各类都是 "+big+" 人"]:["共 "+tot,"最多："+namesFor(big)+" "+big,"最少："+namesFor(small)+" "+small],
       "条形图用直条的长短表示数量的多少，一眼能比出谁多谁少。纵轴上一格代表 "+unit+(unit>1?"（一格代表几，要先看清楚）":""));
     return (px,py)=>{ const i=clamp(Math.floor((px-L)/bw),0,n-1); return {["v"+i]:(B-py)/(B-T)*Math.ceil(top/unit)*unit}; };
   }
@@ -3039,20 +3097,22 @@
       if (cm && (k*10>=22 || v%20===0)) label(X(v),ry+34,String(v/10),12,"middle",ink);
     }
     label(x1+6,ry+46,"cm",10,"end","#6b7b8c");
-    const by=ry-34;
-    svg("rect",{x:X(s),y:by,width:Math.max(0,X(e)-X(s)-14),height:22,fill:"#7fb8d6",stroke:ink,"stroke-width":1.5});
-    svg("polygon",{points:`${X(e)-14},${by} ${X(e)},${by+11} ${X(e)-14},${by+22}`,fill:"#f3d9a8",stroke:ink,"stroke-width":1.5});
+    const by=ry-34, width=X(e)-X(s), tip=Math.min(14,width*.5);
+    svg("rect",{x:X(s),y:by,width:width-tip,height:22,fill:"#7fb8d6",stroke:ink,"stroke-width":1.5});
+    svg("polygon",{points:`${X(e)-tip},${by} ${X(e)},${by+11} ${X(e)-tip},${by+22}`,fill:"#f3d9a8",stroke:ink,"stroke-width":1.5});
     line(X(s),by+22,X(s),ry,"#b5541a",1.2,"4 3"); line(X(e),by+11,X(e),ry,"#b5541a",1.2,"4 3");
-    knob(X(s),by+11,"s","铅笔的左端",(s/10)+" 厘米",false,8); knob(X(e),by+11,"e","铅笔尖",(e/10)+" 厘米",false,8);
+    // 两端靠得很近时错开把手，防止一端盖住另一端。
+    const leftY=width<20 ? by-12 : by+11;
+    if (leftY<by) line(X(s),leftY,X(s),by,ink,1.5);
+    knob(X(s),leftY,"s","铅笔的左端",(s/10)+" 厘米",false,8); knob(X(e),by+11,"e","铅笔尖",(e/10)+" 厘米",false,8);
     const len=e-s, cmT=Math.floor(len/10), mmT=len%10;
-    const vals=mm?["长 "+(cmT?cmT+" 厘米 ":"")+(mmT?mmT+" 毫米":"")+(cmT&&!mmT?"":"")+" = "+len+" 毫米","= "+fmt(len/10)+" 厘米"]
+    const vals=mm?["长 "+(cmT?cmT+" 厘米"+(mmT?" "+mmT+" 毫米":"")+" = ":"")+len+" 毫米"+(mmT?" = "+fmt(len/10)+" 厘米":"")]
       :["读数：终点 "+fmt(e/10)+" − 起点 "+fmt(s/10)+" = "+fmt(len/10)+" 厘米"];
     if (!mm && s===0) vals[0]="从 0 量起，铅笔尖对着 "+fmt(e/10)+"，长 "+fmt(len/10)+" 厘米";
     result(vals,mm?"尺子上 1 大格是 1 厘米，1 厘米平均分成 10 小格，每小格 1 毫米。1 厘米 = 10 毫米":"量长度：物体的一端对准 0 刻度，另一端对着几就是几厘米；不从 0 开始量，就用终点的数减去起点的数。拖两端试试");
     return (px,py,first)=>{
-      const id=nearest(px,py,first,[{id:"s",x:X(s),y:by+11},{id:"e",x:X(e),y:by+11}]);
-      const v=Math.round((px-x0)/k/(mm?1:10))*(mm?1:10);
-      return id==="s"?{s:Math.min(v,e-(mm?5:10))}:{e:Math.max(v,s+(mm?5:10))};
+      const id=nearest(px,py,first,[{id:"s",x:X(s),y:leftY},{id:"e",x:X(e),y:by+11}]);
+      return {[id]:(px-x0)/k};
     };
   }
 
@@ -3576,6 +3636,11 @@
     const n=spec.bulbs, parallel=spec.layout==="parallel", branch=parallel && spec.branchSwitch===true;
     const init=()=>({main:spec.closed===true, ...Object.fromEntries(Array.from({length:branch?n:0},(_,i)=>["s"+(i+1),spec.closed===true])), out:new Set()});
     let sw=init(), focusKey=null, flowOn=spec.flow!==false;
+    for (const k of Object.keys(sw)) {
+      if (k!=="out" && typeof saved.closed?.[k]==="boolean") sw[k]=saved.closed[k];
+    }
+    if (indices(saved.removed,n+1) && !saved.removed.includes(0)) sw.out=new Set(saved.removed);
+    if (typeof saved.flow==="boolean") flowOn=saved.flow;
     board.setAttribute("role","group");
     // 电流动画开关：只管看不看得到电流方向，不算孩子动了一下
     const flowBtn=document.createElement("button"), row=document.createElement("div");
@@ -3776,7 +3841,7 @@
       n=>(n/10).toFixed(1)+" 秒",1,spec.frames.map((f,i,a)=>[f.t*10,fmt(f.t)+(i===a.length-1?" 秒":"")])); break;
     case "series":
       reserveSeriesSpace();
-      control("index",spec.xLabel,0,spec.points.length-1,spec.index||0,i=>fmt(spec.points[i].x));
+      control("index",spec.xLabel,0,spec.points.length-1,spec.index||0,i=>seriesNumber(spec.points[i].x));
       break;
     case "clock": param("t",0,spec.span||120,0,spec.step||5); break;
     case "groups":
@@ -3784,7 +3849,12 @@
       if (spec.mode!=="divide") control("each","每组几个",1,10,spec.each);
       break;
     case "bars":
-      spec.rows.forEach((r,i)=>{ if (r.move) control("v"+i,r.label,1,barsMax,r.value,fmt,spec.step||1); });
+      spec.rows.forEach((r,i)=>{
+        if (!r.move) return;
+        // 以原题初值为步进基准。10 每次增减 5 时，可走到 5、10、15、20。
+        const step=spec.step||1, lo=1+(r.value-1)%step, hi=barsMax-(barsMax-r.value)%step;
+        control("v"+i,r.label,lo,hi,r.value,fmt,step);
+      });
       break;
     case "function":
       for (const [k,[lo,hi,st]] of Object.entries(FN[spec.form])) {
@@ -3958,9 +4028,11 @@
         control("u","单位",0,U.length-1,spec.from?k:Math.min(1,U.length-1),i=>U[i][0]);
         control("v","数量",1,100,spec.value ?? 3);
       } else {
-        const mm=spec.unit==="mm", st=mm?1:10, mx=(spec.max||15)*10;
-        param("s",0,mx,Math.round((spec.start ?? 0)*10),st);
-        param("e",0,mx,Math.round((spec.end ?? (mm?7.4:6))*10),st);
+        const mm=spec.unit==="mm", st=mm?1:10, mx=(spec.max||15)*10, gap=mm?5:10;
+        const start=param("s",0,mx,Math.round((spec.start ?? 0)*10),st);
+        const end=param("e",0,mx,Math.round((spec.end ?? (mm?7.4:6))*10),st);
+        start.refresh=()=>{ start.max=state.e-gap; };
+        end.refresh=()=>{ end.min=state.s+gap; };
       }
       break;
     }
@@ -4045,6 +4117,12 @@
     }
   }
   if (!byId("controls").children.length) byId("controls").remove();
+  // 普通滑块和图内可拖参数共用 snap。整组合法才恢复，重置仍用出图时保存的 initial。
+  if (saved.values && sliders.every(s=>Number.isFinite(saved.values[s.key]) && s.snap(saved.values[s.key])===saved.values[s.key])) {
+    const v=saved.values;
+    if (spec.type!=="measure" || !("s" in state) || v.e-v.s>=(spec.unit==="mm"?5:10))
+      sliders.forEach(s=>{ state[s.key]=v[s.key]; });
+  }
   // 图内的字和操作点不能被下方的读数盖住。空间不足时让外层页面滚动，空间充足时仍按视口伸展。
   function fitBoard() {
     const w=board.clientWidth;
@@ -4057,6 +4135,7 @@
       case "pulley": min=24+56*3; break; // 最小比例 3px/cm，另留 24px 边距
       case "ohm": if (spec.mode==="rheostat") min=210; break;
       case "angle": if (spec.mode!=="cross") min=224; break;
+      case "stats": min=Math.max(176,((spec.labels?.length||5)+2)*26+16); break;
     }
     if (min) board.style.minHeight=min+"px";
   }

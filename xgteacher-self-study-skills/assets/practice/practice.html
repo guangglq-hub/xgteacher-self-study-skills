@@ -633,6 +633,13 @@ function XGPractice(D, PANEL) {
       return power < 0 ? [n, scale] : [n * scale, 1n];
     }
     if (s.length > 4096) return null;
+    // 带分数的负号作用于整个数，分数部分必须是真分数。
+    var mixed = /^([+-]?)(\d+)(?:又|\s+)(\d+)\/(\d+)$/.exec(s);
+    if (mixed) {
+      var top = BigInt(mixed[3]), bottom = BigInt(mixed[4]);
+      if (!top || top >= bottom) return null;
+      return [(mixed[1] === "-" ? -1n : 1n) * (BigInt(mixed[2]) * bottom + top), bottom];
+    }
     var terms = s.split("/");
     if (terms.length > 2) return null;
     var a = decimal(terms[0]);
@@ -688,8 +695,10 @@ function XGPractice(D, PANEL) {
   function fillCorrect(item, val) {
     var cs = caseOn(item), chem = subjectOf(item) === "chemistry", x = item["var"] ? normAns(item["var"], cs) : "";
     // 先认出数字乘 10 的幂，再核对化学角标，避免把 1×10⁻³ 的指数当成离子电荷。
-    function scientific(s) {
-      return String(s).replace(/^(\s*(?:[a-z]\s*[=＝]\s*)?[+−-]?(?:\d+(?:\.\d*)?|\.\d+))\s*[×*]\s*10\s*(?:(?:\^|\*\*)\s*([+−-]?\d+)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))(?![\d⁰¹²³⁴⁵⁶⁷⁸⁹])/i,
+    function numberNotation(s) {
+      // 数字中间的空格可能是带分数的分隔符，去空格前先保留它，避免把 1 1/2 读成 11/2。
+      var t = String(s).replace(/([\d０-９])\s+(?=[\d０-９]+\s*[/／÷])/g, "$1又");
+      return t.replace(/^(\s*(?:[a-z]\s*[=＝]\s*)?[+−-]?(?:\d+(?:\.\d*)?|\.\d+))\s*[×*]\s*10\s*(?:(?:\^|\*\*)\s*([+−-]?\d+)|([⁺⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))(?![\d⁰¹²³⁴⁵⁶⁷⁸⁹])/i,
         function (_, base, plain, raised) {
           var exp = plain || raised.replace(/./g, function (c) { return "+-0123456789"["⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹".indexOf(c)]; });
           return base + "e" + exp;
@@ -698,14 +707,14 @@ function XGPractice(D, PANEL) {
     // 所求的未知数（var，出题时 build 认出来的）：x=11、x＝11 和 11 一样算对；写成 y=11 不算
     function bare(s) { return x && s.indexOf(x + "=") === 0 && s.length > x.length + 1 ? s.slice(x.length + 1) : s; }
     // 先按原样核对并去掉一次单位，再处理大小写。mL 与 ML 不同，小写变量 x 仍允许写成 X。
-    val = scientific(val);
+    val = numberNotation(val);
     var tokens = chem ? chemUnitless(item, chemTokens(val, true)) : null;
     var raw = normAns(tokens ? tokens.join("") : val, true);
     var unit = !chem && item.unit ? normAns(item.unit, true) : "";
     if (unit && raw.endsWith(unit)) raw = raw.slice(0, -unit.length);
     var v = bare(cs ? raw : raw.toLowerCase()), nv = toNum(v);
     return [].concat(item.answer).some(function (answer) {
-      var key = bare(normAns(scientific(answer), cs)), na = toNum(key);
+      var key = bare(normAns(numberNotation(answer), cs)), na = toNum(key);
       // 按每个候选答案分别判断。JSON 数值 1e-10 中的 e 不是元素符号。
       if (chem && !na && /[A-Za-z]/.test(String(answer))) return chemMatch(tokens, answer, cs);
       if (chem && tokens.some(function (t) { return t.length === 2; })) return false;
@@ -754,12 +763,22 @@ function XGPractice(D, PANEL) {
     visit(0);
     return best;
   }
+  // 同样文字的卡片可以交换。答错后也按孩子看到的顺序保留已排对的部分。
+  function orderPrefix(it, ans) {
+    function label(k) { return String(it.items[k]).trim().replace(/\s+/g, " "); }
+    var k = 0, used = new Set();
+    while (k < ans.length && !used.has(ans[k]) && label(ans[k]) === label(k)) {
+      used.add(ans[k]);
+      k++;
+    }
+    return k;
+  }
   function check(it, ans) {
     if (it.type === "choice" || it.type === "truefalse") return ans === it.answer;
     if (it.type === "multi") return JSON.stringify(ans) === JSON.stringify([].concat(it.answer).slice().sort());
     if (it.type === "fill" || it.type === "solve") return fillCorrect(it, ans);
     if (it.type === "match") return Object.keys(ans).length === it.pairs.length && !matchBad(it, ans).length;
-    if (it.type === "order") return ans.length === it.items.length && ans.every(function (v, k) { return v === k; });
+    if (it.type === "order") return ans.length === it.items.length && orderPrefix(it, ans) === ans.length;
     return false;
   }
   function answerText(it) {
@@ -1232,8 +1251,7 @@ function XGPractice(D, PANEL) {
       var bad = cur.badPairs.slice();
       setTimeout(function () { bad.forEach(function (l) { delete cur.pairs[l]; }); cur.badPairs = null; renderPairs(); }, 700);
     } else if (it.type === "order") {
-      var keep = 0; while (keep < cur.order.length && cur.order[keep] === keep) keep++;
-      cur.order = cur.order.slice(0, keep); renderOrder();
+      cur.order = cur.order.slice(0, orderPrefix(it, cur.order)); renderOrder();
     } else if (it.type === "fill" || it.type === "solve") { var f = el("fillIn"); f.select(); cur.lastDraft = f.value; cur.prevLen = f.value.length; }
   }
   function finishItem(ok) {
